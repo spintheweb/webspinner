@@ -57,10 +57,21 @@ body {
 	font-size: inherit;
 	display: grid;
 	grid-template-rows: auto 1fr auto;
-	height: 100vh;
-	overflow: hidden;
+	min-height: 100vh;
 	background-color: var(--bg);
 	margin: 0;
+}
+
+body.stwStudioPage {
+	height: 100vh;
+	overflow: hidden;
+}
+
+body:not(.stwStudioPage) > #header {
+	position: sticky;
+	top: 0;
+	z-index: 1001;
+	background-color: var(--bg);
 }
 
 h1 {
@@ -95,10 +106,14 @@ article>section {
 	overflow: auto;
 }
 
+body:not(.stwStudioPage) #frame article>section {
+	overflow: visible;
+}
+
 dialog[open] {
 	padding: 0;
 	border: thin solid var(--border);
-	z-index: 1000;
+	z-index: 1002;
 	min-width: 30rem;
 	max-width: 40rem;
 }

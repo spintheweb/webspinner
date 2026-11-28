@@ -117,6 +117,7 @@ class STWLayout {
 			Wrappers: [],
 			FldIndex: 0,
 			Settings: new Map(),
+			ChartAxes: [],
 			Scripts: [],
 			Actions: "", // Filtering, CRUD, Summary
 			ContentId: contentId,
@@ -170,6 +171,7 @@ class STWLayout {
 				settings: runtime.Settings,
 				HTML: runtime.HTML + scripts,
 				scripts,
+				chartAxes: runtime.ChartAxes,
 				hasEmbeddedContent: runtime.HasEmbeddedContent,
 				formFields: runtime.FormFields
 			};
@@ -976,18 +978,21 @@ function w(args, index, runtime) {
 function x(args, index, runtime) {
 	runtime.Index = index;
 	args = WBPL(args, runtime.Placeholders);
+	runtime.ChartAxes.push({ axis: "x", args: new BaseSymbol(args, "", runtime).args });
 	const symbol = new ProgressSymbol(args, runtime);
 	return symbol;
 }
 function y(args, index, runtime) {
 	runtime.Index = index;
 	args = WBPL(args, runtime.Placeholders);
+	runtime.ChartAxes.push({ axis: "y", args: new BaseSymbol(args, "", runtime).args });
 	const symbol = new TextSymbol(args, void 0, runtime);
 	return symbol;
 }
 function z(args, index, runtime) {
 	runtime.Index = index;
 	args = WBPL(args, runtime.Placeholders);
+	runtime.ChartAxes.push({ axis: "z", args: new BaseSymbol(args, "", runtime).args });
 	const symbol = new TextSymbol(args, void 0, runtime);
 	return symbol;
 }
@@ -1057,23 +1062,30 @@ function $mc(steps, index, runtime) {
 //#endregion
 
 //#region Helper functions
-function formatNumber(value, format, locale) {
-	if (!format) return new Intl.NumberFormat(locale).format(value);
+function numberFormatSpec(format) {
 	const match = format.match(/[0#,]+(?:\.[0#]+)?/);
 	if (!match || match.index === void 0)
-		return format;
+		return undefined;
 	const mask = match[0];
 	const [integerMask, fractionMask = ""] = mask.split(".");
-	const prefix = format.slice(0, match.index).replace("%", "");
-	const suffix = format.slice(match.index + mask.length).replace("%", "");
-	const formatted = new Intl.NumberFormat(locale, {
-		style: format.includes("%") ? "percent" : "decimal",
-		useGrouping: integerMask.includes(","),
-		minimumIntegerDigits: Math.max(1, integerMask.split("0").length - 1),
-		minimumFractionDigits: fractionMask.split("0").length - 1,
-		maximumFractionDigits: fractionMask.length
-	}).format(value);
-	return `${prefix}${formatted}${suffix}`;
+	return {
+		prefix: format.slice(0, match.index).replace("%", ""),
+		suffix: format.slice(match.index + mask.length).replace("%", ""),
+		options: {
+			style: format.includes("%") ? "percent" : "decimal",
+			useGrouping: integerMask.includes(","),
+			minimumIntegerDigits: Math.max(1, integerMask.split("0").length - 1),
+			minimumFractionDigits: fractionMask.split("0").length - 1,
+			maximumFractionDigits: fractionMask.length
+		}
+	};
+}
+
+function formatNumber(value, format, locale) {
+	if (!format) return new Intl.NumberFormat(locale).format(value);
+	const spec = numberFormatSpec(format);
+	if (!spec) return format;
+	return `${spec.prefix}${new Intl.NumberFormat(locale, spec.options).format(value)}${spec.suffix}`;
 }
 
 function formatDate(date, format, locale, timeZone) {
@@ -1128,5 +1140,6 @@ function Field(runtime, separator = "") {
 
 export {
 	FLAGS,
-	STWLayout
+	STWLayout,
+	numberFormatSpec
 };

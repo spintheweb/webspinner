@@ -39,17 +39,32 @@ Implements the `STWCalendar` content type. Shows events or records in a calendar
 ## stwKeypad.js
 
 The `Keypad` content type renders keys from the `mode` setting, for example
-`\s('mode="789\n456\n123\n0.{ENTER}"')`. Each character is a key and `\n`
-starts a new row; `{ENTER}` is the supported special key. Other brace tokens
+`\s('mode="789\n456\n123\n0.{ENTER}{TAB}"')`. Each character is a key and `\n`
+starts a new row; `{ENTER}` and `{TAB}` are special keys. Other brace tokens
 are rejected. Keys edit the focused text-like input or textarea, including
-number inputs, at its selection. Enter activates the input's form's default
-submit button, or submits the form if it has no submit button.
+number inputs, at its selection. Tab moves to the next visible, enabled,
+editable keypad-compatible field on the page in tab order and wraps to the
+first field. Fields excluded from keyboard tabbing are skipped.
+Enter activates the input's form's default submit button, or submits the form
+if it has no submit button.
 
 ---
 
 ## stwChart.js
 
-Implements the `STWChart` content type. Visualizes data as charts using Chart.js, supporting various chart types and interactive features.
+The `Chart` content type renders D3 line charts. Use
+`\s('mode="line"')x('0.0000;Time;sec')y('0.00;Distance;km')y('0.00;Speed;km/h')z('0.0;Power;HP')`.
+The symbols consume connector fields in their written order; arguments are
+`format;label;unit`. Each may be omitted, keeping the semicolons when needed.
+Numeric formats use the same masks and session locale as WBLL `f`, and apply
+to axis ticks, point tooltips, and the numeric Z legend. Leave the format empty
+for categorical Z values. One `x`, one or more `y`, and at most one optional
+`z` are supported. X and Y values must be finite numbers (numeric strings are
+also accepted). Each Y series has its own colored axis and scale. Z values
+color the points and may be consistently numeric or categorical. Empty results
+use the content's `nodata` behavior. Line is the default and only supported
+mode; unsupported modes or invalid data produce a content error. Chart text
+scales with the chart but does not exceed the surrounding portal font size.
 
 ---
 

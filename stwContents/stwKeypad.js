@@ -31,9 +31,13 @@ class STWKeypad extends STWContent {
 			for (let i = 0; i < row.length;) {
 				if (row[i] === "{") {
 					const end = row.indexOf("}", i + 1);
-					if (end === -1 || row.slice(i, end + 1) !== "{ENTER}")
-						throw new Error(`Unsupported keypad key: ${end === -1 ? row.slice(i) : row.slice(i, end + 1)}`);
-					buttons += '<button type="button" data-stw-keypad-enter>ENTER</button>';
+					const key = end === -1 ? row.slice(i) : row.slice(i, end + 1);
+					if (key === "{ENTER}")
+						buttons += '<button type="button" data-stw-keypad-enter aria-label="Enter" title="Enter"><i class="fa-light fa-arrow-turn-down-left" aria-hidden="true"></i></button>';
+					else if (key === "{TAB}")
+						buttons += '<button type="button" data-stw-keypad-tab aria-label="Tab" title="Tab"><i class="fa-light fa-arrow-right-to-line" aria-hidden="true"></i></button>';
+					else
+						throw new Error(`Unsupported keypad key: ${key}`);
 					i = end + 1;
 				} else {
 					if (row[i] === "}") throw new Error("Unexpected } in keypad mode");
@@ -63,6 +67,22 @@ var stwInitKeypad = (() => {
 	document.addEventListener("pointerdown", event => {
 		if (!event.target.closest(".stwKeypadKeys") && event.target !== target) target = null;
 	}, true);
+	const focusNext = () => {
+		const fields = [...document.querySelectorAll("input, textarea")].filter(element =>
+			isEditable(element) && !element.matches(":disabled") && !element.readOnly &&
+			(element.tabIndex >= 0 || element === target) && !element.closest("[inert]") &&
+			element.getClientRects().length && getComputedStyle(element).visibility === "visible"
+		);
+		fields.sort((a, b) => (a.tabIndex > 0 ? a.tabIndex : Infinity) - (b.tabIndex > 0 ? b.tabIndex : Infinity));
+		const index = fields.indexOf(target);
+		for (let offset = 1; offset <= fields.length; offset++) {
+			const next = fields[(index + offset) % fields.length];
+			if (next.tabIndex < 0) continue;
+			next.focus();
+			if (document.activeElement === next) return;
+		}
+		console.warn("Keypad TAB could not find a focusable editable input.");
+	};
 	return script => {
 		const keypad = script.previousElementSibling;
 		keypad.addEventListener("pointerdown", event => {
@@ -76,7 +96,9 @@ var stwInitKeypad = (() => {
 				return;
 			}
 			target.focus({ preventScroll: true });
-			if (button.hasAttribute("data-stw-keypad-enter")) {
+			if (button.hasAttribute("data-stw-keypad-tab")) {
+				focusNext();
+			} else if (button.hasAttribute("data-stw-keypad-enter")) {
 				const form = target.form;
 				if (!form) {
 					console.warn("Keypad ENTER requires an input associated with a form.");

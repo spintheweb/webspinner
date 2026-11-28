@@ -33,6 +33,7 @@ import { STWForm } from "../stwContents/stwForm.js";
 import { STWGeomap } from "../stwContents/stwGeomap.js";
 import { STWCalendar } from "../stwContents/stwCalendar.js";
 import { STWKeypad } from "../stwContents/stwKeypad.js";
+import { STWChart } from "../stwContents/stwChart.js";
 import { STWShortcut } from "../stwContents/stwShortcut.js";
 import { STWAPI } from "../stwContents/stwAPI.js";
 import { STWText } from "../stwContents/stwText.js";
@@ -294,13 +295,127 @@ function geomapTestControls(markers = Buffer.from("[]").toString("base64")) {
 	};
 }
 
+test("chart maps axis symbols to connector fields in order and preserves series and color values", async () => {
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const chart = new STWChart({
+		uuid: "chart", subtype: "Chart",
+		layout: { en: `\\s('mode="line"')x('0.0000;Time;sec')y('0.0;Speed;km/h')z('0.00;Power;HP')y(';Distance;km')` }
+	});
+	const records = {
+		fields: ["time", "velocity", "power", "distance"],
+		rows: [
+			{ distance: "3.5", power: 12, velocity: 0.4, time: 1 },
+			{ time: 2, velocity: "0.8", power: 24, distance: 5 }
+		]
+	};
+	const html = await chart.render(null, session, records);
+	assert.match(html, /d3@7\.9\.0\/dist\/d3\.min\.js/);
+	const data = JSON.parse(Buffer.from(html.match(/data-stw-chart="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(data.x.field, "time");
+	assert.equal(data.x.format, "0.0000");
+	assert.equal(data.x.label, "Time");
+	assert.equal(data.x.unit, "sec");
+	assert.equal(data.x.numberFormat.options.minimumFractionDigits, 4);
+	assert.deepEqual(data.series.map(axis => [axis.field, axis.label, axis.unit]), [
+		["velocity", "Speed", "km/h"], ["distance", "Distance", "km"]
+	]);
+	assert.equal(data.series[0].numberFormat.options.minimumFractionDigits, 1);
+	assert.equal(data.series[1].numberFormat, null);
+	assert.equal(data.z.field, "power");
+	assert.equal(data.z.numberFormat.options.minimumFractionDigits, 2);
+	assert.equal(data.zType, "number");
+	assert.deepEqual(data.rows, [{ x: 1, y: [0.4, 3.5], z: 12 }, { x: 2, y: [0.8, 5], z: 24 }]);
+});
+
+test("chart text respects the portal font size as the chart resizes", async () => {
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const chart = new STWChart({ uuid: "chart", subtype: "Chart", layout: { en: `x(';Time')y(';Value')` } });
+	const html = await chart.render(null, session, { fields: ["time", "value"], rows: [{ time: 1, value: 2 }] });
+	const source = html.match(/<script name="STWChart"[^>]*>([\s\S]*?)<\/script>/)[1];
+	let resize, disconnected = false, renderedWidth = 0, labelSize, tickSize;
+	const node = { getBoundingClientRect: () => ({ width: renderedWidth }) };
+	const svg = {
+		node: () => node,
+		style: (_property, value) => { labelSize = parseFloat(value); },
+		selectAll: () => ({ style: (_property, value) => { tickSize = parseFloat(value); } })
+	};
+	const container = { isConnected: true };
+	const context = {
+		getComputedStyle: () => ({ fontSize: "16px" }),
+		ResizeObserver: class {
+			constructor(callback) { resize = callback; }
+			observe(target) { assert.equal(target, node); }
+			disconnect() { disconnected = true; }
+		}
+	};
+	runInNewContext(source, context);
+	context.stwChartFitText(container, svg, 720);
+	resize();
+	assert.equal(labelSize, undefined);
+	for (const width of [360, 720, 1440, 2880]) {
+		renderedWidth = width;
+		resize();
+		const scale = width / 720;
+		assert.ok(labelSize * scale <= 16);
+		assert.ok(tickSize * scale <= 16);
+		assert.equal(labelSize * scale, Math.min(16, 16 * scale));
+	}
+	container.isConnected = false;
+	resize();
+	assert.equal(disconnected, true);
+});
+
+test("chart handles categorical colors, empty data and reports invalid configuration or values", async () => {
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const create = layout => new STWChart({ uuid: "chart", subtype: "Chart", layout: { en: layout } });
+	const records = { fields: ["time", "value", "state"], rows: [{ time: 0, value: 1, state: "ready" }] };
+	const layout = `x(';Time')y(';Value')z(';State')`;
+	const html = await create(layout).render(null, session, records);
+	const data = JSON.parse(Buffer.from(html.match(/data-stw-chart="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(data.zType, "category");
+	assert.equal(data.rows[0].z, "ready");
+	assert.equal(await create(layout).render(null, session, { fields: [], rows: [] }), "");
+	await assert.rejects(create(`\\s('mode="bar"')${layout}`).render(null, session, records), /Unsupported chart mode/);
+	await assert.rejects(create(`x(';Time')z(';State')`).render(null, session, records), /requires one x/);
+	await assert.rejects(create(`x(';Time')x(';Again')y(';Value')`).render(null, session, records), /requires one x/);
+	await assert.rejects(create(`x(';Time')y(';Value')z(';State')z(';Again')`).render(null, session, records), /at most one z/);
+	await assert.rejects(create(`x('bad;Time')y(';Value')`).render(null, session, records), /Invalid chart numeric format/);
+	await assert.rejects(create(`x(';Time')y(';Value')z('0.0;State')`).render(null, session, records), /categorical field state/);
+	await assert.rejects(create(`x('0;Time;sec;extra')y(';Value')`).render(null, session, records), /format, label, and unit/);
+	await assert.rejects(create(layout).render(null, session, { fields: ["time", "value"], rows: [{ time: 1, value: 2 }] }), /more axis symbols/);
+	await assert.rejects(create(layout).render(null, session, { ...records, rows: [{ time: "", value: 1, state: "ready" }] }), /field time/);
+	await assert.rejects(create(layout).render(null, session, { ...records, rows: [{ time: 1, value: 1, state: "1e309" }] }), /field state/);
+	await assert.rejects(create(layout).render(null, session, { ...records, rows: [
+		{ time: 1, value: 1, state: "ready" }, { time: 2, value: 2, state: 4 }
+	] }), /Inconsistent chart color values/);
+});
+
+test("chart axis metadata does not change ordinary WBLL symbol rendering", async () => {
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const result = await new STWLayout(`x('0.5')y('Label')z('End')`).render([], session.placeholders, session);
+	assert.match(result.HTML, /role="progressbar"/);
+	assert.match(result.HTML, /LabelEnd$/);
+	assert.deepEqual(result.chartAxes.map(axis => axis.axis), ["x", "y", "z"]);
+});
+
+test("WBLL numeric masks retain locale, grouping and percent formatting", async () => {
+	for (const [locale, expected] of [["en", "1,234.50"], ["it", "1.234,50"]]) {
+		const session = { placeholders: new Map([["@@stwlanguage", locale], ["@@value", "1234.5"]]) };
+		const result = await new STWLayout(`f('#,##0.00')`).render(["value"], session.placeholders, session);
+		assert.equal(result.HTML, expected);
+	}
+	const placeholders = new Map([["@@stwlanguage", "en"], ["@@value", "0.125"]]);
+	assert.equal((await new STWLayout(`f('0.0%')`).render(["value"], placeholders)).HTML, "12.5%");
+});
+
 test("keypad renders mode rows, special keys and escaped characters", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"], ["@@keys", "789\n456\n123\n0.{ENTER}\n<&😀"]]) };
+	const session = { placeholders: new Map([["@@stwlanguage", "en"], ["@@keys", "789\n456\n123\n0.{ENTER}{TAB}\n<&😀"]]) };
 	const keypad = new STWKeypad({ uuid: "keypad", subtype: "Keypad", layout: { en: `\\s('mode="@@keys"')` } });
 	const html = await keypad.render(null, session, { fields: [], rows: [] });
 	const rows = html.match(/<div class="stwKeypadKeys"[^>]*>([\s\S]*?)<\/div>\s*<script/)[1];
 	assert.equal((rows.match(/<div>/g) || []).length, 5);
-	assert.match(rows, /data-stw-keypad-key="0">0<\/button>.*data-stw-keypad-key="\.">\.<\/button>.*data-stw-keypad-enter>ENTER/);
+	assert.match(rows, /data-stw-keypad-key="0">0<\/button>.*data-stw-keypad-key="\.">\.<\/button>.*data-stw-keypad-enter aria-label="Enter" title="Enter"><i class="fa-light fa-arrow-turn-down-left" aria-hidden="true"><\/i><\/button>/);
+	assert.match(rows, /data-stw-keypad-tab aria-label="Tab" title="Tab"><i class="fa-light fa-arrow-right-to-line" aria-hidden="true"><\/i><\/button>/);
 	assert.match(rows, /data-stw-keypad-key="&lt;">&lt;<\/button>/);
 	assert.match(rows, /data-stw-keypad-key="&amp;">&amp;<\/button>/);
 	assert.match(rows, /data-stw-keypad-key="😀">😀<\/button>/);
@@ -365,7 +480,7 @@ test("keypad uses the last focused input and its form's default submitter", asyn
 	listeners.focusin({ target: { closest: () => keypad } });
 	keypadListeners.click({ target: button });
 	assert.deepEqual(commands, [["insertText", false, "1"]]);
-	const enter = { closest: () => enter, hasAttribute: () => true };
+	const enter = { closest: () => enter, hasAttribute: name => name === "data-stw-keypad-enter" };
 	keypadListeners.click({ target: enter });
 	assert.equal(clicks, 1);
 	assert.equal(fallback, 0);
@@ -380,6 +495,65 @@ test("keypad uses the last focused input and its form's default submitter", asyn
 	keypadListeners.click({ target: button });
 	assert.equal(commands.length, 1);
 	assert.equal(warnings.length, 1);
+});
+
+test("keypad TAB follows eligible fields in tab order and wraps", async () => {
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const content = new STWKeypad({ uuid: "keypad", subtype: "Keypad", layout: { en: `\\s('mode="{TAB}1"')` } });
+	const html = await content.render(null, session, { fields: [], rows: [] });
+	const source = html.match(/<script name="STWKeypad"[^>]*>([\s\S]*?)<\/script>/)[1];
+	const listeners = {}, keypadListeners = {}, commands = [];
+	class Input {
+		constructor(id, options = {}) {
+			Object.assign(this, { id, type: "text", tabIndex: 0, isConnected: true, readOnly: false }, options);
+		}
+		matches() { return !!this.disabled; }
+		closest(selector) { return selector === "[inert]" && this.inert ? this : null; }
+		getClientRects() { return this.hidden ? [] : [1]; }
+		focus() {
+			if (this.cannotFocus) return;
+			document.activeElement = this;
+			listeners.focusin({ target: this });
+		}
+	}
+	class Textarea extends Input {}
+	const first = new Input("first"), last = new Textarea("last");
+	const skipped = new Input("skipped", { tabIndex: -1 });
+	const secondPriority = new Input("priority-2", { tabIndex: 2 });
+	const firstPriority = new Input("priority-1", { tabIndex: 1 });
+	const fields = [first, new Input("hidden", { hidden: true }), new Input("invisible", { visibility: "hidden" }), secondPriority,
+		new Input("disabled", { disabled: true }), new Input("readonly", { readOnly: true }),
+		new Input("inert", { inert: true }), skipped, new Input("cannot-focus", { cannotFocus: true }),
+		new Input("checkbox", { type: "checkbox" }), firstPriority, last];
+	const document = {
+		activeElement: first,
+		addEventListener: (name, listener) => { listeners[name] = listener; },
+		querySelectorAll: selector => selector === "input, textarea" ? fields : [],
+		execCommand: (_command, _showUI, value) => { commands.push([document.activeElement.id, value]); return true; }
+	};
+	const context = {
+		document, HTMLInputElement: Input, HTMLTextAreaElement: Textarea,
+		getComputedStyle: element => ({ visibility: element.visibility || "visible" }),
+		console: { warn: assert.fail, error: assert.fail }
+	};
+	const keypad = {
+		addEventListener: (name, listener) => { keypadListeners[name] = listener; },
+		contains: () => true
+	};
+	runInNewContext(source, context);
+	context.stwInitKeypad({ previousElementSibling: keypad });
+	const tab = { closest: () => tab, hasAttribute: name => name === "data-stw-keypad-tab" };
+	for (const expected of ["last", "priority-1", "priority-2", "first"]) {
+		keypadListeners.click({ target: tab });
+		assert.equal(document.activeElement.id, expected);
+	}
+	const key = { closest: () => key, hasAttribute: () => false, dataset: { stwKeypadKey: "1" } };
+	keypadListeners.click({ target: tab });
+	keypadListeners.click({ target: key });
+	assert.deepEqual(commands, [["last", "1"]]);
+	skipped.focus();
+	keypadListeners.click({ target: tab });
+	assert.equal(document.activeElement.id, "last");
 });
 
 test("calendar month and week views use the selected session language for the week start", async () => {
@@ -639,7 +813,7 @@ globalThis.events.push("@@value");
 	};
 	runInNewContext(loader, context);
 	for (let i = 0; i < 2; i++) {
-		scripts = [{ src: "", textContent: code, attributes: [], getAttribute: () => null, remove() {} }];
+		scripts = [{ src: "", textContent: code, attributes: [], isConnected: true, getAttribute: () => null, remove() {} }];
 		await context._stwLoadContentResources();
 	}
 	assert.deepEqual(context.events, ["loaded", "loaded"]);

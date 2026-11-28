@@ -10,7 +10,11 @@
 	gap: 0.25rem;
 }
 
-.stwKeypadKeys button {
+.stwKeypadKeys > div > button[type="button"] {
+	box-sizing: border-box;
+	flex: none;
+	width: 2.75rem;
+	height: 2.75rem;
 	min-width: 2.75rem;
 	min-height: 2.75rem;
 }

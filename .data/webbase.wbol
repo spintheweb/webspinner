@@ -183,6 +183,23 @@
 						<role id="guest" visibility="true" />
 					</visibility>
 				</content>
+				<content uuid="c3wlBbkAmqeXp1h6wE8T6FS" origin="wGGpiW7IjjrFqapqVuZopW" type="chart"
+					section="leftPanel" sequence="12">
+					<name>
+						<text xml:lang="en" slug="line-chart"><![CDATA[Line Chart]]></text>
+					</name>
+					<query connector="json"><![CDATA[
+[
+  {"time":1,"distance":3,"velocity":0.4,"power":12},
+  {"time":2,"distance":5,"velocity":0.8,"power":24},
+  {"time":3,"distance":8,"velocity":1.1,"power":18},
+  {"time":4,"distance":10,"velocity":0.6,"power":9}
+]
+					]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('mode="line" caption="Line Chart"')x('0.0000;Time;sec')y('0.00;Distance;km')y('0.00;Speed;km/h')z('0.0;Power;HP')]]></text>
+					</layout>
+				</content>
 				<content uuid="c4sHhypzNzBJ7LpOv3ROBvX" origin="wGGpiW7IjjrFqapqVuZopW" type="text"
 					section="main" sequence="9">
 					<name>
@@ -215,7 +232,7 @@
 						<text xml:lang="en" slug="keypad"><![CDATA[Keypad]]></text>
 					</name>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('mode="abc123\n456\n789\n0.{ENTER}"')]]></text>
+						<text xml:lang="en"><![CDATA[\s('mode="123\n456\n789\n0.{TAB}"')]]></text>
 					</layout>
 					<visibility>
 						<role id="guest" visibility="true" />
