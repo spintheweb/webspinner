@@ -106,7 +106,8 @@ async function handleWbolApi(request, session) {
 				name: localizedValue(element, "name", localizedSession) || id,
 				uuid: id,
 				type: element instanceof STWContent ? "Content" : element.type,
-				subtype: element.subtype || element.type
+				subtype: element.subtype || element.type,
+				icon: element.icon
 			});
 		}
 		return jsonResponse(results);
@@ -288,7 +289,7 @@ async function handleWbolApi(request, session) {
 			delete updates.parentId;
 			delete updates.position;
 			for (const field of ["name", "slug", "description"]) delete updates[field];
-			for (const field of ["uuid", "subtype", "children", "parent", "modified", "blocked"]) {
+			for (const field of ["uuid", "subtype", "icon", "children", "parent", "modified", "blocked"]) {
 				if (field in updates) return jsonResponse({ error: `${field} cannot be changed through PATCH` }, 400);
 			}
 			let replacement;
@@ -417,6 +418,7 @@ function filterAccessibleTree(element, session, visibilitySession, root = false)
 		result = { uuid: element.uuid, type: element.type, subtype: element.subtype || element.type };
 	}
 	result.blocked = element.blocked;
+	result.icon = element.icon;
 	result.visibility = element.isVisible(visibilitySession);
 	if (element instanceof STWContent) result.section = element.section;
 	result.children = element.children
@@ -430,6 +432,7 @@ function serializeSeoElement(element, session) {
 		uuid: element.uuid,
 		type: element.type,
 		subtype: element.subtype || element.type,
+		icon: element.icon,
 		blocked: element.blocked,
 		...(isProtectedWebbaselet(element) ? { readonly: "true" } : {}),
 		name: localizedValue(element, "name", session),
@@ -837,6 +840,7 @@ function validateDefinitionTree(definition) {
 	if ("visibility" in definition) {
 		throw new AdminApiError(403, "Use the visibility route to change role visibility");
 	}
+	if ("icon" in definition) throw new TypeError("icon is determined by the element type");
 	const kind = typeof definition.subtype === "string" ? definition.subtype : definition.type;
 	if (typeof kind !== "string" || !STWFactory[kind] || kind === "Portal") {
 		throw new TypeError(`Unknown or unsupported element type: ${String(kind || "")}`);

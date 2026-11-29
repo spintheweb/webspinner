@@ -202,6 +202,7 @@
 			<xs:enumeration value="list" />
 			<xs:enumeration value="graph" />
 			<xs:enumeration value="chart" />
+			<xs:enumeration value="bpmn" />
 			<xs:enumeration value="calendar" />
 			<xs:enumeration value="tree" />
 			<xs:enumeration value="tabs" />

@@ -22,6 +22,7 @@ import { secureResponse } from "../stwComponents/stwResponse.js";
 import { STWElement } from "./stwElement.js";
 
 class STWPage extends STWElement {
+	icon = "file-lines";
 	template;
 
 	constructor(page) {

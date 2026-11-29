@@ -14,6 +14,7 @@ import { registerElement } from "../stwComponents/stwFactory.js";
 import { STWContent } from "../stwElements/stwContent.js";
 
 class STWPivot extends STWContent {
+	icon = "table-cells";
 	async render(_req, _session, _records) {
 		return `TODO: Render ${this.constructor.name} for ${_session.user} <pre>${_records}</pre>`;
 	}

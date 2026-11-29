@@ -22,6 +22,7 @@ import { STWPortal } from "./stwPortal.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
 
 class STWArea extends STWElement {
+	icon = "folder";
 	mainpage;
 	version;
 	inheritContents;

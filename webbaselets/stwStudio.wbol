@@ -499,22 +499,9 @@ o('c7StudioSearchResults01')p('stwSearchLocale;@@stwlanguage')\a('data-stw-searc
 				<text xml:lang="en" slug="search-results"><![CDATA[Search results]]></text>
 			</name>
 			<query connector="wbol" parameters="/search-results?ids=@stwsearchids&amp;locale=@stwsearchlocale"><![CDATA[(
-				$icons := {
-					"Portal": "globe", "Area": "folder", "Page": "file-lines",
-					"Accordion": "bars-staggered", "Breadcrumbs": "chevrons-right",
-					"Calendar": "calendar-days", "Chart": "chart-column",
-					"Api": "server", "ClientScript": "code", "Script": "code",
-					"Form": "rectangle-list",
-					"Geomap": "map-location-dot", "Graph": "diagram-project",
-					"Imagemap": "image", "Languages": "language", "List": "list",
-					"Menus": "bars", "Pivot": "table-cells", "Shortcut": "arrow-up-right-from-square",
-					"Table": "table", "Tabs": "window-restore", "Text": "align-left",
-					"Tree": "sitemap"
-				};
 				$.(
-					$icon := $lookup($icons, type = "Content" ? subtype : type);
 					{
-						"icon": "<i class='fa-light fa-fw fa-" & ($icon ? $icon : "rectangle") & "' aria-hidden='true'></i> ",
+						"icon": "<i class='fa-light fa-fw fa-" & icon & "' aria-hidden='true'></i> ",
 						"url": "/stws/edit/edit-" & (type in ["Portal", "Area", "Page"] ? $lowercase(type) : "content"),
 						"uuid": uuid,
 						"name": $replace($replace($replace(name, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
@@ -582,7 +569,7 @@ fapf\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@
 					</layout>
 					<options>
 						<option ref="c6TC0s1xSa5NgDIgMyCbIhL">
-							<text xml:lang="en"><![CDATA[Webbase <span style="float:right"><i class="fa-kit fa-light-folder-circle-plus" aria-label="New area"></i> <i class="fa-kit fa-light-file-circle-plus" aria-label="New page"></i> <i class="fa-kit fa-light-rectangle-circle-plus" aria-label="New content"></i></span>]]></text>
+							<text xml:lang="en"><![CDATA[Webbase <span style="float:right"><i class="fa-kit fa-light-folder-circle-plus" role="button" tabindex="0" title="New area" aria-label="New area" onclick="_stwStudioCreate(event,&quot;Area&quot;)" onkeydown="_stwStudioIconKey(event)"></i> <i class="fa-kit fa-light-file-circle-plus" role="button" tabindex="0" title="New page" aria-label="New page" onclick="_stwStudioCreate(event,&quot;Page&quot;)" onkeydown="_stwStudioIconKey(event)"></i> <i class="fa-kit fa-light-rectangle-circle-plus" role="button" tabindex="0" title="New content" aria-label="New content" onclick="_stwStudioCreate(event,&quot;Content&quot;)" onkeydown="_stwStudioIconKey(event)"></i></span>]]></text>
 						</option>
 						<option ref="c7StudioRoleList000001">
 							<text xml:lang="en"><![CDATA[Visibilities]]></text>
@@ -594,20 +581,7 @@ fapf\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@
 						<text xml:lang="en" slug="webbase"><![CDATA[Webbase]]></text>
 					</name>
 					<query connector="wbol" parameters="/"><![CDATA[(
-					$icons := {
-						"Portal": "globe", "Area": "folder", "Page": "file-lines",
-						"Accordion": "bars-staggered", "Breadcrumbs": "chevrons-right",
-						"Calendar": "calendar-days", "Chart": "chart-column",
-						"Api": "server", "ClientScript": "code", "Script": "code",
-						"Form": "rectangle-list",
-						"Geomap": "map-location-dot", "Graph": "diagram-project",
-						"Imagemap": "image", "Languages": "language", "List": "list",
-						"Menus": "bars", "Pivot": "table-cells", "Shortcut": "arrow-up-right-from-square",
-						"Table": "table", "Tabs": "window-restore", "Text": "align-left",
-						"Tree": "sitemap"
-					};
 					$tree := function($node) {(
-						$icon := $lookup($icons, $node.type = "Content" ? $node.subtype : $node.type);
 						$lock := $node.blocked ? ($node.blocked = $stwlogin ?
 							"<span data-stw-lock class='fa-light fa-fw fa-lock-open' aria-label='Locked by you'></span>" :
 							"<span data-stw-lock class='fa-light fa-fw fa-lock' aria-label='Locked by another user'></span>") :
@@ -624,7 +598,7 @@ fapf\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@
 						$badges := $lock & $section & $visibility;
 						{
 							"icon": ($badges ? "<span style='float:right'>" & $badges & "</span>" : "") &
-								"<span class='fa-light fa-fw fa-" & ($icon ? $icon : "rectangle") & "' aria-hidden='true'></span>",
+								"<span class='fa-light fa-fw fa-" & $node.icon & "' aria-hidden='true'></span>",
 							"url": "/stws/edit/edit-" & ($node.type in ["Portal", "Area", "Page"] ? $lowercase($node.type) : "content"),
 							"uuid": $node.uuid,
 							"name": $node.name.en,
@@ -634,7 +608,7 @@ fapf\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@
 					)};
 					$tree($))]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[ft(' ')apf\a('data-stw-editor data-uuid="@@uuid" onclick="event.preventDefault();_stwSendEditorRequest('@@url','@@uuid' )"')]]></text>
+						<text xml:lang="en"><![CDATA[ft(' ')apf\a('data-stw-editor data-uuid="@@uuid" data-stw-type="@@type" onclick="event.preventDefault();_stwSendEditorRequest('@@url','@@uuid' )"')]]></text>
 					</layout>
 				</content>
 				<content uuid="c6TC0s1xSa5SWiCO4QcQf7T" origin="a6T6S55WbZjerGVamxGi8kA" type="tree">
@@ -721,9 +695,9 @@ b('.;stwsubmit;assistant;/chat')t('Send')b('.;stwsubmit;assistant;/apply')t('App
 					<layout>
 						<text xml:lang="en"><![CDATA[
 \A('style="display:flex;flex:0 0 auto;align-items:center;justify-content:space-evenly;gap:0.5rem;"')
-t('<i class="fa-light fa-fw fa-arrow-left"></i><i class="fa-light fa-fw fa-arrow-right"></i><i class="fa-light fa-rotate-right"></i><i class="fa-light fa-fw fa-house"></i>')
-e(';url;@rul')\a('onchange="alert()" style="flex-grow:1;min-width:0;width:100%;box-sizing:border-box;margin:0;"')\n('style="display:flex;flex:1 1 0;min-height:0;"')
-O('@url')
+t('<i class="fa-light fa-fw fa-location-crosshairs" title="Reveal page in Webbase" aria-label="Reveal page in Webbase" onclick="_stwStudioRevealPage()"></i><i class="fa-light fa-fw fa-arrow-left" role="button" tabindex="0" title="Back" aria-label="Back" onclick="_stwStudioBack()" onkeydown="_stwStudioIconKey(event)"></i><i class="fa-light fa-fw fa-arrow-right" role="button" tabindex="0" title="Forward" aria-label="Forward" onclick="_stwStudioForward()" onkeydown="_stwStudioIconKey(event)"></i><i class="fa-light fa-rotate-right" role="button" tabindex="0" title="Refresh" aria-label="Refresh" onclick="_stwStudioRefresh()" onkeydown="_stwStudioIconKey(event)"></i><i class="fa-light fa-fw fa-house" role="button" tabindex="0" title="Home" aria-label="Home" onclick="_stwStudioNavigate(&quot;/&quot;,true)" onkeydown="_stwStudioIconKey(event)"></i>')
+e(';url;@url')\a('data-stw-studio-url onchange="_stwStudioNavigate(this.value,true)" onkeydown="_stwStudioUrlKey(event)" aria-label="Portal URL" style="flex-grow:1;min-width:0;width:100%;box-sizing:border-box;margin:0;"')\n('style="display:flex;flex:1 1 0;min-height:0;"')
+O('@url')\a('id="stwStudioPreview" title="Portal preview" onload="_stwStudioSyncUrl()"')
 ]]></text>
 					</layout>
 				</content>

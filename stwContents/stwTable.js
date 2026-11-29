@@ -14,6 +14,7 @@ import { registerElement } from "../stwComponents/stwFactory.js";
 import { STWContent } from "../stwElements/stwContent.js";
 
 class STWTable extends STWContent {
+	icon = "table";
 	async render(_request, session, records) {
 		if (!records.fields.length)
 			return "";

@@ -13,11 +13,15 @@ All WBOL elements derive from `STWElement` share a common set of properties:
 |--------------|------------------|-----------------------------------------------------------------------------|
 | `uuid`       | `string`         | Unique identifier for the element.                                          |
 | `type`       | `string`         | The type of the element (e.g., "Portal", "Area", "Page", "Content").          |
+| `icon`       | `string`         | Default Font Awesome icon name for the element type or content subtype.      |
 | `name`       | `string`         | Human-readable name of the element.                                         |
 | `slug`       | `string`         | Union of slugs from the root element makes up the URL of the element        |
 | `children`   | `STWElement[]`   | Array of child elements (all types except `STWPortal`).                       |
 | `localize()` | `(session, key) => string` | Returns a localized string for the given key and session.         |
 
+Each concrete class initializes its own icon; the base fallback is `rectangle`.
+Icons are not configurable per element, and the icon name does not include
+Font Awesome style or `fa-` classes.
 
 ## Derived Elements
 

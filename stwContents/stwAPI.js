@@ -13,6 +13,7 @@ import { STWIndex } from "../stwElements/stwIndex.js";
 import { STWShortcut } from "./stwShortcut.js";
 
 class STWAPI extends STWContent {
+	icon = "server";
 	async serve(_request, session, ref) {
 		if (!(this.isVisible(session) & 1) || (ref && !(ref.isVisible(session) & 1)))
 			return secureResponse("Forbidden", { status: 403 });

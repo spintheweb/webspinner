@@ -15,6 +15,7 @@ import { STWContent } from "../stwElements/stwContent.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
 
 class STWLanguages extends STWContent {
+	icon = "language";
 	serve(_req, session) {
 		if (session.portal.langs.length == 1)
 			return new Promise((resolve) => resolve(secureResponse(null, { status: 204 })));

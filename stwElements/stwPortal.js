@@ -30,6 +30,7 @@ import { watch } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 
 class STWPortal extends STWElement {
+	icon = "globe";
 	static #instance;
 	static index = STWIndex;
 	langs;

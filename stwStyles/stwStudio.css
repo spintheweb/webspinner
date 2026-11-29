@@ -1,6 +1,31 @@
 .stwStudioPage #frame {
-	--stw-frame-columns: minmax(0, var(--stw-left-width, 20rem)) var(--stw-left-bar-width, 1px) minmax(0, 1fr) var(--stw-right-bar-width, 1px) minmax(0, var(--stw-right-width, 20rem));
+	--stw-frame-columns: minmax(0, var(--stw-left-width, 25rem)) var(--stw-left-bar-width, 1px) minmax(0, 1fr) var(--stw-right-bar-width, 1px) minmax(0, var(--stw-right-width, 25rem));
 	min-height: 0;
+}
+
+.stwStudioPage #frame > #leftPanel,
+.stwStudioPage #frame > #rightPanel {
+	max-width: none;
+}
+
+.stwStudioPage #frame > #leftPanel {
+	grid-column: 1;
+}
+
+.stwStudioPage #frame > #leftPanel + .stwStudioSplitter {
+	grid-column: 2;
+}
+
+.stwStudioPage #frame > #main {
+	grid-column: 3;
+}
+
+.stwStudioPage #frame > #main + .stwStudioSplitter {
+	grid-column: 4;
+}
+
+.stwStudioPage #frame > #rightPanel {
+	grid-column: 5;
 }
 
 .stwStudioPage #frame.stwStudioAutoHideLeft > #leftPanel,

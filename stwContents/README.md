@@ -30,6 +30,32 @@ Implements the `STWBreadcrumbs` content type. Displays breadcrumb navigation bas
 
 ---
 
+## stwBPMN.js
+
+The `bpmn` content displays one BPMN 2.0 XML diagram returned by a connector.
+Set the XML field with `\s('field="diagram" mode="view"')`; `field` is required
+and `mode` is `view` (default) or `edit`. No record, null, or an empty XML field
+uses the content's `nodata` behavior. Multiple records or an invalid field produce
+a content error. The XML field cannot use the reserved `stw` prefix. Invalid
+BPMN XML is reported in the diagram area.
+
+In edit mode the remaining WBLL layout is rendered as a form. Add a WBLL button
+to choose a connector action and any other fields needed by that action. The
+current diagram is serialized and submitted under the configured XML field name;
+do not add a second form input with that name. For example:
+
+```text
+\s('field="diagram" mode="edit" key="id"')e(';id;@@id')\a('type="hidden"')b('.;stwupdate')t('Save')
+```
+
+Configure the query and connector for the desired database or other action.
+The view mode does not render editing controls; enforce write authorization
+through content visibility and the configured action. The diagram canvas defaults to
+`30rem` high. The browser loads bpmn-js and its styles from unpkg; bpmn-js is
+subject to its own license and attribution requirements.
+
+---
+
 ## stwCalendar.js
 
 Implements the `STWCalendar` content type. Shows events or records in a calendar view (month, week, or day), with navigation and localization support. Month and week views use the first day of the week for the selected session language.
@@ -137,6 +163,11 @@ Implements the `STWTable` content type. Displays tabular data with dynamic rows 
 ## stwTabs.js
 
 Implements the `STWTabs` content type. Organizes content into tabbed interfaces for easy switching between sections.
+Click the active tab to collapse or reopen its content without reloading it.
+Selecting another tab opens that tab. In Studio, collapsing its sidebar tabs
+also shrinks the left panel; reopening them restores its previous width.
+Studio's left panel initially uses `25rem` when space permits. Both side
+panels are limited to `30rem` each.
 
 ---
 

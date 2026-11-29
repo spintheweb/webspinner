@@ -34,6 +34,7 @@ import { STWGeomap } from "../stwContents/stwGeomap.js";
 import { STWCalendar } from "../stwContents/stwCalendar.js";
 import { STWKeypad } from "../stwContents/stwKeypad.js";
 import { STWChart } from "../stwContents/stwChart.js";
+import { STWBPMN } from "../stwContents/stwBPMN.js";
 import { STWShortcut } from "../stwContents/stwShortcut.js";
 import { STWAPI } from "../stwContents/stwAPI.js";
 import { STWText } from "../stwContents/stwText.js";
@@ -294,6 +295,89 @@ function geomapTestControls(markers = Buffer.from("[]").toString("base64")) {
 		DomEvent: { disableClickPropagation() {} }
 	};
 }
+
+test("BPMN renders connector XML and WBLL action controls only in edit mode", async () => {
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), sessionId: "bpmn-test" };
+	const xml = '<definitions name="Caf\u00e9"><!-- </script> --></definitions>';
+	const records = { fields: ["id", "Diagram"], rows: [{ id: "42", Diagram: xml }] };
+	const create = mode => new STWBPMN({
+		uuid: "bpmn", subtype: "Bpmn",
+		layout: { en: `\\s('field="diagram" mode="${mode}" key="id"')e(';id;@@id')b('.;stwupdate')` }
+	});
+	const placeholders = new Map([...session.placeholders, ["@@id", "42"]]);
+	const edit = await create("edit").render(null, session, records, placeholders);
+	const data = JSON.parse(Buffer.from(edit.match(/data-stw-bpmn="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.deepEqual(data, { mode: "edit", field: "Diagram", xml });
+	assert.match(edit, /bpmn-modeler\.production\.min\.js/);
+	assert.match(edit, /data-stw-action-token=/);
+	assert.doesNotMatch(edit, /<!-- <\/script> -->/);
+	const view = await create("view").render(null, session, records, placeholders);
+	assert.match(view, /bpmn-navigated-viewer\.production\.min\.js/);
+	assert.doesNotMatch(view, /<form|data-stw-action-token=/);
+});
+
+test("BPMN handles absent and invalid connector data", async () => {
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), sessionId: "bpmn-test" };
+	const create = settings => new STWBPMN({ uuid: "bpmn", subtype: "Bpmn", layout: { en: `\\s('${settings}')` } });
+	const render = (settings, fields, rows) => create(settings).render(null, session, { fields, rows });
+	assert.equal(await render('field="xml"', [], []), "");
+	assert.equal(await render('field="xml"', ["xml"], [{ xml: null }]), "");
+	await assert.rejects(render('field="xml"', ["xml"], [{ xml: "a" }, { xml: "b" }]), /exactly one/);
+	await assert.rejects(render('field="xml"', ["other"], [{ other: "a" }]), /field not found/);
+	await assert.rejects(render('field="xml"', ["xml"], [{ xml: 42 }]), /must contain a string/);
+	await assert.rejects(render('field="stwxml"', ["stwxml"], [{ stwxml: "a" }]), /reserved stw prefix/);
+	await assert.rejects(render('field="xml" mode="other"', [], []), /Unsupported BPMN mode/);
+});
+
+test("BPMN save serializes edits before submitting and blocks concurrent submissions", async () => {
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), sessionId: "bpmn-test" };
+	const bpmn = new STWBPMN({ uuid: "bpmn", subtype: "Bpmn", layout: { en: `\\s('field="xml" mode="edit"')b('.;stwupdate')` } });
+	const html = await bpmn.render(null, session, { fields: ["xml"], rows: [{ xml: "<old/>" }] });
+	const source = html.match(/<script name="STWBPMN"[^>]*>([\s\S]*?)<\/script>/)[1];
+	let submit, input, resolveSave, sent, saveCalls = 0;
+	const alerts = [];
+	const form = {
+		append(element) { input = element; },
+		addEventListener(_type, handler) { submit = handler; },
+		requestSubmit(button) {
+			const event = { submitter: button, preventDefault() { throw new Error("Resubmission prevented"); }, stopPropagation() {} };
+			submit(event);
+			sent = { button, value: input.value };
+		}
+	};
+	const root = {
+		dataset: { stwBpmn: html.match(/data-stw-bpmn="([^"]+)"/)[1] },
+		querySelector(selector) { return selector === "form" ? form : {}; },
+		isConnected: true
+	};
+	class Modeler {
+		async importXML(xml) { assert.equal(xml, "<old/>"); }
+		get() { return { zoom() {} }; }
+		saveXML() { saveCalls++; return new Promise(resolve => { resolveSave = resolve; }); }
+		destroy() {}
+	}
+	const context = {
+		window: { stwBpmnModeler: Modeler, alert: message => alerts.push(message) },
+		document: { body: {}, createElement: () => ({}) },
+		MutationObserver: class { observe() {} disconnect() {} },
+		TextDecoder, Uint8Array, atob, console, setTimeout
+	};
+	runInNewContext(source, context);
+	await context.fnSTWBPMN({ parentElement: root });
+	const button = { dataset: { stwActionToken: "signed" } };
+	const event = () => ({ submitter: button, preventDefault() {}, stopPropagation() {} });
+	await submit({ submitter: null, preventDefault() {}, stopPropagation() {} });
+	assert.match(alerts[0], /requires a WBLL action button/);
+	assert.equal(saveCalls, 0);
+	const first = submit(event());
+	await submit(event());
+	assert.equal(saveCalls, 1);
+	assert.equal(sent, undefined);
+	resolveSave({ xml: "<edited/>" });
+	await first;
+	assert.equal(input.name, "xml");
+	assert.deepEqual(sent, { button, value: "<edited/>" });
+});
 
 test("chart maps axis symbols to connector fields in order and preserves series and color values", async () => {
 	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
@@ -1050,7 +1134,16 @@ test("studio splitbars resize panels and respect available space and hidden pane
 	});
 	const leftBar = makeBar();
 	const rightBar = makeBar();
-	const left = { id: "leftPanel", style: {}, childElementCount: 0, nextElementSibling: leftBar };
+	const leftClasses = new Set();
+	const left = {
+		id: "leftPanel", style: {}, childElementCount: 0, nextElementSibling: leftBar,
+		classList: {
+			contains: name => leftClasses.has(name),
+			add: name => leftClasses.add(name),
+			remove: name => leftClasses.delete(name)
+		},
+		querySelector: () => ({ getBoundingClientRect: () => ({ width: 52 }) })
+	};
 	const right = { id: "rightPanel", style: {}, childElementCount: 0, previousElementSibling: rightBar };
 	const properties = {};
 	const classes = new Set();
@@ -1089,7 +1182,7 @@ test("studio splitbars resize panels and respect available space and hidden pane
 	left.childElementCount = 1;
 	right.childElementCount = 1;
 	visibilityChanged();
-	assert.equal(properties["--stw-left-width"], "320px");
+	assert.equal(properties["--stw-left-width"], "400px");
 	assert.equal(properties["--stw-right-width"], "320px");
 	assert.equal(properties["--stw-left-bar-width"], "1px");
 	assert.equal(leftBar.attributes.role, "separator");
@@ -1098,8 +1191,8 @@ test("studio splitbars resize panels and respect available space and hidden pane
 
 	const event = (clientX, pointerId = 1) => ({ button: 0, pointerId, clientX, preventDefault() {} });
 	leftBar.handlers.pointerdown(event(250));
-	leftBar.handlers.pointermove(event(370));
-	leftBar.handlers.pointerup(event(370));
+	leftBar.handlers.pointermove(event(290));
+	leftBar.handlers.pointerup(event(290));
 	assert.equal(properties["--stw-left-width"], "440px");
 	rightBar.handlers.pointerdown(event(950));
 	rightBar.handlers.pointermove(event(890));
@@ -1136,7 +1229,8 @@ test("studio splitbars resize panels and respect available space and hidden pane
 	rightBar.handlers.keydown({ key: "ArrowLeft", shiftKey: true, preventDefault() {} });
 	assert.equal(properties["--stw-right-width"], "370px");
 	rightBar.handlers.keydown({ key: "End", preventDefault() {} });
-	assert.equal(properties["--stw-right-width"], "558px");
+	assert.equal(properties["--stw-right-width"], "480px");
+	assert.equal(rightBar.attributes["aria-valuemax"], "480");
 
 	frame.clientWidth = 500;
 	handlers.resize();
@@ -1147,7 +1241,7 @@ test("studio splitbars resize panels and respect available space and hidden pane
 	assert.ok(Number(leftBar.attributes["aria-valuemin"]) <= Number(leftBar.attributes["aria-valuemax"]));
 	frame.clientWidth = 1200;
 	handlers.resize();
-	assert.equal(properties["--stw-right-width"], "558px");
+	assert.equal(properties["--stw-right-width"], "480px");
 	assert.equal(rightBar.hidden, false);
 	assert.ok(!classes.has("stwStudioAutoHideRight"));
 
@@ -1169,6 +1263,54 @@ test("studio splitbars resize panels and respect available space and hidden pane
 	rootFontSize = 20;
 	handlers.resize();
 	assert.equal(properties["--stw-left-width"], "400px");
+	assert.equal(properties["--stw-right-width"], "400px");
+
+	left.classList.add("stwStudioTabsCollapsed");
+	visibilityChanged();
+	assert.equal(properties["--stw-left-width"], "52px");
+	assert.equal(properties["--stw-left-bar-width"], "0px");
+	assert.equal(leftBar.hidden, true);
+	rightBar.handlers.keydown({ key: "ArrowLeft", preventDefault() {} });
+	assert.equal(properties["--stw-right-width"], "410px");
+	left.classList.remove("stwStudioTabsCollapsed");
+	visibilityChanged();
+	assert.equal(properties["--stw-left-width"], "400px");
+	assert.equal(properties["--stw-right-width"], "410px");
+	assert.equal(leftBar.hidden, false);
+
+	frame.clientWidth = 2000;
+	handlers.resize();
+	leftBar.handlers.keydown({ key: "End", preventDefault() {} });
+	rightBar.handlers.keydown({ key: "End", preventDefault() {} });
+	assert.equal(properties["--stw-left-width"], "600px");
+	assert.equal(properties["--stw-right-width"], "600px");
+	assert.equal(leftBar.attributes["aria-valuemax"], "600");
+	rootFontSize = 16;
+	handlers.resize();
+	assert.equal(properties["--stw-left-width"], "480px");
+	assert.equal(properties["--stw-right-width"], "480px");
+	leftBar.handlers.keydown({ key: "Home", preventDefault() {} });
+	rightBar.handlers.keydown({ key: "Home", preventDefault() {} });
+	leftBar.handlers.pointerdown(event(0));
+	leftBar.handlers.pointermove(event(1000));
+	leftBar.handlers.pointerup(event(1000));
+	rightBar.handlers.pointerdown(event(1000));
+	rightBar.handlers.pointermove(event(0));
+	rightBar.handlers.pointerup(event(0));
+	assert.equal(properties["--stw-left-width"], "480px");
+	assert.equal(properties["--stw-right-width"], "480px");
+
+	rightBar.handlers.keydown({ key: "Home", preventDefault() {} });
+	frame.clientWidth = 1000;
+	handlers.resize();
+	leftBar.handlers.keydown({ key: "End", preventDefault() {} });
+	assert.equal(properties["--stw-left-width"], "478px");
+	assert.equal(leftBar.attributes["aria-valuemax"], "478");
+
+	frame.clientWidth = 2000;
+	rootFontSize = 20;
+	context._stwSetupSplitters();
+	assert.equal(properties["--stw-left-width"], "500px");
 	assert.equal(properties["--stw-right-width"], "400px");
 });
 
@@ -1306,6 +1448,95 @@ test("studio editor links bypass the general navigation handler", async () => {
 	context._stwHandleNavClick({ composedPath: () => [node], preventDefault: () => { prevented = true; } });
 	assert.equal(prevented, true);
 	assert.equal(context.window.location.href, "/stws/edit/edit-page?uuid=page-1");
+});
+
+test("studio creates elements under the nearest valid selected ancestor", async () => {
+	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
+	const node = (uuid, type, parent) => ({
+		firstElementChild: { querySelector: () => ({ dataset: { uuid, stwType: type } }) },
+		parentElement: { closest: () => parent }
+	});
+	const area = node("area", "Area", null);
+	const page = node("page", "Page", area);
+	const content = node("content", "Content", page);
+	let selected = content, failure = false;
+	const requests = [], messages = [], alerts = [];
+	const tree = {
+		querySelector: () => selected ? { closest: () => selected } : null,
+		contains: candidate => [area, page, content].includes(candidate)
+	};
+	const context = {
+		document: {
+			addEventListener() {},
+			getElementById: id => id === "c6TC0s1xSa5NgDIgMyCbIhL" ? tree : null
+		},
+		window: { addEventListener() {}, alert: message => alerts.push(message), location: { search: "" } },
+		stwCanStudio: true, WebSocket: { OPEN: 1 },
+		stwWS: { readyState: 1, send: message => messages.push(JSON.parse(message)) },
+		fetch: async (url, options) => {
+			requests.push({ url, options });
+			if (url === "/wbol") return failure
+				? { ok: false, status: 403, text: async () => "Forbidden" }
+				: { ok: true, json: async () => ({ uuid: "created" }) };
+			return { ok: true, json: async () => ({ blocked: "alice", token: "token" }) };
+		}
+	};
+	runInNewContext(source, context);
+	const event = { preventDefault() {}, stopPropagation() {} };
+	for (const [type, parent, subtype] of [["Area", "area"], ["Page", "area"], ["Content", "page", "Text"]]) {
+		const requestIndex = requests.length, messageIndex = messages.length;
+		await context._stwStudioCreate(event, type);
+		const body = JSON.parse(requests[requestIndex].options.body);
+		assert.equal(body.parentId, parent);
+		assert.equal(body.element.type, type);
+		assert.equal(body.element.subtype, subtype);
+		assert.equal(body.element.slug.en, "newelement");
+		assert.equal(messages[messageIndex].resource, "c6TC0s1xSa5NgDIgMyCbIhL");
+		assert.equal(messages[messageIndex + 1].resource, `/stws/edit/edit-${type.toLowerCase()}`);
+	}
+	selected = null;
+	await context._stwStudioCreate(event, "Page");
+	assert.match(alerts.at(-1), /Select an element/);
+	selected = content;
+	failure = true;
+	const before = messages.length;
+	await context._stwStudioCreate(event, "Content");
+	assert.match(alerts.at(-1), /Could not create content \(403\)/);
+	assert.equal(messages.length, before);
+});
+
+test("studio default element definitions can be created through the in-memory API", async () => {
+	const area = new STWArea({ type: "Area", uuid: "studio-create-area", visibility: { developer: true } });
+	const page = new STWPage({ type: "Page", uuid: "studio-create-page", visibility: { developer: true } });
+	page.parent = area;
+	area.children.push(page);
+	STWIndex.set(area.uuid, area);
+	STWIndex.set(page.uuid, page);
+	const session = { roles: ["developer"], portal: STWPortal.instance, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const created = [];
+	try {
+		for (const [type, parent, subtype] of [["Area", area], ["Page", area], ["Content", page, "Text"]]) {
+			const definition = { type, slug: { en: "newelement" } };
+			if (subtype) definition.subtype = subtype;
+			const response = await handleWbolApi(new Request("http://localhost/wbol", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ parentId: parent.uuid, element: definition })
+			}), session);
+			assert.equal(response.status, 201);
+			const data = await response.json();
+			created.push(data.uuid);
+			const element = STWIndex.get(data.uuid);
+			assert.equal(element.parent, parent);
+			assert.equal(element.type, subtype || type);
+			assert.equal(element.name.get("en"), `New ${type}`);
+			assert.equal(element.slug.get("en"), definition.slug.en);
+		}
+	} finally {
+		for (const uuid of created) STWIndex.delete(uuid);
+		STWIndex.delete(area.uuid);
+		STWIndex.delete(page.uuid);
+	}
 });
 
 test("studio editor acquires and releases its block when the dialog closes", async () => {
@@ -1870,6 +2101,127 @@ test("WebSocket reports studio access only for development roles", async () => {
 		})));
 		assert.deepEqual(messages, [{ method: "AUTH", canStudio: expected }]);
 	}
+});
+
+test("WebSocket identifies the resolved preview page for Studio users", async () => {
+	const portal = STWPortal.instance;
+	const previousFind = portal.find;
+	const hadOwnFind = Object.hasOwn(portal, "find");
+	const page = new STWPage({ uuid: "preview-page" });
+	const area = new STWArea({ uuid: "preview-area", mainpage: page.uuid });
+	page.isVisible = area.isVisible = () => 1;
+	page.contents = () => [];
+	STWIndex.set(page.uuid, page);
+	portal.find = (_session, path) => path === "/area" ? area : page;
+	try {
+		for (const [roles, resource, expected] of [
+			[["developer"], "/", { method: "AUTH", canStudio: true, pageId: page.uuid }],
+			[["developer"], "/area", { method: "AUTH", canStudio: true, pageId: page.uuid }],
+			[["guest"], "/area", { method: "AUTH", canStudio: false }]
+		]) {
+			const session = new STWSession(`preview-${roles[0]}-${resource}`, {}, portal);
+			session.roles = roles;
+			const handlers = new Map(), messages = [];
+			const socket = {
+				on: (event, handler) => handlers.set(event, handler),
+				send: message => messages.push(JSON.parse(message))
+			};
+			handleWebSocket(new Request("http://localhost/?tab=preview"), socket, session, new Map());
+			await handlers.get("message")(Buffer.from(JSON.stringify({
+				method: "HEAD", resource, options: { lang: "en", langs: ["en"], tz: "UTC" }
+			})));
+			assert.deepEqual(messages, [expected]);
+		}
+	} finally {
+		STWIndex.delete(page.uuid);
+		if (hadOwnFind) portal.find = previousFind;
+		else delete portal.find;
+	}
+});
+
+test("Studio preview navigation controls track and navigate the frame", async () => {
+	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
+	const calls = [];
+	const input = { value: "" };
+	const frame = {
+		dataset: {},
+		contentWindow: {
+			location: { href: "https://example.test/area/page", reload: () => calls.push("refresh") },
+			history: { back: () => calls.push("back"), forward: () => calls.push("forward") }
+		}
+	};
+	const alerts = [];
+	const context = {
+		URL,
+		MouseEvent: class { constructor(type) { this.type = type; } },
+		window: {
+			location: { origin: "https://example.test", href: "https://example.test/stws" },
+			addEventListener() {},
+			alert: message => alerts.push(message)
+		},
+		document: {
+			addEventListener() {},
+			getElementById: id => id === "stwStudioPreview" ? frame : null,
+			querySelector: () => input
+		}
+	};
+	runInNewContext(source, context);
+	context._stwStudioSyncUrl();
+	assert.equal(input.value, "https://example.test/area/page");
+	context._stwStudioBack();
+	context._stwStudioForward();
+	context._stwStudioRefresh();
+	assert.deepEqual(calls, ["back", "forward", "refresh"]);
+	let prevented = false;
+	context._stwStudioUrlKey({ key: "Enter", currentTarget: { value: "../other" }, preventDefault: () => { prevented = true; } });
+	assert.ok(prevented);
+	assert.equal(frame.src, "https://example.test/other");
+	context._stwStudioNavigate("/", true);
+	assert.equal(frame.src, "https://example.test/");
+	context._stwStudioNavigate("https://other.test/", true);
+	assert.equal(frame.src, "https://example.test/");
+	assert.deepEqual(alerts, ["The portal preview only supports URLs on this site."]);
+	let clicked = false;
+	context._stwStudioIconKey({ key: " ", currentTarget: { dispatchEvent: event => { clicked = event.type === "click"; } }, preventDefault() {} });
+	assert.ok(clicked);
+});
+
+test("Studio reveals the preview page without opening its editor", async () => {
+	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
+	const selected = new Set();
+	const arrowClasses = new Set(["fa-angle-right"]);
+	const arrow = { classList: { replace: (oldName, newName) => { arrowClasses.delete(oldName); arrowClasses.add(newName); } } };
+	const tree = {
+		querySelectorAll: () => [anchor],
+		querySelector: () => ({ classList: { remove: name => selected.delete(name) } }),
+		closest: () => null
+	};
+	const ul = { tagName: "UL", style: {}, parentElement: tree, previousElementSibling: { querySelector: () => arrow } };
+	const row = {
+		parentElement: { parentElement: ul },
+		classList: { add: name => selected.add(name) },
+		scrollIntoView: () => selected.add("scrolled")
+	};
+	const anchor = { dataset: { uuid: "page" }, closest: () => ({ firstElementChild: row }) };
+	const structure = { classList: { contains: () => true } };
+	const list = { querySelector: selector => selector.startsWith("dt") ? structure : { hidden: false } };
+	const tabs = { querySelector: () => list };
+	const preview = { stwCurrentPageId: "page" };
+	const frame = { contentWindow: preview };
+	const elements = {
+		stwStudioPreview: frame, c6TC0s1xSa5NgDIgMyCdmzX: tabs, c6TC0s1xSa5NgDIgMyCbIhL: tree
+	};
+	const alerts = [];
+	const context = {
+		window: { addEventListener() {}, alert: message => alerts.push(message) },
+		document: { addEventListener() {}, getElementById: id => elements[id] }
+	};
+	runInNewContext(source, context);
+	await context._stwStudioRevealPage();
+	assert.deepEqual([...selected], ["stwSelected", "scrolled"]);
+	assert.equal(ul.style.display, "block");
+	assert.ok(arrowClasses.has("fa-angle-down"));
+	assert.deepEqual(alerts, []);
 });
 
 test("concurrent WebSocket choice queries preserve session roles and request placeholders", async () => {
@@ -2520,9 +2872,52 @@ test("WBOL lists registered content types only for developers", async () => {
 	assert.equal((await handleWbolApi(request("PATCH"), { roles: ["developer"] })).status, 405);
 });
 
+test("element icons follow their type and content subtype through API type changes", async () => {
+	const portal = new STWPortal({ uuid: "icon-portal", langs: ["en"] });
+	const area = new STWArea({ uuid: "icon-area", visibility: { developer: true } });
+	const content = new STWText({ uuid: "icon-content", type: "Content", subtype: "Text", icon: "user" });
+	area.parent = portal;
+	content.parent = area;
+	portal.children.push(area);
+	area.children.push(content);
+	STWIndex.set(area.uuid, area);
+	STWIndex.set(content.uuid, content);
+	const session = { roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const call = (path, method = "GET", body) => handleWbolApi(
+		new Request(`http://localhost/wbol/${path}`, {
+			method,
+			headers: body === undefined ? {} : { "Content-Type": "application/json" },
+			body: body === undefined ? undefined : JSON.stringify(body)
+		}), session
+	);
+	try {
+		assert.equal(portal.icon, "globe");
+		assert.equal(area.icon, "folder");
+		assert.equal(new STWPage({ uuid: "icon-page" }).icon, "file-lines");
+		assert.equal(content.icon, "align-left");
+		assert.equal(new STWBPMN({ uuid: "icon-bpmn", type: "Content", subtype: "Bpmn" }).icon, "diagram-project");
+		assert.equal(new STWContent({ uuid: "icon-unknown", subtype: "Unknown" }).icon, "rectangle");
+		assert.equal((await (await call(content.uuid)).json()).icon, "align-left");
+		const tree = await (await call("")).json();
+		assert.equal(tree.children[0].children[0].icon, "align-left");
+		assert.equal((await call(content.uuid, "PATCH", { icon: "user" })).status, 400);
+		assert.equal((await call("", "POST", {
+			parentId: area.uuid, element: { type: "Text", uuid: "icon-new", icon: "user" }
+		})).status, 400);
+		const updated = await call(content.uuid, "PATCH", { type: "Table" });
+		assert.equal(updated.status, 200);
+		assert.equal((await updated.json()).icon, "table");
+		assert.equal(STWIndex.get(content.uuid).icon, "table");
+	} finally {
+		STWIndex.delete(content.uuid);
+		STWIndex.delete(area.uuid);
+		STWIndex.delete(portal.uuid);
+	}
+});
+
 test("Studio search result records retain order and exclude inaccessible elements", async () => {
 	const portal = new STWPortal({ uuid: "search-test-portal", langs: ["en", "fr"] });
-	const visible = new STWContent({
+	const visible = new STWText({
 		uuid: "search-visible", subtype: "Text", name: { en: "Name", fr: "Nom" },
 		visibility: { developer: true }
 	});
@@ -2544,13 +2939,13 @@ test("Studio search result records retain order and exclude inaccessible element
 	try {
 		const response = await call(encode([visible.uuid, hidden.uuid, area.uuid, "missing"]));
 		assert.deepEqual(await response.json(), [
-			{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text" },
-			{ name: "Zone", uuid: area.uuid, type: "Area", subtype: "Area" }
+			{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text", icon: "align-left" },
+			{ name: "Zone", uuid: area.uuid, type: "Area", subtype: "Area", icon: "folder" }
 		]);
 		const records = await STWConnectors.query(session, "wbol",
 			`/search-results?ids=${encode([visible.uuid, hidden.uuid])}&locale=fr`, { throwOnError: true });
-		assert.deepEqual(records.fields, ["name", "uuid", "type", "subtype"]);
-		assert.deepEqual(records.rows, [{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text" }]);
+		assert.deepEqual(records.fields, ["name", "uuid", "type", "subtype", "icon"]);
+		assert.deepEqual(records.rows, [{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text", icon: "align-left" }]);
 		assert.equal((await call(encode([visible.uuid]), { roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]), portal })).status, 403);
 		assert.equal((await call("not-valid!")).status, 400);
 	} finally {
@@ -3358,7 +3753,7 @@ test("tab instances route selections independently and preserve panels when clos
 	};
 	runInNewContext(script, context);
 	function makeInstance() {
-		const panel = { replacements: [], replaceChildren(...children) { this.replacements.push(children); } };
+		const panel = { hidden: false, replacements: [], replaceChildren(...children) { this.replacements.push(children); } };
 		let listener;
 		function createTab(ref, selected) {
 			const node = { selected, removed: false };
@@ -3378,6 +3773,10 @@ test("tab instances route selections independently and preserve panels when clos
 		one.nextElementSibling = two;
 		two.previousElementSibling = one;
 		const dl = {
+			classList: {
+				toggle() {},
+				contains: () => false
+			},
 			addEventListener: (_, fn) => { listener = fn; },
 			querySelector: selector => selector === "dd" ? panel : [one, two].find(node => node.selected && !node.removed)
 		};
@@ -3390,12 +3789,23 @@ test("tab instances route selections independently and preserve panels when clos
 	assert.deepEqual(sent.map(message => message.options.placeholder), ["c1", "c2"]);
 	a.two.click();
 	assert.equal(sent.length, 2);
+	assert.equal(a.panel.hidden, true);
+	a.two.click();
+	assert.equal(a.panel.hidden, false);
+	assert.equal(a.panel.replacements.length, 1);
+	a.two.click();
+	a.one.click();
+	assert.equal(a.panel.hidden, false);
+	assert.equal(sent.at(-1).resource, "one");
 	a.listener({ target: { tagName: "I", classList: { contains: () => true }, closest: () => a.one } });
 	assert.equal(a.one.removed, true);
-	assert.equal(a.panel.replacements.length, 1);
+	assert.equal(a.panel.replacements.length, 3);
 	assert.equal(b.panel.replacements.length, 1);
+	b.two.click();
+	assert.equal(b.panel.hidden, true);
 	b.listener({ target: { tagName: "I", classList: { contains: () => true }, closest: () => b.two } });
 	assert.equal(b.two.removed, true);
+	assert.equal(b.panel.hidden, false);
 	assert.equal(b.one.selected, true);
 	assert.equal(sent.at(-1).resource, "one");
 });
@@ -3747,7 +4157,7 @@ test("SEO users can edit only locale-sensitive metadata on SEO-visible elements"
 		langs: ["en", "fr", "de"],
 		visibility: { seo: true }
 	});
-	const content = new STWContent({
+	const content = new STWText({
 		uuid: seoId,
 		subtype: "Text",
 		section: "main",
@@ -3784,6 +4194,7 @@ test("SEO users can edit only locale-sensitive metadata on SEO-visible elements"
 		assert.equal(tree.children[0].visibility, 1);
 		assert.equal(tree.children[0].blocked, "editor");
 		assert.equal(tree.children[0].section, "main");
+		assert.equal(tree.children[0].icon, "align-left");
 		assert.equal("options" in tree.children[0], false);
 		const otherRoles = await (await call("?roles=guest")).json();
 		assert.deepEqual(otherRoles.children.map((child) => child.uuid), [seoId]);
@@ -3791,7 +4202,9 @@ test("SEO users can edit only locale-sensitive metadata on SEO-visible elements"
 
 		let response = await call(seoId);
 		assert.equal(response.status, 200);
-		assert.equal((await (await call(`${seoId}?locale=de`)).json()).name, "Original");
+		const localized = await (await call(`${seoId}?locale=de`)).json();
+		assert.equal(localized.name, "Original");
+		assert.equal(localized.icon, "align-left");
 		const exact = await (await call(`${seoId}?locale=de&fallback=false`)).json();
 		assert.equal(exact.name, "");
 		assert.equal(exact.slug, "");

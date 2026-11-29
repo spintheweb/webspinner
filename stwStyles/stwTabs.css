@@ -58,6 +58,10 @@
 	margin: 0;
 }
 
+.stwTabs dd[hidden] {
+	display: none !important;
+}
+
 .stwTabs dd>article {
 	padding: var(--padding-reduced);
 	border: thin solid var(--border);

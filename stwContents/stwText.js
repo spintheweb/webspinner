@@ -19,6 +19,7 @@ import { debugLog } from "../stwComponents/stwConfig.js";
 import { localizedValue } from "../stwComponents/stwLocalization.js";
 
 class STWText extends STWContent {
+	icon = "align-left";
 	async serve(req, session, ref) {
 		if (!(this.isVisible(session) & 1) || (ref && !(ref.isVisible(session) & 1))) {
 			return new Promise((resolve) => resolve(secureResponse(null, { status: 204 })));

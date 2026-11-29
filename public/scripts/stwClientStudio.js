@@ -68,17 +68,26 @@ function _stwStudioAttachPreview(host) {
 	_stwStudioSyncUrl();
 }
 
-function _stwStudioNavigate(destination) {
+function _stwStudioNavigate(destination, previewOnly = false) {
 	const frame = _stwStudioFrame();
 	let url;
 	try {
 		const base = frame?.dataset.url || window.stwStudioPreviewUrl || window.location.href;
 		url = new URL(String(destination || "").trim() || base, base);
 	} catch {
+		window.alert("Enter a valid preview URL.");
+		return;
+	}
+	if (!["http:", "https:"].includes(url.protocol)) {
+		window.alert("Enter an HTTP or HTTPS preview URL.");
 		return;
 	}
 	if (_isStudioUrl(url)) {
 		window.alert("Studio cannot be opened inside the portal preview.");
+		return;
+	}
+	if (previewOnly && (!frame || url.origin !== window.location.origin)) {
+		window.alert(frame ? "The portal preview only supports URLs on this site." : "The Studio preview is unavailable.");
 		return;
 	}
 	window.stwStudioPreviewUrl = url.href;
@@ -88,6 +97,18 @@ function _stwStudioNavigate(destination) {
 	}
 	if (frame) frame.src = url.href;
 	else window.location.assign(url.href);
+}
+
+function _stwStudioUrlKey(event) {
+	if (event.key !== "Enter") return;
+	event.preventDefault();
+	_stwStudioNavigate(event.currentTarget.value, true);
+}
+
+function _stwStudioIconKey(event) {
+	if (event.key !== "Enter" && event.key !== " ") return;
+	event.preventDefault();
+	event.currentTarget.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 }
 
 function _stwStudioBack() {
@@ -103,6 +124,64 @@ function _stwStudioForward() {
 function _stwStudioRefresh() {
 	const frame = _stwStudioFrame();
 	if (frame?.contentWindow) frame.contentWindow.location.reload();
+}
+
+async function _stwStudioRevealPage() {
+	try {
+		const preview = _stwStudioFrame()?.contentWindow;
+		const pageId = preview?.stwCurrentPageId;
+		if (!pageId) throw new Error("The current preview page is not available yet.");
+		const tabs = document.getElementById("c6TC0s1xSa5NgDIgMyCdmzX");
+		const list = tabs?.querySelector(":scope > section > dl");
+		const structure = list?.querySelector('dt[data-ref="c6TC0s1xSa5NgDIgMyCbIha"]');
+		if (!structure) throw new Error("The Webbase structure tab is unavailable.");
+		if (!structure.classList.contains("stwSelected") || list.querySelector(":scope > dd")?.hidden)
+			structure.click();
+		let tree = document.getElementById("c6TC0s1xSa5NgDIgMyCbIhL");
+		if (!tree) {
+			if (!stwWS || stwWS.readyState !== WebSocket.OPEN)
+				throw new Error("The Studio connection is unavailable.");
+			tree = await new Promise((resolve, reject) => {
+				const observer = new MutationObserver(() => {
+					const found = document.getElementById("c6TC0s1xSa5NgDIgMyCbIhL");
+					if (found) {
+						clearTimeout(timeout);
+						observer.disconnect();
+						resolve(found);
+					}
+				});
+				const timeout = setTimeout(() => {
+					observer.disconnect();
+					reject(new Error("The Webbase structure could not be loaded."));
+				}, 10000);
+				observer.observe(tabs, { childList: true, subtree: true });
+			});
+		}
+		if (_stwStudioFrame()?.contentWindow !== preview || preview.stwCurrentPageId !== pageId)
+			throw new Error("The preview page changed. Try again.");
+		if (!structure.classList.contains("stwSelected") || list.querySelector(":scope > dd")?.hidden)
+			throw new Error("The Webbase structure tab is no longer open.");
+		const accordionPanel = tree.closest("dd");
+		if (accordionPanel && window.getComputedStyle(accordionPanel).display === "none")
+			accordionPanel.previousElementSibling.click();
+		const anchor = [...tree.querySelectorAll("a[data-uuid]")].find(item => item.dataset.uuid === pageId);
+		if (!anchor) throw new Error("The current page is not available in the Webbase structure.");
+		const row = anchor.closest("li")?.firstElementChild;
+		if (!row) throw new Error("The current page could not be selected in the Webbase structure.");
+		for (let node = row.parentElement.parentElement; node && node !== tree; node = node.parentElement) {
+			if (node.tagName !== "UL") continue;
+			node.style.display = "block";
+			const toggle = node.previousElementSibling?.querySelector("i.fa-angle-right");
+			if (toggle) {
+				toggle.classList.replace("fa-angle-right", "fa-angle-down");
+			}
+		}
+		tree.querySelector("div.stwSelected")?.classList.remove("stwSelected");
+		row.classList.add("stwSelected");
+		row.scrollIntoView({ block: "nearest", inline: "nearest" });
+	} catch (error) {
+		window.alert(error instanceof Error ? error.message : String(error));
+	}
 }
 
 function _disableStudio() {
@@ -268,6 +347,54 @@ async function _stwStudioSearch(control) {
 	}
 }
 
+let stwStudioCreating = false;
+
+async function _stwStudioCreate(event, type) {
+	event.preventDefault();
+	event.stopPropagation();
+	if (stwStudioCreating) return;
+	try {
+		if (!["Area", "Page", "Content"].includes(type)) throw new Error("Unknown element type.");
+		if (!stwCanStudio || !stwWS || stwWS.readyState !== WebSocket.OPEN)
+			throw new Error("The Studio editor connection is unavailable.");
+		const tree = document.getElementById("c6TC0s1xSa5NgDIgMyCbIhL");
+		let node = tree?.querySelector("div.stwSelected")?.closest("li");
+		if (!node) throw new Error("Select an element in the Webbase structure first.");
+		let parent;
+		while (node && tree.contains(node)) {
+			const anchor = node.firstElementChild?.querySelector("a[data-uuid][data-stw-type]");
+			const allowed = type === "Content" ? ["Portal", "Area", "Page"] : ["Portal", "Area"];
+			if (anchor && allowed.includes(anchor.dataset.stwType)) {
+				parent = anchor.dataset.uuid;
+				break;
+			}
+			node = node.parentElement?.closest("li");
+		}
+		if (!parent) throw new Error(`No valid parent was found for the new ${type.toLowerCase()}.`);
+		stwStudioCreating = true;
+		const element = {
+			type,
+			...(type === "Content" ? { subtype: "Text" } : {}),
+			slug: { en: `new${type.toLowerCase()}` }
+		};
+		const response = await fetch("/wbol", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ parentId: parent, element })
+		});
+		if (!response.ok) throw new Error(`Could not create ${type.toLowerCase()} (${response.status}): ${await response.text()}`);
+		const created = await response.json();
+		if (typeof created.uuid !== "string" || !created.uuid)
+			throw new Error("The element was created, but the server did not return its identifier.");
+		_stwRefreshStudioTree();
+		await _stwSendEditorRequest(`/stws/edit/edit-${type.toLowerCase()}`, created.uuid);
+	} catch (error) {
+		window.alert(error instanceof Error ? error.message : String(error));
+	} finally {
+		stwStudioCreating = false;
+	}
+}
+
 async function _stwSendEditorRequest(resource, uuid) {
 	if (!stwCanStudio || !stwWS || stwWS.readyState !== WebSocket.OPEN) {
 		window.alert("The Studio editor connection is unavailable.");
@@ -383,38 +510,48 @@ function _stwSetupSplitters() {
 	const rightBar = right?.previousElementSibling;
 	if (!frame || !left || !right || !leftBar || !rightBar) return;
 
-	let leftWidth = Math.min(250, frame.clientWidth / 4);
-	let rightWidth = leftWidth;
+	let leftWidth = 25 * parseFloat(window.getComputedStyle(document.documentElement).fontSize);
+	let rightWidth = Math.min(250, frame.clientWidth / 4);
 	const bounds = () => {
-		const minimum = 20 * parseFloat(window.getComputedStyle(document.documentElement).fontSize);
+		const rootFontSize = parseFloat(window.getComputedStyle(document.documentElement).fontSize);
+		const minimum = 20 * rootFontSize;
+		const maximum = 30 * rootFontSize;
+		const collapsed = left.classList?.contains("stwStudioTabsCollapsed");
+		const collapsedRail = collapsed
+			? left.querySelector(":scope > article > section > dl.stwVTabs.stwTabsCollapsed > div")
+			: null;
+		if (collapsed && !collapsedRail) left.classList.remove("stwStudioTabsCollapsed");
+		const leftCollapsed = Boolean(collapsedRail);
+		const leftMinimum = leftCollapsed ? Math.min(maximum, Math.ceil(collapsedRail.getBoundingClientRect().width)) : minimum;
+		const leftBarWidth = leftCollapsed ? 0 : 1;
 		const leftRequested = left.childElementCount > 0 && !left.hidden && window.getComputedStyle(left).display !== "none";
 		const rightRequested = right.childElementCount > 0 && !right.hidden && window.getComputedStyle(right).display !== "none";
-		const hideRight = leftRequested && rightRequested && frame.clientWidth < 2 * minimum + 2;
-		const hideLeft = leftRequested && frame.clientWidth < minimum + 1;
+		const hideRight = leftRequested && rightRequested && frame.clientWidth < leftMinimum + minimum + leftBarWidth + 1;
+		const hideLeft = leftRequested && frame.clientWidth < leftMinimum + leftBarWidth;
 		const hideOnlyRight = !leftRequested && rightRequested && frame.clientWidth < minimum + 1;
 		const leftVisible = leftRequested && !hideLeft;
 		const rightVisible = rightRequested && !hideRight && !hideOnlyRight;
-		const visibleCount = Number(leftVisible) + Number(rightVisible);
-		const barWidth = visibleCount ? 1 : 0;
-		const space = Math.max(0, frame.clientWidth - visibleCount * barWidth);
-		const available = space - Math.min(200, Math.max(0, space - visibleCount * minimum));
-		return { available, minimum, barWidth, leftVisible, rightVisible, hideLeft, hideRight: hideRight || hideOnlyRight };
+		const space = Math.max(0, frame.clientWidth - (leftVisible ? leftBarWidth : 0) - Number(rightVisible));
+		const required = (leftVisible ? leftMinimum : 0) + (rightVisible ? minimum : 0);
+		const available = space - Math.min(200, Math.max(0, space - required));
+		return { available, minimum, maximum, leftMinimum, leftCollapsed, leftBarWidth, leftVisible, rightVisible, hideLeft, hideRight: hideRight || hideOnlyRight };
 	};
 	const update = () => {
-		const { available, minimum, barWidth, leftVisible, rightVisible, hideLeft, hideRight } = bounds();
+		const { available, minimum, maximum, leftMinimum, leftCollapsed, leftBarWidth, leftVisible, rightVisible, hideLeft, hideRight } = bounds();
 		frame.classList.toggle("stwStudioAutoHideLeft", hideLeft);
 		frame.classList.toggle("stwStudioAutoHideRight", hideRight);
-		if (leftVisible) leftWidth = Math.max(minimum, Math.min(leftWidth, available - (rightVisible ? minimum : 0)));
-		if (rightVisible) rightWidth = Math.max(minimum, Math.min(rightWidth, available - (leftVisible ? leftWidth : 0)));
-		frame.style.setProperty("--stw-left-width", `${leftVisible ? leftWidth : 0}px`);
+		if (leftVisible && !leftCollapsed) leftWidth = Math.max(minimum, Math.min(leftWidth, maximum, available - (rightVisible ? minimum : 0)));
+		const actualLeftWidth = leftVisible ? leftCollapsed ? leftMinimum : leftWidth : 0;
+		if (rightVisible) rightWidth = Math.max(minimum, Math.min(rightWidth, maximum, available - actualLeftWidth));
+		frame.style.setProperty("--stw-left-width", `${actualLeftWidth}px`);
 		frame.style.setProperty("--stw-right-width", `${rightVisible ? rightWidth : 0}px`);
-		frame.style.setProperty("--stw-left-bar-width", `${leftVisible ? barWidth : 0}px`);
-		frame.style.setProperty("--stw-right-bar-width", `${rightVisible ? barWidth : 0}px`);
-		leftBar.hidden = !leftVisible;
+		frame.style.setProperty("--stw-left-bar-width", `${leftVisible ? leftBarWidth : 0}px`);
+		frame.style.setProperty("--stw-right-bar-width", `${rightVisible ? 1 : 0}px`);
+		leftBar.hidden = !leftVisible || leftCollapsed;
 		rightBar.hidden = !rightVisible;
-		for (const [bar, value, other] of [[leftBar, leftWidth, rightVisible ? rightWidth : 0], [rightBar, rightWidth, leftVisible ? leftWidth : 0]]) {
+		for (const [bar, value, other] of [[leftBar, leftWidth, rightVisible ? rightWidth : 0], [rightBar, rightWidth, actualLeftWidth]]) {
 			bar.setAttribute("aria-valuemin", String(Math.round(minimum)));
-			bar.setAttribute("aria-valuemax", String(Math.round(available - other)));
+			bar.setAttribute("aria-valuemax", String(Math.round(Math.min(maximum, available - other))));
 			bar.setAttribute("aria-valuenow", String(Math.round(value)));
 		}
 	};
@@ -426,9 +563,9 @@ function _stwSetupSplitters() {
 		bar.setAttribute("aria-label", `${side === "left" ? "Left" : "Right"} panel width`);
 		bar.setAttribute("aria-controls", panel.id);
 		const resize = value => {
-			const { available, minimum, leftVisible, rightVisible } = bounds();
-			if (side === "left") leftWidth = Math.max(minimum, Math.min(value, available - (rightVisible ? rightWidth : 0)));
-			else rightWidth = Math.max(minimum, Math.min(value, available - (leftVisible ? leftWidth : 0)));
+			const { available, minimum, maximum, leftMinimum, leftCollapsed, leftVisible, rightVisible } = bounds();
+			if (side === "left") leftWidth = Math.max(minimum, Math.min(value, maximum, available - (rightVisible ? rightWidth : 0)));
+			else rightWidth = Math.max(minimum, Math.min(value, maximum, available - (leftVisible ? leftCollapsed ? leftMinimum : leftWidth : 0)));
 			update();
 		};
 		let drag;

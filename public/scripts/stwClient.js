@@ -20,7 +20,7 @@ document.addEventListener("submit", async (event) => {
 	const studioUrl = form.querySelector("[data-stw-studio-url]");
 	if (studioUrl) {
 		event.preventDefault();
-		_stwStudioNavigate(studioUrl.value);
+		_stwStudioNavigate(studioUrl.value, true);
 		return;
 	}
 
@@ -211,6 +211,7 @@ function stwStartWebsocket() {
 
 		if (data.method === "AUTH") {
 			stwCanStudio = data.canStudio === true;
+			window.stwCurrentPageId = typeof data.pageId === "string" ? data.pageId : "";
 			if (stwIsEmbedded) return;
 			if (!stwCanStudio) {
 				if (_isStudioPage()) _disableStudio();

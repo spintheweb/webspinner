@@ -86,9 +86,11 @@ function handleWebSocket(request, socket, session, stwSessions) {
 				resourcesToProcess = [data.resource];
 			}
 		} else if (data.method === "HEAD") {
+			const canStudio = session.roles.some((role) => ["leaddeveloper", "developer", "seo"].includes(role));
 			socket.send(JSON.stringify({
 				method: "AUTH",
-				canStudio: session.roles.some((role) => ["leaddeveloper", "developer", "seo"].includes(role))
+				canStudio,
+				...(canStudio && element instanceof STWPage ? { pageId: element.uuid } : {})
 			}));
 			resourcesToProcess = element instanceof STWPage ? element.contents(session) : [];
 		}

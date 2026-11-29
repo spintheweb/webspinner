@@ -17,6 +17,7 @@ import { STWIndex } from "../stwElements/stwIndex.js";
 import { newId } from "../stwComponents/stwIds.js";
 
 class STWTabs extends STWContent {
+	icon = "window-restore";
 	options = [];
 
 	constructor(content) {
@@ -59,7 +60,16 @@ class STWTabs extends STWContent {
 <script name="STWTabs" onload="fnSTWTabs(this)">
  function fnSTWTabs(script) {
 	const tabs = script.closest("article");
-	tabs.querySelector("dl").addEventListener("click", event => {
+	const list = tabs.querySelector("dl");
+	const panel = list.querySelector("dd");
+	const setCollapsed = collapsed => {
+		panel.hidden = collapsed;
+		list.classList.toggle("stwTabsCollapsed", collapsed);
+		if (tabs.parentElement?.id === "leftPanel" && list.classList.contains("stwVTabs") &&
+			document.body.classList.contains("stwStudioPage"))
+			tabs.parentElement.classList.toggle("stwStudioTabsCollapsed", collapsed);
+	};
+	list.addEventListener("click", event => {
     event.stopImmediatePropagation();
     
     if (event.target.tagName === "I" && event.target.classList.contains("fa-xmark")) {
@@ -76,18 +86,24 @@ class STWTabs extends STWContent {
 		}
 		closing.remove();
 		if (next) next.click();
-		else event.currentTarget.querySelector("dd").replaceChildren();
+		else {
+			setCollapsed(false);
+			panel.replaceChildren();
+		}
 		return;
     }
 
     const target = event.target.closest("dt");
     if (target && target.hasAttribute("data-ref")) {
-		if (!target.classList.contains("stwSelected")) {
+		if (target.classList.contains("stwSelected")) {
+			setCollapsed(!panel.hidden);
+		} else {
+       setCollapsed(false);
        const placeholder = document.createElement("article");
        const uuid = crypto.randomUUID ? crypto.randomUUID() :
           Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2);
        placeholder.id = _newId(uuid, "c");
-       event.currentTarget.querySelector("dd").replaceChildren(placeholder);
+       panel.replaceChildren(placeholder);
        event.currentTarget.querySelector("dt.stwSelected")?.classList.remove("stwSelected");
        target.classList.add("stwSelected");
        stwWS.send(JSON.stringify({ method: "PATCH", resource: target.getAttribute("data-href"), options: { placeholder: placeholder.id } }));

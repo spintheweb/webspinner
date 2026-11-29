@@ -17,6 +17,7 @@ function escapeHtml(value) {
 }
 
 class STWKeypad extends STWContent {
+	icon = "keyboard";
 	async render(_request, session, records, placeholders = session.placeholders) {
 		const layout = this.getLayout(session);
 		const layoutPlaceholders = new Map(placeholders);

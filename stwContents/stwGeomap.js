@@ -32,6 +32,7 @@ const layers = {
 };
 
 class STWGeomap extends STWContent {
+	icon = "map-location-dot";
 	async render(_request, session, records, placeholders = session.placeholders) {
 		const layout = this.getLayout(session);
 		const { settings } = await layout.render(records.fields, placeholders, session, "", this.uuid);

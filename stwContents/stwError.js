@@ -18,6 +18,7 @@ function escapeHTML(value) {
 }
 
 class STWError extends STWContent {
+	icon = "bug";
 	serve(_request, session, ref) {
 		if (!ref?.content || !Object.hasOwn(ref, "error"))
 			throw new TypeError("Error content requires a failed content and error");

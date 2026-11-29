@@ -17,6 +17,7 @@ import { newId } from "../stwComponents/stwIds.js";
 import { WBPL } from "../stwComponents/stwWBPL.js";
 
 class STWMenus extends STWContent {
+	icon = "bars";
 	options = [];
 
 	constructor(content) {

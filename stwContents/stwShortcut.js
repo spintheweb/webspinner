@@ -17,6 +17,7 @@ import { secureResponse } from "../stwComponents/stwResponse.js";
 import { debugLog } from "../stwComponents/stwConfig.js";
 
 class STWShortcut extends STWContent {
+	icon = "arrow-up-right-from-square";
 	ref;
 
 	constructor(content) {

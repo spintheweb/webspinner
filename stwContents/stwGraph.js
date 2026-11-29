@@ -14,6 +14,7 @@ import { registerElement } from "../stwComponents/stwFactory.js";
 import { STWContent } from "../stwElements/stwContent.js";
 
 class STWGraph extends STWContent {
+	icon = "diagram-project";
 	async render(_request, _session, _records) {
 		return `TODO: Render ${this.constructor.name} <pre>${_records}</pre>`;
 	}

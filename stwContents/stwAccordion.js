@@ -16,6 +16,7 @@ import { localizedValue } from "../stwComponents/stwLocalization.js";
 import { newId } from "../stwComponents/stwIds.js";
 
 class STWAccordion extends STWContent {
+	icon = "bars-staggered";
 	options = [];
 
 	constructor(content) {

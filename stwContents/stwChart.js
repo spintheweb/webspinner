@@ -19,6 +19,7 @@ function numberValue(value, field, row) {
 }
 
 class STWChart extends STWContent {
+	icon = "chart-column";
 	async render(_request, session, records, placeholders = session.placeholders) {
 		const layout = this.getLayout(session);
 		const layoutPlaceholders = new Map(placeholders);

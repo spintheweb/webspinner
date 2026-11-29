@@ -39,6 +39,9 @@
 						<option ref="/customers"></option>
 					</options>
 				</option>
+				<option ref="/quality">
+					<text xml:lang="en"><![CDATA[Quality]]></text>
+				</option>
 				<option ref="/stwc/users"></option>
 				<option ref="/stwc/mail"></option>
 				<option ref="/stwc/configuration"></option>
@@ -80,6 +83,64 @@
 				<role id="root" visibility="true" />
 			</visibility>
 		</content>
+		<area uuid="aQuality000000000000001" origin="wGGpiW7IjjrFqapqVuZopW"
+			mainpage="pQualityProcesses0000001">
+			<name>
+				<text xml:lang="en" slug="quality"><![CDATA[Quality]]></text>
+			</name>
+			<visibility>
+				<role id="guest" visibility="true" />
+				<role id="user" visibility="true" />
+			</visibility>
+			<children>
+				<page uuid="pQualityProcesses0000001" origin="wGGpiW7IjjrFqapqVuZopW">
+					<name>
+						<text xml:lang="en" slug="processes"><![CDATA[Processes]]></text>
+					</name>
+					<children>
+						<content uuid="cQualityProcessList00001" origin="wGGpiW7IjjrFqapqVuZopW"
+							type="table" section="main" sequence="1">
+							<name>
+								<text xml:lang="en" slug="process-list"><![CDATA[Processes]]></text>
+							</name>
+							<query connector="json"><![CDATA[
+[
+  {"name":"Document control","path":"/quality/processes/document-control"},
+  {"name":"Corrective action","path":"/quality/processes/corrective-action"}
+]
+							]]></query>
+							<layout>
+								<text xml:lang="en"><![CDATA[\s('caption="Processes"')l('Process')a('@@path')f]]></text>
+							</layout>
+						</content>
+						<content uuid="cQualityDocumentBPMN0001" origin="wGGpiW7IjjrFqapqVuZopW"
+							type="bpmn" section="modal">
+							<name>
+								<text xml:lang="en" slug="document-control"><![CDATA[Document control]]></text>
+							</name>
+							<query connector="json"><![CDATA[
+{"diagram":"<?xml version='1.0' encoding='UTF-8'?><bpmn:definitions xmlns:bpmn='http://www.omg.org/spec/BPMN/20100524/MODEL' xmlns:bpmndi='http://www.omg.org/spec/BPMN/20100524/DI' xmlns:dc='http://www.omg.org/spec/DD/20100524/DC' xmlns:di='http://www.omg.org/spec/DD/20100524/DI' id='DocumentDefinitions' targetNamespace='https://spintheweb.org/quality'><bpmn:process id='DocumentControl' name='Document control' isExecutable='false'><bpmn:startEvent id='DocumentRequested' name='Document requested'><bpmn:outgoing>DocumentFlow1</bpmn:outgoing></bpmn:startEvent><bpmn:task id='PrepareDocument' name='Prepare document'><bpmn:incoming>DocumentFlow1</bpmn:incoming><bpmn:outgoing>DocumentFlow2</bpmn:outgoing></bpmn:task><bpmn:task id='ApproveDocument' name='Review and approve'><bpmn:incoming>DocumentFlow2</bpmn:incoming><bpmn:outgoing>DocumentFlow3</bpmn:outgoing></bpmn:task><bpmn:endEvent id='DocumentPublished' name='Document published'><bpmn:incoming>DocumentFlow3</bpmn:incoming></bpmn:endEvent><bpmn:sequenceFlow id='DocumentFlow1' sourceRef='DocumentRequested' targetRef='PrepareDocument'/><bpmn:sequenceFlow id='DocumentFlow2' sourceRef='PrepareDocument' targetRef='ApproveDocument'/><bpmn:sequenceFlow id='DocumentFlow3' sourceRef='ApproveDocument' targetRef='DocumentPublished'/></bpmn:process><bpmndi:BPMNDiagram id='DocumentDiagram'><bpmndi:BPMNPlane id='DocumentPlane' bpmnElement='DocumentControl'><bpmndi:BPMNShape id='DocumentRequestedShape' bpmnElement='DocumentRequested'><dc:Bounds x='50' y='122' width='36' height='36'/></bpmndi:BPMNShape><bpmndi:BPMNShape id='PrepareDocumentShape' bpmnElement='PrepareDocument'><dc:Bounds x='140' y='100' width='120' height='80'/></bpmndi:BPMNShape><bpmndi:BPMNShape id='ApproveDocumentShape' bpmnElement='ApproveDocument'><dc:Bounds x='320' y='100' width='120' height='80'/></bpmndi:BPMNShape><bpmndi:BPMNShape id='DocumentPublishedShape' bpmnElement='DocumentPublished'><dc:Bounds x='500' y='122' width='36' height='36'/></bpmndi:BPMNShape><bpmndi:BPMNEdge id='DocumentFlow1Edge' bpmnElement='DocumentFlow1'><di:waypoint x='86' y='140'/><di:waypoint x='140' y='140'/></bpmndi:BPMNEdge><bpmndi:BPMNEdge id='DocumentFlow2Edge' bpmnElement='DocumentFlow2'><di:waypoint x='260' y='140'/><di:waypoint x='320' y='140'/></bpmndi:BPMNEdge><bpmndi:BPMNEdge id='DocumentFlow3Edge' bpmnElement='DocumentFlow3'><di:waypoint x='440' y='140'/><di:waypoint x='500' y='140'/></bpmndi:BPMNEdge></bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>"}
+							]]></query>
+							<layout>
+								<text xml:lang="en"><![CDATA[\s('field="diagram" mode="view" caption="Document control"')]]></text>
+							</layout>
+						</content>
+						<content uuid="cQualityCorrectiveBPMN01" origin="wGGpiW7IjjrFqapqVuZopW"
+							type="bpmn" section="modal">
+							<name>
+								<text xml:lang="en" slug="corrective-action"><![CDATA[Corrective action]]></text>
+							</name>
+							<query connector="json"><![CDATA[
+{"diagram":"<?xml version='1.0' encoding='UTF-8'?><bpmn:definitions xmlns:bpmn='http://www.omg.org/spec/BPMN/20100524/MODEL' xmlns:bpmndi='http://www.omg.org/spec/BPMN/20100524/DI' xmlns:dc='http://www.omg.org/spec/DD/20100524/DC' xmlns:di='http://www.omg.org/spec/DD/20100524/DI' id='CorrectiveDefinitions' targetNamespace='https://spintheweb.org/quality'><bpmn:process id='CorrectiveAction' name='Corrective action' isExecutable='false'><bpmn:startEvent id='IssueReported' name='Issue reported'><bpmn:outgoing>CorrectiveFlow1</bpmn:outgoing></bpmn:startEvent><bpmn:task id='InvestigateIssue' name='Investigate cause'><bpmn:incoming>CorrectiveFlow1</bpmn:incoming><bpmn:outgoing>CorrectiveFlow2</bpmn:outgoing></bpmn:task><bpmn:task id='ImplementAction' name='Implement and verify action'><bpmn:incoming>CorrectiveFlow2</bpmn:incoming><bpmn:outgoing>CorrectiveFlow3</bpmn:outgoing></bpmn:task><bpmn:endEvent id='ActionCompleted' name='Action completed'><bpmn:incoming>CorrectiveFlow3</bpmn:incoming></bpmn:endEvent><bpmn:sequenceFlow id='CorrectiveFlow1' sourceRef='IssueReported' targetRef='InvestigateIssue'/><bpmn:sequenceFlow id='CorrectiveFlow2' sourceRef='InvestigateIssue' targetRef='ImplementAction'/><bpmn:sequenceFlow id='CorrectiveFlow3' sourceRef='ImplementAction' targetRef='ActionCompleted'/></bpmn:process><bpmndi:BPMNDiagram id='CorrectiveDiagram'><bpmndi:BPMNPlane id='CorrectivePlane' bpmnElement='CorrectiveAction'><bpmndi:BPMNShape id='IssueReportedShape' bpmnElement='IssueReported'><dc:Bounds x='50' y='122' width='36' height='36'/></bpmndi:BPMNShape><bpmndi:BPMNShape id='InvestigateIssueShape' bpmnElement='InvestigateIssue'><dc:Bounds x='140' y='100' width='120' height='80'/></bpmndi:BPMNShape><bpmndi:BPMNShape id='ImplementActionShape' bpmnElement='ImplementAction'><dc:Bounds x='320' y='100' width='120' height='80'/></bpmndi:BPMNShape><bpmndi:BPMNShape id='ActionCompletedShape' bpmnElement='ActionCompleted'><dc:Bounds x='500' y='122' width='36' height='36'/></bpmndi:BPMNShape><bpmndi:BPMNEdge id='CorrectiveFlow1Edge' bpmnElement='CorrectiveFlow1'><di:waypoint x='86' y='140'/><di:waypoint x='140' y='140'/></bpmndi:BPMNEdge><bpmndi:BPMNEdge id='CorrectiveFlow2Edge' bpmnElement='CorrectiveFlow2'><di:waypoint x='260' y='140'/><di:waypoint x='320' y='140'/></bpmndi:BPMNEdge><bpmndi:BPMNEdge id='CorrectiveFlow3Edge' bpmnElement='CorrectiveFlow3'><di:waypoint x='440' y='140'/><di:waypoint x='500' y='140'/></bpmndi:BPMNEdge></bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>"}
+							]]></query>
+							<layout>
+								<text xml:lang="en"><![CDATA[\s('field="diagram" mode="view" caption="Corrective action"')]]></text>
+							</layout>
+						</content>
+					</children>
+				</page>
+			</children>
+		</area>
 		<page uuid="pGGpiXMKLdB9JzXAwCV1IY" origin="wGGpiW7IjjrFqapqVuZopW">
 			<name>
 				<text xml:lang="en" slug="customers"><![CDATA[Customers]]></text>

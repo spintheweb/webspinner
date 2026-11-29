@@ -27,6 +27,7 @@ import { localizedValue } from "../stwComponents/stwLocalization.js";
 class STWElement {
 	uuid;
 	type;
+	icon = "rectangle";
 	name;
 	slug;
 	description;
@@ -92,6 +93,7 @@ class STWElement {
 			uuid: this.uuid,
 			type: this.type,
 			subtype: this.subtype || this.type,
+			icon: this.icon,
 			name: this.localize(session, "name"),
 			slug: this.localize(session, "slug"),
 			description: this.localize(session, "description"),
