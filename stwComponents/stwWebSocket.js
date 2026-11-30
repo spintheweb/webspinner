@@ -25,6 +25,7 @@ import { debugLog } from "./stwConfig.js";
 import { PlaceholderMap } from "./stwWBPL.js";
 import { WebSocket } from "ws";
 import { registerStudioConnection } from "./stwStudioEvents.js";
+import { releaseSessionBlocks } from "./stwWBOLApi.js";
 import { negotiateLanguage } from "./stwLocalization.js";
 
 const SESSION_CLEANUP_GRACE_PERIOD_MS = 3e4;
@@ -118,9 +119,19 @@ function handleWebSocket(request, socket, session, stwSessions) {
 					);
 					if (response.status === 200) {
 						const result = await response.json();
+						const menu = content.type === "Menus" ||
+							content.type === "Shortcut" && STWPortal.index.get(content.ref)?.type === "Menus";
+						if (menu && !result.error && result.section === "modal") {
+							result.modalMenu = true;
+							if (data.options?.menuPosition !== undefined) result.menuPosition = data.options.menuPosition;
+						}
 						finalData.push(result);
 					} else {
-						finalData.push({ method: "DELETE", id: content.uuid });
+						finalData.push({
+							method: "DELETE", id: content.uuid,
+							...(response.status === 204 && typeof data.options?.studioBlockToken === "string"
+								? { visibilitySuppressed: true } : {})
+						});
 					}
 				} catch (error) {
 					const result = await (await content.errorResponse(error, requestSession)).json();
@@ -152,7 +163,8 @@ function handleWebSocket(request, socket, session, stwSessions) {
 		if (session.sockets.get(tabId) === socket) {
 			session.sockets.delete(tabId);
 			setTimeout(() => {
-				if (session.sockets.size === 0) {
+				if (session.sockets.size === 0 && stwSessions.get(session.sessionId) === session) {
+					releaseSessionBlocks(session);
 					stwSessions.delete(session.sessionId);
 					debugLog(`${(new Date()).toISOString()}: Session timed out and removed: [${session.sessionId}]`);
 				}

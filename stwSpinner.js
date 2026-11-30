@@ -23,6 +23,9 @@ import { STWSession } from "./stwComponents/stwSession.js";
 import { STWPortal } from "./stwElements/stwPortal.js";
 import { handleHttp } from "./stwComponents/stwHttpHandler.js";
 import { handleWebSocket } from "./stwComponents/stwWebSocket.js";
+import { releaseSessionBlocks } from "./stwComponents/stwWBOLApi.js";
+import { loadLinkedWebbaselets } from "./stwComponents/stwLinkedWebbaselets.js";
+import { getWBOLExportSources } from "./stwComponents/stwWBOLExport.js";
 
 const project = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 import { debugLog, envGet, envSet, isDocker } from "./stwComponents/stwConfig.js";
@@ -71,6 +74,12 @@ await loadSTWModules(resolve(moduleRoot, "stwElements"), [
 	"stwContent.js"
 ]);
 await loadSTWModules(resolve(moduleRoot, "stwContents"));
+
+const webbase = envGet("WEBBASE") || "./.data/webbase.wbol";
+const portal = STWPortal.instance;
+await portal.readyWebbaselets();
+const sources = getWBOLExportSources(portal);
+await loadLinkedWebbaselets(portal, sources.definition, webbase, sources.external);
 
 const hostname = isDocker ? "0.0.0.0" : envGet("HOST") || "127.0.0.1";
 const port = Number.parseInt(envGet("PORT") || (envGet("CERTFILE") && envGet("KEYFILE") ? "443" : "8000"), 10);
@@ -137,6 +146,7 @@ function getSession(request, incoming, sessionId = getCookies(request.headers).s
 			debugLog(
 				`${(new Date()).toISOString()}: IP address changed for session [${sessionId}]. A new session will be created.`
 			);
+			releaseSessionBlocks(session);
 		}
 		session = new STWSession(sessionId, remoteAddr, STWPortal.instance);
 		const preferred = parseAcceptLanguage(request.headers.get("accept-language"));
@@ -148,6 +158,7 @@ function getSession(request, incoming, sessionId = getCookies(request.headers).s
 }
 
 function rotateSession(session, preserveIdentity = false) {
+	releaseSessionBlocks(session);
 	const replacement = new STWSession(newId(), session.remoteAddr, session.portal);
 	replacement.baseurl = session.baseurl;
 	replacement.setLanguage(session.placeholders.get("@@stwlanguage"));

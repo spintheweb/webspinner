@@ -6,9 +6,13 @@
  *   - GET /wbol returns the portal tree with effective visibility for `?roles=`;
  *     GET /wbol/:uuid returns one locale-specific element, with `?fallback=false`
  *     suppressing fallback values for missing localized metadata.
- *   - POST/DELETE /wbol/:uuid/block acquires/releases an editor block.
+ *   - POST/DELETE /wbol/:uuid/block reserves/releases one editor per session.
  *   - GET /wbol/content-types lists registered content subtypes for developers.
  *   - POST /wbol creates a child from `{ parentId, element }`.
+ *   - POST /wbol/save saves the local webbase for root or LeadDeveloper.
+ *   - GET /wbol/:uuid/export exports a complete WBOL subtree; POST
+ *     /wbol/:uuid/import imports a webbaselet and POST /wbol/:uuid/copy copies
+ *     a subtree to a supplied parent. These routes require root or LeadDeveloper.
  *   - POST /wbol/:uuid/move moves an element to Portal, Area, Page, or a
  *     content option; content-option moves retain the source in the webbase.
  *   - PATCH /wbol/:uuid updates an element and can move it among structural
@@ -19,8 +23,10 @@
  *   - GET /wbol/:uuid/visibility reads explicit RBV settings; only
  *     `leaddeveloper` may change them, and may not assign `root` or
  *     `administrator`.
- *   - GET /wbol/:uuid/options reads content options; PUT replaces the option tree;
- *     PATCH updates an option name by index path in the selected locale.
+ *   - GET /wbol/:uuid/options reads content options with transient option IDs;
+ *     PUT replaces the tree, retaining IDs to preserve visibility permissions.
+ *     Only root or LeadDeveloper may change option visibility. PATCH updates an
+ *     option name by index path in the selected locale.
  *   - GET/PUT /wbol/:portalUuid/connectors reads or replaces portal connector
  *     values for `root` or `leaddeveloper`.
  *
@@ -57,13 +63,21 @@ import { STWConnectors, assertConnectorId } from "./stwConnectors.js";
 import { STWSecurity } from "./stwSecurity.js";
 import { envGet, readBooleanSetting } from "./stwConfig.js";
 import { canDevelopElement, isDeployed, isProtectedWebbaselet, webbaseletKind } from "./stwWebbaselets.js";
+import { WebbaseletApprovalConflict, approveLinkedWebbaselet, linkedRoot } from "./stwLinkedWebbaselets.js";
 import { isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
-import { broadcastElementBlock } from "./stwStudioEvents.js";
+import { XMLSerializer } from "@xmldom/xmldom";
+import { broadcastElementBlock, broadcastElementDeletion, broadcastStudioTreeChange } from "./stwStudioEvents.js";
 import { localizedValue as resolveLocalizedValue } from "./stwLocalization.js";
+import { saveWebbase, WebbaseSaveConflict } from "./stwWBOLSave.js";
+import { isWBOLModified, exportWBOL, registerWBOLExportSource, getWBOLOrigin } from "./stwWBOLExport.js";
+import { WBOL, WBOL_SOURCE } from "./stwWBOL.js";
+import { newId } from "./stwIds.js";
 
 const MAX_BODY_SIZE = 2 * 1024 * 1024;
 const elementBlocks = new Map();
+const editorReservations = new Map();
+const optionIds = new WeakMap();
 
 function withLocale(session, locale) {
 	const placeholders = new Map(session.placeholders);
@@ -74,6 +88,107 @@ function withLocale(session, locale) {
 async function handleWbolApi(request, session) {
 	const url = new URL(request.url);
 	const segments = url.pathname.split("/").filter(Boolean);
+	if (segments.length === 3 && segments[2] === "approve-development") {
+		if (!session.roles.includes("leaddeveloper") && !session.roles.includes("root"))
+			return jsonResponse({ error: "Forbidden" }, 403);
+		if (request.method !== "POST") return methodNotAllowed("POST");
+		if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
+			return jsonResponse({ error: "Content-Type must be application/json" }, 415);
+		const origin = request.headers.get("origin");
+		if (origin && origin !== url.origin) return jsonResponse({ error: "Forbidden" }, 403);
+		const element = STWIndex.get(segments[1]);
+		const link = element && linkedRoot(element);
+		if (!link || link.element !== element || !canEditElement(session, element))
+			return jsonResponse({ error: "Linked webbaselet not found" }, 404);
+		try {
+			approveLinkedWebbaselet(session.portal, link);
+			broadcastStudioTreeChange();
+			return secureResponse(null, { status: 204 });
+		} catch (error) {
+			if (error instanceof WebbaseletApprovalConflict) return jsonResponse({ error: error.message }, 409);
+			console.error("Webbaselet development approval failed:", error);
+			return jsonResponse({ error: "Could not persist webbaselet development approval" }, 500);
+		}
+	}
+	if (segments.length === 3 && ["export", "import", "copy"].includes(segments[2])) {
+		if (!session.roles.includes("leaddeveloper") && !session.roles.includes("root"))
+			return jsonResponse({ error: "Forbidden" }, 403);
+		const element = STWIndex.get(segments[1]);
+		if (!(element instanceof STWElement)) return jsonResponse({ error: "Element not found" }, 404);
+		if (!canEditElement(session, element)) return jsonResponse({ error: "Forbidden" }, 403);
+		try {
+			if (segments[2] === "export") {
+				if (request.method !== "GET") return methodNotAllowed("GET");
+				const wbol = exportWBOL(session.portal, element, element instanceof STWPortal);
+				return jsonResponse({ wbol, name: element.localize(session, "name"), type: element.type }, 200, { "Cache-Control": "private, no-store" });
+			}
+			if (request.method !== "POST") return methodNotAllowed("POST");
+			if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
+				return jsonResponse({ error: "Content-Type must be application/json" }, 415);
+			const origin = request.headers.get("origin");
+			if (origin && origin !== url.origin) return jsonResponse({ error: "Forbidden" }, 403);
+			const body = await readJson(request);
+			if (!isRecord(body)) throw new TypeError("Expected a JSON object");
+			if (segments[2] === "import") {
+				if (typeof body.wbol !== "string" || !body.wbol.trimStart().startsWith("<"))
+					throw new TypeError("Expected WBOL XML");
+				return await importWebbaselet(session, element, body.wbol);
+			}
+			if (typeof body.parentId !== "string") throw new TypeError("Expected parentId");
+			if (element instanceof STWPortal) throw new TypeError("The portal cannot be copied");
+			const parent = STWIndex.get(body.parentId);
+			if (!(parent instanceof STWElement) || !canEditElement(session, parent))
+				return jsonResponse({ error: "Destination is unavailable" }, 403);
+			if (parent instanceof STWPage && !(element instanceof STWContent))
+				throw new TypeError("A page can only contain Content elements");
+			const source = WBOL(exportWBOL(session.portal, element));
+			const ids = collectDefinitionIds(source);
+			const replacements = new Map(ids.map(id => [id, newId(id[0].toLowerCase())]));
+			const remap = text => {
+				for (const [oldId, newIdValue] of replacements)
+					text = text.replace(new RegExp(`(?<![A-Za-z0-9])${oldId}(?![A-Za-z0-9])`, "g"), newIdValue);
+				return text;
+			};
+			const rewrite = (node, code = false) => {
+				if (node.nodeType === 1) {
+					code ||= ["layout", "query"].includes(node.localName || node.tagName);
+					for (const name of ["uuid", "origin", "mainpage", "ref", "parameters"]) {
+						if (node.hasAttribute(name)) node.setAttribute(name, remap(node.getAttribute(name)));
+					}
+				} else if (code && (node.nodeType === 3 || node.nodeType === 4)) {
+					node.data = remap(node.data);
+				}
+				for (const child of Array.from(node.childNodes || [])) rewrite(child, code);
+			};
+			rewrite(source[WBOL_SOURCE]);
+			const xml = new XMLSerializer().serializeToString(source[WBOL_SOURCE].ownerDocument);
+			return await importWebbaselet(session, parent, xml, element instanceof STWArea ? "area" : "children");
+		} catch (error) {
+			return apiErrorResponse(error, "WBOL transfer failed:");
+		}
+	}
+	if (segments.length === 2 && segments[1] === "save") {
+		if (!session.roles.includes("root") && !session.roles.includes("leaddeveloper"))
+			return jsonResponse({ error: "Forbidden" }, 403);
+		if (request.method !== "POST") return methodNotAllowed("POST");
+		if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
+			return jsonResponse({ error: "Content-Type must be application/json" }, 415);
+		const origin = request.headers.get("origin");
+		if (origin && origin !== url.origin) return jsonResponse({ error: "Forbidden" }, 403);
+		try {
+			saveWebbase(session.portal);
+			broadcastStudioTreeChange();
+			return secureResponse(null, { status: 204 });
+		} catch (error) {
+			if (error instanceof WebbaseSaveConflict) return jsonResponse({ error: error.message }, 409);
+			console.error("Webbase save failed:", error);
+			return jsonResponse({ error: error instanceof Error ? error.message : "Webbase save failed" }, 500);
+		}
+	}
+	if (segments.length === 2 && segments[1] === "session") {
+		if (request.method !== "GET") return jsonResponse({ error: "Method not allowed" }, 405, { Allow: "GET" });
+		return jsonResponse({ roles: session.roles }, 200, { "Cache-Control": "private, no-store" });
+	}
 	if (segments.length === 2 && segments[1] === "search-results") {
 		if (!session.roles.some(role => role === "developer" || role === "seo"))
 			return jsonResponse({ error: "Forbidden" }, 403);
@@ -134,28 +249,39 @@ async function handleWbolApi(request, session) {
 			const canEdit = canEditElement(session, element) ||
 				(session.roles.includes("seo") && Boolean(element.isVisible(session, "seo") & 1));
 			if (!canEdit) return jsonResponse({ error: "Forbidden" }, 403);
-			if (isProtectedWebbaselet(element) || element.blocked && element.blocked !== session.user)
-				return jsonResponse({ blocked: element.blocked, token: null });
+			if (typeof session.sessionId !== "string" || !session.sessionId)
+				return jsonResponse({ error: "Session identifier required" }, 500);
+			const reservations = editorReservations.get(element.uuid) || new Map();
+			const existing = reservations.get(session.sessionId);
+			if (existing)
+				return jsonResponse({
+					error: "This element editor is already open in this session",
+					...(existing.user === session.user ? { focusId: existing.focusId } : {})
+				}, 409);
 			const token = randomUUID();
-			if (!elementBlocks.has(element.uuid)) elementBlocks.set(element.uuid, new Map());
-			elementBlocks.get(element.uuid).set(token, session.user);
-			const changed = element.blocked !== session.user;
-			element.blocked = session.user;
-			if (changed) broadcastElementBlock(element);
-			return jsonResponse({ blocked: element.blocked, token });
+			const focusId = randomUUID();
+			const readonly = isProtectedWebbaselet(element) || blockedByOther(element, session);
+			reservations.set(session.sessionId, { token, focusId, user: session.user });
+			editorReservations.set(element.uuid, reservations);
+			if (!readonly) {
+				elementBlocks.set(element.uuid, { sessionId: session.sessionId, user: session.user, token });
+				element.blocked = session.user;
+				broadcastElementBlock(element, session.sessionId);
+			}
+			return jsonResponse({ blocked: element.blocked, token, focusId, readonly });
 		}
 		if (request.method === "DELETE") {
 			const token = url.searchParams.get("token");
-			const holders = elementBlocks.get(element.uuid);
-			if (!token || holders?.get(token) !== session.user)
-				return jsonResponse({ error: "Block not found" }, 404);
-			holders.delete(token);
-			if (holders.size === 0) {
+			const reservations = editorReservations.get(element.uuid);
+			const reservation = reservations?.get(session.sessionId);
+			if (!token || !reservation || reservation.token !== token || reservation.user !== session.user)
+				return jsonResponse({ error: "Editor reservation not found" }, 404);
+			reservations.delete(session.sessionId);
+			if (!reservations.size) editorReservations.delete(element.uuid);
+			if (ownsBlock(element, session) && elementBlocks.get(element.uuid).token === token) {
 				elementBlocks.delete(element.uuid);
-				if (element.blocked === session.user) {
-					element.blocked = "";
-					broadcastElementBlock(element);
-				}
+				element.blocked = "";
+				broadcastElementBlock(element);
 			}
 			return secureResponse(null, { status: 204 });
 		}
@@ -165,7 +291,7 @@ async function handleWbolApi(request, session) {
 		const element = STWIndex.get(segments[1]);
 		if (!(element instanceof STWElement)) return jsonResponse({ error: "Element not found" }, 404);
 		if (request.method !== "GET" && isProtectedWebbaselet(element))
-			return jsonResponse({ error: "Deployed webbaselets are read-only" }, 403);
+			return jsonResponse({ error: "Webbaselet is read-only" }, 403);
 		return handleVisibilityRoute(request, element, session);
 	}
 	if (segments.length === 3 && segments[2] === "connectors") {
@@ -193,8 +319,8 @@ async function handleWbolApi(request, session) {
 		const element = STWIndex.get(segments[1]);
 		if (!(element instanceof STWElement)) return jsonResponse({ error: "Element not found" }, 404);
 		if (!canDevelopElement(session, element)) return jsonResponse({ error: "Forbidden" }, 403);
-		if (request.method !== "GET" && isProtectedWebbaselet(element))
-			return jsonResponse({ error: "Deployed webbaselets are read-only" }, 403);
+		if (request.method !== "GET" && segments[2] !== "move" && isProtectedWebbaselet(element))
+			return jsonResponse({ error: "Webbaselet is read-only" }, 403);
 		if (segments[2] === "move") return handleMoveRoute(request, element, session);
 		if (segments[2] === "options") return handleOptionsRoute(request, element, session);
 		return jsonResponse({ error: "Not found" }, 404);
@@ -228,7 +354,7 @@ async function handleWbolApi(request, session) {
 			}
 			const roles = url.searchParams.getAll("roles").flatMap((value) => value.trim().split(/\s+/).filter(Boolean));
 			const visibilitySession = { portal, roles: roles.length ? roles : session.roles };
-			return jsonResponse(filterAccessibleTree(element, session, visibilitySession, true));
+			return jsonResponse(filterAccessibleTree(element, session, visibilitySession, true, portal));
 		}
 		if (method === "POST" && !id) {
 			if (!hasDeveloperRole) return jsonResponse({ error: "Forbidden" }, 403);
@@ -240,9 +366,9 @@ async function handleWbolApi(request, session) {
 			if (!(parent instanceof STWElement) || parent instanceof STWContent) {
 				return jsonResponse({ error: "Parent element not found or cannot contain children" }, 400);
 			}
-			if (isProtectedWebbaselet(parent)) return jsonResponse({ error: "Deployed webbaselets are read-only" }, 403);
+			if (isProtectedWebbaselet(parent)) return jsonResponse({ error: "Webbaselet is read-only" }, 403);
 			if (!canDevelopElement(session, parent)) return jsonResponse({ error: "Forbidden" }, 403);
-			if (blockedByOther(parent, session)) return jsonResponse({ error: "Element is blocked by another user" }, 409);
+			if (blockedByOther(parent, session)) return jsonResponse({ error: "Element is blocked by another session" }, 409);
 			validateDefinitionTree(body.element);
 			const definitionIds = collectDefinitionIds(body.element);
 			if (new Set(definitionIds).size !== definitionIds.length || definitionIds.some((elementId) => STWIndex.has(elementId))) {
@@ -254,19 +380,20 @@ async function handleWbolApi(request, session) {
 			parent.children.splice(index, 0, element);
 			element.parent = parent;
 			indexElementTree(element);
+			broadcastStudioTreeChange();
 			return jsonResponse(serializeSTWElement(element), 201);
 		}
 		if (method === "PATCH" && id) {
 			let element = STWIndex.get(id);
 			if (!(element instanceof STWElement)) return jsonResponse({ error: "Element not found" }, 404);
-			if (isProtectedWebbaselet(element)) return jsonResponse({ error: "Deployed webbaselets are read-only" }, 403);
+			if (isProtectedWebbaselet(element)) return jsonResponse({ error: "Webbaselet is read-only" }, 403);
 			const canDevelop = canEditElement(session, element);
 			const canEditSeo = hasSeoRole && Boolean(element.isVisible(session, "seo") & 1);
 			if (!canDevelop && !canEditSeo) return jsonResponse({ error: "Forbidden" }, 403);
 			const patch = await readJson(request);
 			if (!isRecord(patch)) return jsonResponse({ error: "Expected a JSON object" }, 400);
 			if (blockedByOther(element, session))
-				return jsonResponse({ error: "Element is blocked by another user" }, 409);
+				return jsonResponse({ error: "Element is blocked by another session" }, 409);
 			if ("visibility" in patch) {
 				return jsonResponse({ error: "Use the visibility route to change role visibility" }, 403);
 			}
@@ -284,7 +411,7 @@ async function handleWbolApi(request, session) {
 			const position = patch.position;
 			if ((parentId !== void 0 || position !== void 0) &&
 				(blockedByOther(element.parent, session) || blockedByOther(STWIndex.get(parentId), session)))
-				return jsonResponse({ error: "Element is blocked by another user" }, 409);
+				return jsonResponse({ error: "Element is blocked by another session" }, 409);
 			const updates = { ...patch };
 			delete updates.parentId;
 			delete updates.position;
@@ -326,8 +453,8 @@ async function handleWbolApi(request, session) {
 				if (element instanceof STWArea && newParent instanceof STWPage) {
 					return jsonResponse({ error: "An area cannot be a child of a page" }, 400);
 				}
-				if (isProtectedWebbaselet(newParent)) return jsonResponse({ error: "Deployed webbaselets are read-only" }, 403);
-				if (!canDevelopElement(session, newParent)) return jsonResponse({ error: "Forbidden" }, 403);
+				if (isProtectedWebbaselet(newParent)) return jsonResponse({ error: "Webbaselet is read-only" }, 403);
+				if (!canEditElement(session, newParent)) return jsonResponse({ error: "Forbidden" }, 403);
 				if (newParent === element || isDescendantOf(newParent, element)) {
 					return jsonResponse({ error: "An element cannot be moved into itself or its descendants" }, 400);
 				}
@@ -346,8 +473,11 @@ async function handleWbolApi(request, session) {
 				movePosition = position;
 			}
 			const localizedSession = withLocale(session, locale);
-			if (moveTo && (blockedByOther(moveTo, session) || blockedByOther(element.parent, session)))
-				return jsonResponse({ error: "Element is blocked by another user" }, 409);
+			const link = linkedRoot(element);
+			if (moveTo && link?.element !== element && link !== linkedRoot(moveTo))
+				return jsonResponse({ error: "Elements cannot move across linked webbaselet boundaries" }, 409);
+			if (moveTo && (treeBlockedByOther(element, session) || blockedByOther(moveTo, session) || blockedByOther(element.parent, session)))
+				return jsonResponse({ error: "Element is blocked by another session" }, 409);
 			if (replacement) replacement.blocked = element.blocked;
 			(replacement || element).update(localizedSession, updates);
 			if (replacement) {
@@ -357,22 +487,28 @@ async function handleWbolApi(request, session) {
 				element = replacement;
 			}
 			applyLocalizedUpdates(element, localizedUpdates);
-			if (moveTo) moveElement(element, moveTo, movePosition);
+			if (moveTo) {
+				moveElement(element, moveTo, movePosition);
+			}
+			broadcastStudioTreeChange();
 			return jsonResponse(seoOnly ? serializeSeoElement(element, localizedSession) : serializeLocalizedElement(element, localizedSession));
 		}
 		if (method === "DELETE" && id) {
 			const element = STWIndex.get(id);
 			if (!(element instanceof STWElement)) return jsonResponse({ error: "Element not found" }, 404);
-			if (isProtectedWebbaselet(element)) return jsonResponse({ error: "Deployed webbaselets are read-only" }, 403);
+			const link = linkedRoot(element);
+			if (link?.element === element ? isProtectedWebbaselet(element.parent) : isProtectedWebbaselet(element))
+				return jsonResponse({ error: "Webbaselet is read-only" }, 403);
 			if (!canDevelopElement(session, element)) return jsonResponse({ error: "Forbidden" }, 403);
 			if (treeBlockedByOther(element, session) || blockedByOther(element.parent, session))
-				return jsonResponse({ error: "Element is blocked by another user" }, 409);
+				return jsonResponse({ error: "Element is blocked by another session" }, 409);
 			if (element instanceof STWPortal) return jsonResponse({ error: "Cannot delete the portal" }, 405);
 			const parent = element.parent;
 			const index = parent?.children.indexOf(element) ?? -1;
 			if (!parent || index < 0) return jsonResponse({ error: "Element is detached from the webbase" }, 409);
 			parent.children.splice(index, 1);
 			removeElementTree(element);
+			broadcastElementDeletion(element);
 			return secureResponse(null, { status: 204 });
 		}
 		return jsonResponse(
@@ -396,15 +532,170 @@ function canEditElement(session, element) {
 			(session.roles.includes("leaddeveloper") || session.roles.includes("root")));
 }
 
+async function importWebbaselet(session, parent, xml, mode = "import") {
+	if (!(parent instanceof STWPortal || parent instanceof STWArea || parent instanceof STWPage))
+		throw new TypeError("Destination cannot contain children");
+	if (isProtectedWebbaselet(parent)) throw new AdminApiError(403, "Webbaselet is read-only");
+	if (blockedByOther(parent, session)) throw new AdminApiError(409, "Destination is blocked by another session");
+	let definition;
+	try {
+		definition = WBOL(xml);
+	} catch (error) {
+		throw new TypeError(`Invalid WBOL: ${error.message}`);
+	}
+	const source = definition[WBOL_SOURCE];
+	if ((source.localName || source.tagName) !== "webbaselet")
+		throw new TypeError("Only a webbaselet can be imported");
+	const validateSource = node => {
+		const seen = new Set();
+		for (const child of Array.from(node.childNodes)) {
+			if (child.nodeType !== 1) continue;
+			const tag = child.localName || child.tagName;
+			if (["name", "children", "visibility", "layout", "query", "description", "documentation", "options"].includes(tag)) {
+				if (seen.has(tag)) throw new TypeError(`Duplicate ${tag} in WBOL element`);
+				seen.add(tag);
+			}
+			if (tag === "children") {
+				for (const item of Array.from(child.childNodes))
+					if (item.nodeType === 1) validateSource(item);
+			}
+		}
+	};
+	validateSource(source);
+	const ids = collectDefinitionIds(definition);
+	const checkIds = () => {
+		if (new Set(ids).size !== ids.length || ids.some(id => STWIndex.has(id)))
+			throw new AdminApiError(409, `Element UUID already exists: ${ids.filter((id, index) => ids.indexOf(id) !== index || STWIndex.has(id)).join(", ")}`);
+	};
+	checkIds();
+	const validate = async node => {
+		const prefix = node.type === "Area" ? "a" : node.type === "Page" ? "p" : node.type === "Content" ? "c" : "";
+		if (!prefix || typeof node.uuid !== "string" || !new RegExp(`^${prefix}[0-9A-Za-z]{21,22}$`).test(node.uuid))
+			throw new TypeError(`Invalid element UUID: ${node.uuid || "(missing)"}`);
+		const kind = node.subtype || node.type;
+		if (!STWFactory[kind] || kind === "Portal") throw new TypeError(`Unknown element type: ${kind}`);
+		if (node.type === "Content" && !(STWFactory[kind].prototype instanceof STWContent))
+			throw new TypeError(`Invalid content type: ${kind}`);
+		if (!node.name || !Object.keys(node.name).length) throw new TypeError(`Missing name for ${node.uuid}`);
+		for (const role of Object.keys(node.visibility || {})) {
+			if (role === "root" || role === "administrator") throw new AdminApiError(403, `Cannot import ${role} visibility`);
+			if (!await STWSecurity.isKnownRole(role)) throw new TypeError(`Unknown role: ${role}`);
+		}
+		const validateOptions = async options => {
+			for (const option of options || []) {
+				for (const role of Object.keys(option.visibility || {})) {
+					if (role === "root" || role === "administrator") throw new AdminApiError(403, `Cannot import ${role} visibility`);
+					if (!await STWSecurity.isKnownRole(role)) throw new TypeError(`Unknown role: ${role}`);
+				}
+				await validateOptions(option.options);
+			}
+		};
+		await validateOptions(node.options);
+		for (const child of node.children || []) {
+			if (node.type === "Content" || node.type === "Page" && child.type !== "Content")
+				throw new TypeError(`Invalid child of ${node.type}`);
+			await validate(child);
+		}
+	};
+	await validate(definition);
+	if (STWIndex.get(parent.uuid) !== parent || !canEditElement(session, parent))
+		throw new AdminApiError(409, "Destination is no longer available");
+	if (isProtectedWebbaselet(parent)) throw new AdminApiError(403, "Webbaselet is read-only");
+	if (blockedByOther(parent, session)) throw new AdminApiError(409, "Destination is blocked by another session");
+	checkIds();
+	const unpack = mode === "children" || parent instanceof STWPage;
+	const definitions = unpack ? definition.children || [] : [definition];
+	if (!definitions.length) throw new TypeError("The webbaselet has no contents to import");
+	if (parent instanceof STWPage && definitions.some(item => item.type !== "Content"))
+		throw new TypeError("A page can only contain Content elements");
+	const container = Array.from(source.childNodes).find(node => node.nodeType === 1 && (node.localName || node.tagName) === "children");
+	const sourceChildren = container ? Array.from(container.childNodes).filter(node => node.nodeType === 1) : [];
+	const sourceNodes = new Map(sourceChildren.map(node => [node.getAttribute("uuid"), node]));
+	if (unpack) {
+		const origin = getWBOLOrigin(session.portal, parent);
+		const replaceOrigin = node => {
+			if (node.nodeType !== 1) return;
+			if (node.getAttribute("origin") === definition.uuid) node.setAttribute("origin", origin);
+			for (const child of Array.from(node.childNodes)) replaceOrigin(child);
+		};
+		sourceChildren.forEach(replaceOrigin);
+	}
+	const created = [];
+	try {
+		for (const item of definitions) {
+			const element = createElement(item);
+			created.push(element);
+			registerWBOLExportSource(session.portal, element, definition, unpack ? sourceNodes.get(item.uuid) : source);
+		}
+	} catch (error) {
+		for (const id of ids) STWIndex.delete(id);
+		throw error;
+	}
+	for (const element of created) {
+		element.parent = parent;
+		parent.children.push(element);
+		indexElementTree(element);
+	}
+	const slugConflicts = findImportedSlugConflicts(session.portal, parent, created);
+	parent.modified = Date.now();
+	broadcastStudioTreeChange();
+	return jsonResponse({ ids: created.map(element => element.uuid), slugConflicts }, 201);
+}
+
+function findImportedSlugConflicts(portal, parent, created) {
+	const conflicts = new Map();
+	const compare = (siblings, additions) => {
+		const languages = new Set([...(portal.langs || []), ...siblings.flatMap(item => [...item.slug.keys()])]);
+		for (const language of languages) {
+			const localizedSession = { placeholders: new Map([
+				["@@stwlanguage", language],
+				["@@stwdefaultlanguage", portal.langs?.[0] || "en"]
+			]) };
+			for (const element of additions) {
+				const slug = resolveLocalizedValue(element.slug, localizedSession);
+				if (slug && siblings.some(other => other !== element &&
+					resolveLocalizedValue(other.slug, localizedSession) === slug))
+					conflicts.set(`${language}\0${slug}`, { language, slug });
+			}
+		}
+		for (const element of additions) compare(element.children, element.children);
+	};
+	compare(parent.children, created);
+	return [...conflicts.values()];
+}
+
+function ownsBlock(element, session) {
+	const block = element && elementBlocks.get(element.uuid);
+	return Boolean(element?.blocked && block && session.sessionId &&
+		block.sessionId === session.sessionId && block.user === session.user);
+}
+
 function blockedByOther(element, session) {
-	return Boolean(element?.blocked && element.blocked !== session.user);
+	return Boolean(element && !ownsBlock(element, session) &&
+		(element.blocked || editorReservations.get(element.uuid)?.has(session.sessionId)));
+}
+
+function releaseSessionBlocks(session) {
+	if (!session.sessionId) return;
+	for (const [id, reservations] of editorReservations) {
+		reservations.delete(session.sessionId);
+		if (!reservations.size) editorReservations.delete(id);
+	}
+	for (const [id, block] of elementBlocks) {
+		if (block.sessionId !== session.sessionId) continue;
+		elementBlocks.delete(id);
+		const element = STWIndex.get(id);
+		if (!element) continue;
+		element.blocked = "";
+		broadcastElementBlock(element);
+	}
 }
 
 function treeBlockedByOther(element, session) {
 	return blockedByOther(element, session) || element.children.some((child) => treeBlockedByOther(child, session));
 }
 
-function filterAccessibleTree(element, session, visibilitySession, root = false) {
+function filterAccessibleTree(element, session, visibilitySession, root = false, portal = session.portal) {
 	if (isDeployed() && webbaseletKind(element) === "studio") return null;
 	const developerVisible = canDevelopElement(session, element);
 	const seoVisible = session.roles.includes("seo") && Boolean(element.isVisible(session, "seo") & 1);
@@ -418,11 +709,20 @@ function filterAccessibleTree(element, session, visibilitySession, root = false)
 		result = { uuid: element.uuid, type: element.type, subtype: element.subtype || element.type };
 	}
 	result.blocked = element.blocked;
+	result.blockOwned = ownsBlock(element, session);
+	result.unsaved = isWBOLModified(portal, element);
+	const link = linkedRoot(element);
+	result.readonly = isProtectedWebbaselet(element);
+	result.linkedRoot = link?.element === element;
+	result.developmentApproved = Boolean(link?.approved);
+	result.referenceWritable = result.linkedRoot && !isProtectedWebbaselet(element.parent);
 	result.icon = element.icon;
 	result.visibility = element.isVisible(visibilitySession);
+	if (element instanceof STWPortal) result.pathname = "/";
+	else if (element instanceof STWArea || element instanceof STWPage) result.pathname = element.pathname(session);
 	if (element instanceof STWContent) result.section = element.section;
 	result.children = element.children
-		.map((child) => filterAccessibleTree(child, session, visibilitySession))
+		.map((child) => filterAccessibleTree(child, session, visibilitySession, false, portal))
 		.filter(Boolean);
 	return result;
 }
@@ -434,6 +734,7 @@ function serializeSeoElement(element, session) {
 		subtype: element.subtype || element.type,
 		icon: element.icon,
 		blocked: element.blocked,
+		blockOwned: ownsBlock(element, session),
 		...(isProtectedWebbaselet(element) ? { readonly: "true" } : {}),
 		name: localizedValue(element, "name", session),
 		slug: localizedValue(element, "slug", session),
@@ -443,6 +744,7 @@ function serializeSeoElement(element, session) {
 
 function serializeLocalizedElement(element, session) {
 	const result = serializeSTWElement(element);
+	result.blockOwned = ownsBlock(element, session);
 	if (isProtectedWebbaselet(element)) result.readonly = "true";
 	for (const field of ["name", "slug", "description"]) {
 		result[field] = localizedValue(element, field, session);
@@ -520,8 +822,11 @@ async function handleMoveRoute(request, element, session) {
 	try {
 		const body = await readJson(request);
 		if (!isRecord(body) || typeof body.parentId !== "string" ||
-			Object.keys(body).some((key) => !["parentId", "position"].includes(key))) {
-			throw new TypeError("Expected { parentId: string, position?: number }");
+			Object.keys(body).some((key) => !["parentId", "position", "beforeId", "afterId"].includes(key)) ||
+			["position", "beforeId", "afterId"].filter(key => key in body).length > 1 ||
+			("beforeId" in body && typeof body.beforeId !== "string") ||
+			("afterId" in body && typeof body.afterId !== "string")) {
+			throw new TypeError("Expected parentId and at most one of position, beforeId, or afterId");
 		}
 		if (element instanceof STWPortal) {
 			throw new TypeError("The portal cannot be moved");
@@ -531,17 +836,19 @@ async function handleMoveRoute(request, element, session) {
 			return jsonResponse({ error: "Destination element not found" }, 404);
 		}
 		if (isProtectedWebbaselet(destination)) {
-			return jsonResponse({ error: "Deployed webbaselets are read-only" }, 403);
+			return jsonResponse({ error: "Webbaselet is read-only" }, 403);
 		}
-		if (!canDevelopElement(session, destination)) return jsonResponse({ error: "Forbidden" }, 403);
+		if (!canEditElement(session, destination)) return jsonResponse({ error: "Forbidden" }, 403);
 		if (blockedByOther(element, session) || blockedByOther(destination, session) || blockedByOther(element.parent, session))
-			return jsonResponse({ error: "Element is blocked by another user" }, 409);
+			return jsonResponse({ error: "Element is blocked by another session" }, 409);
 		const sourceParent = element.parent;
 		if (!sourceParent || !sourceParent.children.includes(element)) {
 			return jsonResponse({ error: "Element is detached from the webbase" }, 409);
 		}
 
 		if (destination instanceof STWContent) {
+			if ("beforeId" in body || "afterId" in body)
+				return jsonResponse({ error: "Sibling placement is not supported for content options" }, 400);
 			if (!Array.isArray(destination.options)) {
 				return jsonResponse({ error: "Destination content does not support options" }, 400);
 			}
@@ -561,6 +868,7 @@ async function handleMoveRoute(request, element, session) {
 				parameters: ""
 			});
 			destination.modified = Date.now();
+			broadcastStudioTreeChange();
 			return jsonResponse({
 				uuid: element.uuid,
 				parentId: destination.uuid,
@@ -569,6 +877,9 @@ async function handleMoveRoute(request, element, session) {
 			});
 		}
 
+		const sourceLink = linkedRoot(element);
+		if ((sourceLink?.element === element ? isProtectedWebbaselet(sourceParent) : isProtectedWebbaselet(element)))
+			return jsonResponse({ error: "Webbaselet is read-only" }, 403);
 		if (!(destination instanceof STWPortal || destination instanceof STWArea || destination instanceof STWPage)) {
 			return jsonResponse({ error: "Destination must be a Portal, Area, Page, or option-capable Content" }, 400);
 		}
@@ -578,13 +889,28 @@ async function handleMoveRoute(request, element, session) {
 		if (destination === element || isDescendantOf(destination, element)) {
 			return jsonResponse({ error: "An element cannot be moved into itself or its descendants" }, 400);
 		}
+		const link = linkedRoot(element);
+		if (link?.element !== element && link !== linkedRoot(destination))
+			return jsonResponse({ error: "Elements cannot move across linked webbaselet boundaries" }, 409);
+		if (treeBlockedByOther(element, session))
+			return jsonResponse({ error: "Element or descendant is blocked by another session" }, 409);
 		const maxPosition = destination === sourceParent ? sourceParent.children.length - 1 : destination.children.length;
-		const position = body.position === void 0 ? maxPosition : body.position;
+		let position = body.position === void 0 ? maxPosition : body.position;
+		if ("beforeId" in body || "afterId" in body) {
+			const sibling = STWIndex.get(body.beforeId ?? body.afterId);
+			if (!sibling || sibling === element || sibling.parent !== destination ||
+				!destination.children.includes(sibling) || !canDevelopElement(session, sibling)) {
+				return jsonResponse({ error: "Destination sibling is unavailable" }, 409);
+			}
+			const siblings = destination.children.filter(child => child !== element);
+			position = siblings.indexOf(sibling) + ("afterId" in body ? 1 : 0);
+		}
 		if (!Number.isInteger(position) || position < 0 || position > maxPosition) {
 			return jsonResponse({ error: "position must be a valid child index" }, 400);
 		}
 		moveElement(element, destination, position);
 		destination.modified = Date.now();
+		broadcastStudioTreeChange();
 		return jsonResponse({
 			uuid: element.uuid,
 			parentId: destination.uuid,
@@ -624,7 +950,7 @@ async function handleVisibilityRoute(request, element, session) {
 				throw new AdminApiError(403, "The portal can only grant visibility to the root role");
 			}
 		}
-		if (blockedByOther(element, session)) return jsonResponse({ error: "Element is blocked by another user" }, 409);
+		if (blockedByOther(element, session)) return jsonResponse({ error: "Element is blocked by another session" }, 409);
 		if (method === "PUT") {
 			for (const role of element.visibility.keys()) {
 				if (role !== "root" && role !== "administrator") element.visibility.delete(role);
@@ -636,6 +962,7 @@ async function handleVisibilityRoute(request, element, session) {
 		}
 		if (element instanceof STWPortal) element.visibility.set("root", true);
 		element.modified = Date.now();
+		broadcastStudioTreeChange();
 		return jsonResponse(Object.fromEntries(element.visibility));
 	} catch (error) {
 		return apiErrorResponse(error, "WBOL visibility update failed:");
@@ -664,7 +991,7 @@ async function handleOptionsRoute(request, element, session) {
 			for (let depth = 0; depth < patch.path.length; depth++) {
 				option = options[patch.path[depth]];
 				if (!option) return jsonResponse({ error: "Option path not found" }, 404);
-				if (blockedByOther(element, session)) return jsonResponse({ error: "Element is blocked by another user" }, 409);
+				if (blockedByOther(element, session)) return jsonResponse({ error: "Element is blocked by another session" }, 409);
 				if (depth < patch.path.length - 1) {
 					if (!Array.isArray(option.options)) return jsonResponse({ error: "Option path not found" }, 404);
 					options = option.options;
@@ -674,12 +1001,54 @@ async function handleOptionsRoute(request, element, session) {
 			if (!(option.name instanceof Map)) option.name = new Map(Object.entries(option.name || {}));
 			option.name.set(locale, patch.name);
 			element.modified = Date.now();
+			broadcastStudioTreeChange();
 			return jsonResponse(serializeOptions(element.options));
 		}
-		const options = await readJson(request);
-		if (blockedByOther(element, session)) return jsonResponse({ error: "Element is blocked by another user" }, 409);
-		element.options = normalizeOptions(options);
+		const input = await readJson(request);
+		const previous = element.options;
+		const existing = new Map();
+		const collect = options => {
+			for (const option of options) {
+				existing.set(optionId(option), option);
+				if (Array.isArray(option.options)) collect(option.options);
+			}
+		};
+		collect(previous);
+		const previousSnapshot = JSON.stringify(serializeOptions(previous));
+		const options = normalizeOptions(input);
+		const used = new Set();
+		const privileged = session.roles.includes("leaddeveloper") || session.roles.includes("root");
+		const validate = async (inputOptions, normalized) => {
+			for (let i = 0; i < inputOptions.length; i++) {
+				const inputOption = inputOptions[i];
+				const option = normalized[i];
+				const id = inputOption.id;
+				if (id !== undefined && (typeof id !== "string" || !existing.has(id) || used.has(id)))
+					throw new TypeError("Invalid or duplicate option id");
+				const old = id === undefined ? {} : existing.get(id).visibility || {};
+				if (id !== undefined) {
+					used.add(id);
+					optionIds.set(option, id);
+				}
+				const roles = new Set([...Object.keys(old), ...Object.keys(option.visibility)]);
+				for (const role of roles) {
+					const changed = old[role] !== option.visibility[role];
+					if (!changed) continue;
+					if (!privileged || role === "root" || role === "administrator")
+						throw new AdminApiError(403, `Cannot change ${role} option visibility`);
+					if (Object.hasOwn(option.visibility, role) && !await STWSecurity.isKnownRole(role))
+						throw new TypeError(`Unknown role: ${role}`);
+				}
+				if (inputOption.options !== undefined) await validate(inputOption.options, option.options);
+			}
+		};
+		await validate(input, options);
+		if (element.options !== previous || JSON.stringify(serializeOptions(previous)) !== previousSnapshot)
+			return jsonResponse({ error: "Options changed during update" }, 409);
+		if (blockedByOther(element, session)) return jsonResponse({ error: "Element is blocked by another session" }, 409);
+		element.options = options;
 		element.modified = Date.now();
+		broadcastStudioTreeChange();
 		return jsonResponse(serializeOptions(element.options));
 	} catch (error) {
 		return apiErrorResponse(error, "WBOL options update failed:");
@@ -695,9 +1064,10 @@ async function handlePortalConnectorsRoute(request, portal, session) {
 		if (!isRecord(connectors) || !Object.values(connectors).every((value) => typeof value === "string")) {
 			throw new TypeError("Expected a connector name-to-value object");
 		}
-		if (blockedByOther(portal, session)) return jsonResponse({ error: "Element is blocked by another user" }, 409);
+		if (blockedByOther(portal, session)) return jsonResponse({ error: "Element is blocked by another session" }, 409);
 		portal.connectors = new Map(Object.entries(connectors));
 		portal.modified = Date.now();
+		broadcastStudioTreeChange();
 		return jsonResponse(Object.fromEntries(portal.connectors));
 	} catch (error) {
 		return apiErrorResponse(error, "WBOL portal connector update failed:");
@@ -725,7 +1095,7 @@ function normalizeOptions(value) {
 	return value.map((option) => {
 		if (!isRecord(option)) throw new TypeError("Each option must be an object");
 		for (const key of Object.keys(option)) {
-			if (!["name", "ref", "parameters", "options"].includes(key)) {
+			if (!["id", "name", "ref", "parameters", "visibility", "options"].includes(key)) {
 				throw new TypeError(`Unsupported option field: ${key}`);
 			}
 		}
@@ -738,7 +1108,10 @@ function normalizeOptions(value) {
 		if (typeof ref !== "string" || typeof parameters !== "string") {
 			throw new TypeError("Option ref and parameters must be strings");
 		}
-		const result = { name: new Map(Object.entries(name)), ref, parameters };
+		const visibility = option.visibility ?? {};
+		if (!isRecord(visibility) || !Object.entries(visibility).every(([role, visible]) => role && typeof visible === "boolean"))
+			throw new TypeError("Option visibility must map roles to true or false");
+		const result = { name: new Map(Object.entries(name)), ref, parameters, visibility: { ...visibility } };
 		if (option.options !== void 0) result.options = normalizeOptions(option.options);
 		return result;
 	});
@@ -747,9 +1120,16 @@ function normalizeOptions(value) {
 function serializeOptions(options) {
 	return options.map((option) => ({
 		...option,
+		id: optionId(option),
 		name: option.name instanceof Map ? Object.fromEntries(option.name) : option.name,
+		visibility: { ...option.visibility },
 		...(Array.isArray(option.options) ? { options: serializeOptions(option.options) } : {})
 	}));
+}
+
+function optionId(option) {
+	if (!optionIds.has(option)) optionIds.set(option, randomUUID());
+	return optionIds.get(option);
 }
 
 function apiErrorResponse(error, context) {
@@ -840,6 +1220,15 @@ function validateDefinitionTree(definition) {
 	if ("visibility" in definition) {
 		throw new AdminApiError(403, "Use the visibility route to change role visibility");
 	}
+	const validateOptionDefinitions = options => {
+		if (!Array.isArray(options)) throw new TypeError("Options must be an array");
+		for (const option of options) {
+			if (!isRecord(option)) throw new TypeError("Each option must be an object");
+			if ("visibility" in option) throw new AdminApiError(403, "Set option visibility through the options route");
+			if (option.options !== undefined) validateOptionDefinitions(option.options);
+		}
+	};
+	if (definition.options !== undefined) validateOptionDefinitions(definition.options);
 	if ("icon" in definition) throw new TypeError("icon is determined by the element type");
 	const kind = typeof definition.subtype === "string" ? definition.subtype : definition.type;
 	if (typeof kind !== "string" || !STWFactory[kind] || kind === "Portal") {
@@ -859,6 +1248,7 @@ function indexElementTree(element) {
 function removeElementTree(element) {
 	for (const child of element.children) removeElementTree(child);
 	elementBlocks.delete(element.uuid);
+	editorReservations.delete(element.uuid);
 	STWIndex.delete(element.uuid);
 }
 function isRecord(value) {
@@ -1058,22 +1448,29 @@ async function rolesRoute(request, method, id) {
 		assertRoleNotUsedByProtectedWebbaselet(id);
 		await STWSecurity.renameRole(id, newRole);
 		renameVisibilityRole(id, newRole);
+		broadcastStudioTreeChange();
 		return jsonResponse({ role: newRole });
 	}
 	if (method === "DELETE" && id) {
 		assertRoleNotUsedByProtectedWebbaselet(id);
 		await STWSecurity.deleteRole(id);
 		for (const element of STWIndex.values()) {
-			if (element instanceof STWElement) element.visibility.delete(id);
+			if (!(element instanceof STWElement)) continue;
+			element.visibility.delete(id);
+			visitOptionVisibility(element.options, visibility => { delete visibility[id]; });
 		}
+		broadcastStudioTreeChange();
 		return secureResponse(null, { status: 204 });
 	}
 	return methodNotAllowed("GET, POST, PATCH, DELETE");
 }
 function assertRoleNotUsedByProtectedWebbaselet(role) {
 	for (const element of STWIndex.values()) {
-		if (element instanceof STWElement && element.visibility.has(role) && isProtectedWebbaselet(element)) {
-			throw new AdminApiError(403, "Role is used by a deployed read-only webbaselet");
+		if (!(element instanceof STWElement) || !isProtectedWebbaselet(element)) continue;
+		let used = element.visibility.has(role);
+		visitOptionVisibility(element.options, visibility => { used ||= Object.hasOwn(visibility, role); });
+		if (used) {
+			throw new AdminApiError(403, "Role is used by a read-only webbaselet");
 		}
 	}
 }
@@ -1183,10 +1580,23 @@ async function assertAdminWillRemain(userId, replacementRoles) {
 }
 function renameVisibilityRole(oldRole, newRole) {
 	for (const element of STWIndex.values()) {
-		if (!(element instanceof STWElement) || !element.visibility.has(oldRole)) continue;
-		const allowed = element.visibility.get(oldRole);
-		element.visibility.delete(oldRole);
-		element.visibility.set(newRole, allowed ?? false);
+		if (!(element instanceof STWElement)) continue;
+		if (element.visibility.has(oldRole)) {
+			const allowed = element.visibility.get(oldRole);
+			element.visibility.delete(oldRole);
+			element.visibility.set(newRole, allowed);
+		}
+		visitOptionVisibility(element.options, visibility => {
+			if (!Object.hasOwn(visibility, oldRole)) return;
+			visibility[newRole] = visibility[oldRole];
+			delete visibility[oldRole];
+		});
+	}
+}
+function visitOptionVisibility(options, visit) {
+	for (const option of options || []) {
+		if (option.visibility) visit(option.visibility);
+		visitOptionVisibility(option.options, visit);
 	}
 }
 function isConnectorReferenced(name) {
@@ -1298,5 +1708,6 @@ class AdminApiError extends Error {
 	}
 }
 export {
-	handleWbolApi
+	handleWbolApi,
+	releaseSessionBlocks
 };

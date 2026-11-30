@@ -39,7 +39,7 @@ class STWElement {
 	extra;
 
 	constructor(element) {
-		this.uuid = element.uuid ? element.uuid : newId(element.type === "Portal" ? "P" : element.type[0]);
+		this.uuid = element.uuid ? element.uuid : newId(element.type === "Portal" ? "w" : element.type[0].toLowerCase());
 		this.type = element.type || this.constructor.name.replace("STW", "");
 		this.name = new Map(Object.entries(element.name || { "en": `New ${this.type}` }));
 		this.slug = new Map(Object.entries(element.slug || { "en": `New ${this.type}`.replace(/[^a-z0-9_]/gi, "").toLowerCase() }));
@@ -136,28 +136,6 @@ class STWElement {
 		return ac || 0;
 	}
 
-	// Export element as XML
-	export() {
-		let xml = `<${this.type} id="${this.uuid}" type="${this.type}" subtype="${this.type}" modified="${this.modified}">\n`;
-		for (const [key, value] of Object.entries(this)) {
-			if (key === "parent" || key === "children") {
-				continue;
-			}
-			if (key === "visibility") {
-				xml += `	<${key}>\n`;
-				for (const [role, visible] of Object.entries(value)) {
-					xml += `		<${role} ${visible ? 'visible="true"' : 'visible="false"'} />\n`;
-				}
-				xml += `	</${key}>\n`;
-			} else if (typeof value === "object") {
-				xml += `	<${key}>${JSON.stringify(value)}</${key}>\n`;
-			} else {
-				xml += `	<${key}>${value}</${key}>\n`;
-			}
-		}
-		return xml + `</${this.type}>\n`;
-	}
-
 	update(session, data) {
 		this.updateLocalizedField(session, "slug", data.slug);
 		this.updateLocalizedField(session, "name", data.name);
@@ -230,6 +208,15 @@ function serializeSTWElement(element) {
 	return result;
 }
 
+function snapshotSTWElement(element) {
+	const result = serializeSTWElement({ ...element, children: [] });
+	delete result.children;
+	delete result.blocked;
+	delete result.modified;
+	delete result.icon;
+	return result;
+}
+
 function serializeElementValue(value) {
 	if (value instanceof Map) {
 		return Object.fromEntries([...value].map(([key, entry]) => [key, serializeElementValue(entry)]));
@@ -246,5 +233,6 @@ export {
 	assertSlugAllowed,
 	normalizeSlug,
 	STWElement,
-	serializeSTWElement
+	serializeSTWElement,
+	snapshotSTWElement
 };

@@ -11,7 +11,7 @@
  * @license Apache-2.0
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
-import { STWContent } from "../stwElements/stwContent.js";
+import { STWContent, loadOptions, optionIsVisible } from "../stwElements/stwContent.js";
 import { localizedValue } from "../stwComponents/stwLocalization.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { newId } from "../stwComponents/stwIds.js";
@@ -22,10 +22,7 @@ class STWTabs extends STWContent {
 
 	constructor(content) {
 		super(content, { mode: "horizontal" });
-		if (content.options)
-			content.options.forEach(
-				(option) => this.options.push({ name: new Map(Object.entries(option.name || {})), ref: option.ref || "", parameters: option.parameters || "" })
-			);
+		this.options = loadOptions(content.options || []);
 	}
 
 	async render(request, session, records) {
@@ -36,6 +33,7 @@ class STWTabs extends STWContent {
 		const search = new URL(request.url).search;
 		let body = "<div>", id = "", href = "";
 		for (const option of this.options) {
+			if (!optionIsVisible(option, session, true)) continue;
 			if ((option.ref || "-") === "-")
 				body += `<dt style="flex-grow: 1;"></dt>`;
 			else {
@@ -44,7 +42,7 @@ class STWTabs extends STWContent {
 					const name = localizedValue(option.name, session) || (element ? element.localize(session, "name") : option.ref);
 					const contentSearch = option.parameters ? `${search}${search ? "&" : "?"}${option.parameters.replace(/^[?&]/, "")}` : search;
 					const contentHref = `${element.uuid}${contentSearch}`;
-					body += `<dt data-ref="${element.uuid}" data-href="${contentHref}"${id ? "" : ' class="stwSelected"'}>${name}${await closable(session, element.uuid)}</dt>`;
+					body += `<dt data-ref="${element.uuid}" data-href="${contentHref}"${id ? "" : ' class="stwSelected"'}><span class="stwTabLabel">${name}</span>${await closable(session, element.uuid)}</dt>`;
 					if (!id) {
 						id = element.uuid;
 						href = contentHref;
@@ -119,7 +117,7 @@ class STWTabs extends STWContent {
 				const layout2 = tab.getLayout(session2);
 				const settings2 = (await layout2.render([], session2.placeholders, session2)).settings;
 				if (settings2.get("closable") === true)
-					return `&emsp;<i class="fa-light fa-xmark"></i>`;
+					return `<i class="fa-light fa-xmark"></i>`;
 			}
 			return "";
 		}

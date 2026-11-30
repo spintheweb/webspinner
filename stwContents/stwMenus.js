@@ -11,7 +11,7 @@
  * @license Apache-2.0
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
-import { STWContent } from "../stwElements/stwContent.js";
+import { STWContent, loadOptions, optionIsVisible } from "../stwElements/stwContent.js";
 import { localizedValue } from "../stwComponents/stwLocalization.js";
 import { newId } from "../stwComponents/stwIds.js";
 import { WBPL } from "../stwComponents/stwWBPL.js";
@@ -23,18 +23,6 @@ class STWMenus extends STWContent {
 	constructor(content) {
 		super(content);
 		this.options = loadOptions(content.options || []);
-		function loadOptions(options) {
-			const _options = [];
-			options.forEach(
-				(option) => _options.push({
-					name: new Map(Object.entries(option.name || {})),
-					ref: option.ref || "",
-					parameters: option.parameters || "",
-					options: loadOptions(option?.options || [])
-				})
-			);
-			return _options;
-		}
 	}
 
 	toLocalizedJSON(session) {
@@ -47,20 +35,23 @@ class STWMenus extends STWContent {
 		};
 	}
 
-	async render(request, session) {
+	async render(request, session, _records, _placeholders, ref) {
 		let body = "";
 		const layout = this.getLayout(session);
 		const placeholders = new Map(session.placeholders);
 		placeholders.set("@@stworigin", this.uuid);
 		const firstRender = await layout.render([], placeholders, session, "", this.uuid, `stwFA${this.uuid}`);
 		const settings = firstRender.settings;
+		const isModal = (ref || this).section === "modal";
 
-		this.options.forEach(option => { subrender(option); });
+		this.options.forEach(option => { subrender(option, false, true); });
 		if (settings.has("vertical"))
 			return `<nav><menu><li style="width:3rem"><div><i class="fa-light fa-bars"></i></div><menu>${body}</menu></li></menu></nav>${firstRender.scripts || ""}`;
 		return `<nav><menu>${body}</menu></nav>${firstRender.scripts || ""}`;
 
-		function subrender(option, iteration = false) {
+		function subrender(option, iteration = false, inherited = false) {
+			const visible = optionIsVisible(option, session, inherited);
+			if (!visible) return;
 			let element = session.portal.find(session, option.ref || "");
 			let href = option.ref;
 			const parameters = option.parameters || "";
@@ -83,7 +74,7 @@ class STWMenus extends STWContent {
 
 			const name = WBPL(localizedValue(option?.name, session) || element?.localize(session, "name") || href || "-", placeholders);
 
-			if (name === "-" && settings.has("vertical"))
+			if (name === "-" && (settings.has("vertical") || isModal))
 				body += "<li><hr></li>";
 			else if (name === "-")
 				body += !iteration ? `<li class="stwNotOption" style="flex-grow:1"><li>` : "";
@@ -94,7 +85,7 @@ class STWMenus extends STWContent {
 					body += `<li class="stwNotOption"><article id="${newId("c")}" href="${element.uuid}${contentSearch}"></article>`;
 				} else if (option.options?.length) {
 					body += `<li><div>${!option.options?.length && href ? `<a href="${href}">${name}</a>` : name} <i class="fa-light fa-angle-${iteration || settings.has("vertical") ? "right": "down"}"></i></div>`;
-					body += "<menu>", option.options.forEach((option2) => subrender(option2, true)), body += "</menu>";
+					body += "<menu>", option.options.forEach((option2) => subrender(option2, true, visible)), body += "</menu>";
 				} else if (!option.options?.length && href) {
 					body += `<li><div><a href="${href}">${name}</a></div>`;
 				} else

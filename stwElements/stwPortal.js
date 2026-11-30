@@ -4,7 +4,7 @@
  *
  * Loads the main WBOL document, adds configured webbaselets, indexes portal
  * elements, resolves localized routes, serves pages, and exports the portal
- * back to WBOL. File watching can be enabled for development reloading.
+ * back to WBOL.
  *
  * @author Giancarlo
  * @version 1.0.0
@@ -23,15 +23,17 @@ import { STWArea } from "./stwArea.js";
 import { STWElement } from "./stwElement.js";
 import { STWIndex } from "./stwIndex.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
-import { debugLog, envGet, readBooleanSetting, isDebugging } from "../stwComponents/stwConfig.js";
+import { debugLog, envGet, readBooleanSetting } from "../stwComponents/stwConfig.js";
 import { registerWebbaselet } from "../stwComponents/stwWebbaselets.js";
 import { WBOL } from "../stwComponents/stwWBOL.js";
-import { watch } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { initializeWBOLExport, registerWBOLExportSource, exportWBOL } from "../stwComponents/stwWBOLExport.js";
+import { initializeWebbaseSave } from "../stwComponents/stwWBOLSave.js";
+import { readFileSync } from "node:fs";
 
 class STWPortal extends STWElement {
 	icon = "globe";
 	static #instance;
+	#webbaseletLoads = [];
 	static index = STWIndex;
 	langs;
 	connectors;
@@ -46,7 +48,8 @@ class STWPortal extends STWElement {
 		this.connectors = new Map(Object.entries(portal.connectors || { name: "STW", value: "" }));
 		this.mainpage = portal.mainpage;
 		this.version = portal.version || `v1.0.0 ${(new Date()).toISOString()}`;
-		STWIndex.set(portal.uuid, this);
+		STWIndex.set(this.uuid, this);
+		initializeWBOLExport(this, portal);
 	}
 	toLocalizedJSON(session) {
 		return {
@@ -67,18 +70,17 @@ class STWPortal extends STWElement {
 			debugLog(`${(new Date()).toISOString()}: Loading webbase '${envGet("WEBBASE")}'...`);
 			readBooleanSetting("ALLOW_DEV");
 			const webbase = envGet("WEBBASE") || "./.data/webbase.wbol";
-			const wbol = WBOL(webbase);
+			const source = readFileSync(webbase, "utf8");
+			const wbol = WBOL(source);
 			STWPortal.#instance = new STWPortal(wbol);
+			initializeWebbaseSave(STWPortal.#instance, webbase, source);
 			if (!STWPortal.#instance)
 				throw new Error(
 					`Webbase '${webbase}' not found. Set WEBBASE="<path>" in the .env file or place the webbase in ${webbase}.`
 				);
-			STWPortal.#instance.addWebbaselet(envGet("COMMON_WEBBASELET") || "./webbaselets/stwCommon.wbol", "common");
+			STWPortal.#instance.#webbaseletLoads.push(STWPortal.#instance.addWebbaselet(envGet("COMMON_WEBBASELET") || "./webbaselets/stwCommon.wbol", "common"));
 			if (readBooleanSetting("ALLOW_DEV"))
-				STWPortal.#instance.addWebbaselet(envGet("STUDIO_WEBBASELET") || "./webbaselets/stwStudio.wbol", "studio");
-			
-			if (isDebugging)
-				STWPortal.watchWebbases();
+				STWPortal.#instance.#webbaseletLoads.push(STWPortal.#instance.addWebbaselet(envGet("STUDIO_WEBBASELET") || "./webbaselets/stwStudio.wbol", "studio"));
 		}
 		return STWPortal.#instance;
 	}
@@ -89,9 +91,13 @@ class STWPortal extends STWElement {
 	addWebbaselet(filepath, kind) {
 		debugLog(`${(new Date()).toISOString()}: Adding webbaselet '${filepath}'...`);
 		try {
-			if (URL.parse(filepath || ""))
-				fetch(new URL(filepath || "")).then((response) => response.text()).then((text) => load(WBOL(text))).catch((_error) => {
-					throw _error;
+			const url = URL.parse(filepath || "");
+			if (url && ["http:", "https:"].includes(url.protocol))
+				return fetch(url).then((response) => {
+					if (!response.ok) throw new Error(`Could not load webbaselet ${filepath}: HTTP ${response.status}`);
+					return response.text();
+				}).then((text) => load(WBOL(text))).catch((error) => {
+					console.error(`${error.name}: ${error.message}`);
 				});
 			else
 				load(WBOL(filepath));
@@ -107,7 +113,12 @@ class STWPortal extends STWElement {
 			if (kind) registerWebbaselet(area, kind);
 			STWPortal.index.set(area.uuid, area);
 			STWPortal.#instance.children.unshift(area);
+			registerWBOLExportSource(STWPortal.#instance, area, webbaselet, undefined, true, filepath);
 		}
+	}
+
+	async readyWebbaselets() {
+		await Promise.all(this.#webbaseletLoads);
 	}
 	/**
     * Remove the element uuid with all its descendent from the webbase
@@ -170,9 +181,7 @@ class STWPortal extends STWElement {
 		this.version = data.version || this.version;
 	}
 	export() {
-		let fragment = "";
-		this.children.forEach((child) => fragment += child.export());
-		return `<?xml version="1.0" encoding="utf-8"?>\n<wbol version="1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://webspinner.org" xsi:schemaLocation="https://webspinner.org/schemas wbol.xsd">\n<!--Spin the Web (TM) webbase generated ${(new Date()).toISOString()}-->\n<portal uuid="${this.uuid}" langs="${this.langs.join(" ")}" mainpage="${this.mainpage}">\n${super.export()}${fragment}</portal>\n</wbol>`;
+		return exportWBOL(this);
 	}
 
 	// Build a sitemap (see sitemaps.org) that includes the URLs of visible portal pages
@@ -195,34 +204,6 @@ class STWPortal extends STWElement {
 		}
 	}
 
-	// Watch webbase files for changes and reload when they are modified. In production this code should not be used.
-	// It is useful for development purposes to see changes in real time.
-	static #watcherStarted = false;
-	static #watchers = [];
-	static watchWebbases() {
-		if (this.#watcherStarted) return;
-		this.#watcherStarted = true;
-		const webbasePaths = [
-			envGet("WEBBASE") || "./.data/webbase.wbol",
-			envGet("COMMON_WEBBASELET") || "./webbaselets/stwCommon.wbol",
-			envGet("STUDIO_WEBBASELET") || "./webbaselets/stwStudio.wbol",
-		];
-		let reloadTimeout;
-		for (const webbasePath of webbasePaths) {
-			const path = resolve(webbasePath);
-			const watcher = watch(dirname(path), { persistent: false }, (_event, filename) => {
-				if (filename && filename.toString() !== basename(path)) return;
-				if (reloadTimeout) clearTimeout(reloadTimeout);
-				reloadTimeout = setTimeout(() => {
-					debugLog(`${(new Date()).toISOString()}: Webbase changed...`);
-					STWPortal.#instance = void 0;
-					STWPortal.index.clear();
-				}, 200);
-			});
-			watcher.on("error", (error) => console.error(`Webbase watcher failed for ${path}:`, error));
-			this.#watchers.push(watcher);
-		}
-	}
 }
 export {
 	STWPortal

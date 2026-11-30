@@ -16,7 +16,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
+import { newId } from "../stwComponents/stwIds.js";
 import { getCookies, runCommand, serveFile, setCookie } from "../stwComponents/stwNode.js";
 import { WBOL } from "../stwComponents/stwWBOL.js";
 import { STWContent } from "../stwElements/stwContent.js";
@@ -28,6 +30,7 @@ import { STWTabs } from "../stwContents/stwTabs.js";
 import { STWTable } from "../stwContents/stwTable.js";
 import { STWList } from "../stwContents/stwList.js";
 import { STWMenus } from "../stwContents/stwMenus.js";
+import { STWAccordion } from "../stwContents/stwAccordion.js";
 import { STWLanguages } from "../stwContents/stwLanguages.js";
 import { STWForm } from "../stwContents/stwForm.js";
 import { STWGeomap } from "../stwContents/stwGeomap.js";
@@ -37,17 +40,22 @@ import { STWChart } from "../stwContents/stwChart.js";
 import { STWBPMN } from "../stwContents/stwBPMN.js";
 import { STWShortcut } from "../stwContents/stwShortcut.js";
 import { STWAPI } from "../stwContents/stwAPI.js";
+import { STWScript, STWStyle } from "../stwContents/stwClientScript.js";
 import { STWText } from "../stwContents/stwText.js";
 import { STWTree } from "../stwContents/stwTree.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
-import { handleWbolApi } from "../stwComponents/stwWBOLApi.js";
-import { registerWebbaselet } from "../stwComponents/stwWebbaselets.js";
+import { handleWbolApi, releaseSessionBlocks } from "../stwComponents/stwWBOLApi.js";
+import { changedWebbaselets, isProtectedWebbaselet, registerWebbaselet } from "../stwComponents/stwWebbaselets.js";
+import { initializeWebbaseSave, saveWebbase } from "../stwComponents/stwWBOLSave.js";
+import { approveLinkedWebbaselet, linkedRoot, loadLinkedWebbaselets } from "../stwComponents/stwLinkedWebbaselets.js";
+import { getWBOLExportSources, registerWBOLExportSource } from "../stwComponents/stwWBOLExport.js";
 import { applyPersistentChanges, captureRevision } from "../stwComponents/stwAssistantPersistence.js";
 import { STWLayout } from "../stwComponents/stwWBLL.js";
 import { WBPL } from "../stwComponents/stwWBPL.js";
 import { signAction, verifyAction } from "../stwComponents/stwActionToken.js";
 import { STWActionRouter } from "../stwComponents/stwActions.js";
 import { handleHttp } from "../stwComponents/stwHttpHandler.js";
+import { handleStudioFiles } from "../stwComponents/stwStudioFiles.js";
 import { STWConnectors } from "../stwComponents/stwConnectors.js";
 import { executeImapQuery, executeSmtpAction, parseImapCommand } from "../stwComponents/stwMailConnector.js";
 import { STWSecurity } from "../stwComponents/stwSecurity.js";
@@ -57,6 +65,182 @@ import { handleWebSocket } from "../stwComponents/stwWebSocket.js";
 import { registerStudioConnection } from "../stwComponents/stwStudioEvents.js";
 import { executeAssistant } from "../stwComponents/stwAssistant.js";
 import { validateChanges } from "../stwComponents/stwAssistantPersistence.js";
+
+test("manual WBOL edits require a Webspinner restart even under the debugger", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-restart-"));
+	const webbase = join(directory, "webbase.wbol");
+	const common = join(directory, "common.wbol");
+	const studio = join(directory, "studio.wbol");
+	const definition = (tag, id, name) =>
+		`<${tag} uuid="${id}"><name><text xml:lang="en">${name}</text></name></${tag}>`;
+	await Promise.all([
+		writeFile(webbase, definition("webbase", "w-restart", "Before")),
+		writeFile(common, definition("webbaselet", "a-common", "Before")),
+		writeFile(studio, definition("webbaselet", "a-studio", "Before"))
+	]);
+	const script = `
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { STWPortal } from "./stwElements/stwPortal.js";
+import { STWIndex } from "./stwElements/stwIndex.js";
+import { isDebugging } from "./stwComponents/stwConfig.js";
+import { saveWebbase } from "./stwComponents/stwWBOLSave.js";
+assert.equal(isDebugging, true);
+const portal = STWPortal.instance;
+const ids = ["w-restart", "a-common", "a-studio"];
+const expected = process.env.RESTART_PHASE === "before" ? "Before" : "After";
+for (const id of ids) assert.equal(STWIndex.get(id).name.get("en"), expected);
+if (process.env.RESTART_PHASE === "before") {
+	const definition = (tag, id) => '<' + tag + ' uuid="' + id + '"><name><text xml:lang="en">After</text></name></' + tag + '>';
+	await Promise.all([
+		writeFile(process.env.WEBBASE, definition("webbase", ids[0])),
+		writeFile(process.env.COMMON_WEBBASELET, definition("webbaselet", ids[1])),
+		writeFile(process.env.STUDIO_WEBBASELET, definition("webbaselet", ids[2]))
+	]);
+	await new Promise(resolve => setTimeout(resolve, 750));
+	assert.equal(STWPortal.instance, portal);
+	for (const id of ids) assert.equal(STWIndex.get(id).name.get("en"), "Before");
+	assert.throws(() => saveWebbase(portal), /restart Webspinner before saving/);
+}
+`;
+	try {
+		for (const phase of ["before", "after"]) {
+			const result = spawnSync(process.execPath, ["--inspect=0", "--input-type=module", "-e", script], {
+				cwd: new URL("..", import.meta.url),
+				env: {
+					...process.env,
+					ALLOW_DEV: "true",
+					PORTAL_URL: "",
+					WEBBASE: webbase,
+					COMMON_WEBBASELET: common,
+					STUDIO_WEBBASELET: studio,
+					RESTART_PHASE: phase
+				},
+				encoding: "utf8",
+				timeout: 15000
+			});
+			assert.equal(result.status, 0, `${result.error || ""}\n${result.stdout}\n${result.stderr}`);
+		}
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("server and browser identifiers have a fixed width", async (t) => {
+	const uuids = [
+		"00000000-0000-4000-8000-000000000001",
+		"ffffffff-ffff-4fff-bfff-ffffffffffff"
+	];
+	const randomUUID = t.mock.method(crypto, "randomUUID", () => uuids[0]);
+	const client = await readFile(new URL("../public/scripts/stwClient.js", import.meta.url), "utf8");
+	const source = client.match(/function _newId\(uuid, type = "x"\) \{[\s\S]*?\n\}/)?.[0];
+	assert.ok(source);
+	const browserNewId = runInNewContext(`${source}; _newId`);
+	const results = uuids.map(uuid => {
+		randomUUID.mock.mockImplementation(() => uuid);
+		const serverId = newId("c");
+		assert.match(serverId, /^c[0-9a-zA-Z]{22}$/);
+		assert.equal(browserNewId(uuid, "c"), serverId);
+		const element = { uuid: serverId };
+		STWIndex.set(serverId, element);
+		try {
+			assert.equal(STWPortal.prototype.find.call({}, null, serverId), element);
+		} finally {
+			STWIndex.delete(serverId);
+		}
+		return serverId;
+	});
+	assert.notEqual(results[0], results[1]);
+	assert.equal(browserNewId("00000000-0000-0000-0000-000000000000"), "x" + "0".repeat(22));
+	assert.throws(() => newId("content"), /single letter/);
+	assert.throws(() => browserNewId(uuids[0], ""), /single letter/);
+});
+
+test("client resource contents serve localized source only to visible sessions", async () => {
+	const portal = STWPortal.instance;
+	const previousFind = portal.find;
+	const hadOwnFind = Object.hasOwn(portal, "find");
+	const session = new STWSession("resource-test", {}, portal);
+	session.setLanguage("en");
+	session.roles = ["developer"];
+	const script = new STWScript({ uuid: "resource-script", subtype: "Clientside", layout: { en: "window.ready = true;" } });
+	const style = new STWStyle({ uuid: "resource-style", subtype: "Style", layout: { en: ".example { color: red; }" } });
+	for (const content of [script, style]) {
+		content.isVisible = current => current.roles.includes("developer") ? 1 : 0;
+		content.pathname = () => `/resources/${content.uuid}`;
+	}
+	portal.find = (_session, path) => path.endsWith("resource-script") ? script : style;
+	try {
+		for (const [content, mime, source] of [
+			[script, "text/javascript; charset=utf-8", "window.ready = true;"],
+			[style, "text/css; charset=utf-8", ".example { color: red; }"]
+		]) {
+			const response = await handleHttp(new Request(`http://localhost/resources/${content.uuid}`), session, session.sessionId);
+			assert.equal(response.status, 200);
+			assert.equal(response.headers.get("content-type"), mime);
+			assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+			assert.equal(await response.text(), source);
+			const payload = await (await content.serve(new Request("http://localhost/"), session)).json();
+			assert.match(payload.body, content === script ? /<script src=/ : /<link rel="stylesheet"/);
+		}
+		session.roles = ["guest"];
+		assert.equal((await handleHttp(new Request("http://localhost/resources/resource-script"), session, session.sessionId)).status, 403);
+		assert.equal((await style.serve(new Request("http://localhost/"), session)).status, 204);
+	} finally {
+		if (hadOwnFind) portal.find = previousFind;
+		else delete portal.find;
+	}
+});
+
+test("Studio file editing limits file types and detects conflicting changes", async () => {
+	const directory = await mkdtemp(join("public", "stw-files-test-"));
+	const name = directory.replaceAll("\\", "/").replace(/^public\//, "");
+	const file = `${name}/theme.CSS`;
+	const path = join(directory, "theme.CSS");
+	await writeFile(path, "original");
+	const request = (target, method = "GET", body, roles = ["developer"]) => handleStudioFiles(
+		new Request(`http://localhost/wbol/studio-files?file=${encodeURIComponent(target)}`, {
+			method,
+			...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+		}),
+		{ roles }
+	);
+	try {
+		assert.equal((await request(file, "GET", undefined, ["seo"])).status, 403);
+		assert.equal((await request(`${name}/other.json`)).status, 400);
+		assert.equal((await request("../outside.css")).status, 400);
+		const loaded = await (await request(file)).json();
+		assert.equal(loaded.contents, "original");
+		let response = await request(file, "PUT", { contents: "updated", revision: loaded.revision });
+		assert.equal(response.status, 200);
+		assert.equal(await readFile(path, "utf8"), "updated");
+		response = await request(file, "PUT", { contents: "stale", revision: loaded.revision });
+		assert.equal(response.status, 409);
+		assert.equal(await readFile(path, "utf8"), "updated");
+		const latest = await (await request(file)).json();
+		const concurrent = await Promise.all([
+			request(file, "PUT", { contents: "first", revision: latest.revision }),
+			request(file, "PUT", { contents: "second", revision: latest.revision })
+		]);
+		assert.deepEqual(concurrent.map(result => result.status).sort(), [200, 409]);
+		for (const extension of [".css", ".js", ".html", ".htm", ".txt"]) {
+			await writeFile(join(directory, `test${extension}`), "content");
+			const routed = await handleHttp(
+				new Request(`http://localhost/wbol/studio-files?file=${encodeURIComponent(`${name}/test${extension}`)}`),
+				{ roles: ["developer"] }
+			);
+			assert.equal(routed.status, 200);
+		}
+		const image = await serveFile(new Request("http://localhost/test.webp"), join(directory, "test.webp"));
+		assert.equal(image.status, 404);
+		await writeFile(join(directory, "test.webp"), "image");
+		const servedImage = await serveFile(new Request("http://localhost/test.webp"), join(directory, "test.webp"));
+		assert.equal(servedImage.headers.get("content-type"), "image/webp");
+		assert.equal((await request(file, "DELETE")).status, 405);
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
+});
 
 test("API content returns connector resources over HTTP without a WebSocket", async () => {
 	const portal = STWPortal.instance;
@@ -925,6 +1109,126 @@ test("WBLL scripts render per table data row and in settings-driven contents", a
 	assert.match(await tabs.render(new Request("http://localhost/"), session, { fields: [], rows: [] }), /<script>globalThis\.tabs = true;<\/script>/);
 });
 
+test("accordion option names expand session and first-record placeholders", async () => {
+	const target = new STWContent({ uuid: "accordion-target", subtype: "Text", name: { en: "Fallback @person" } });
+	target.isVisible = () => 1;
+	const accordion = new STWAccordion({
+		uuid: "accordion-placeholders", subtype: "Accordion", connector: "json",
+		query: JSON.stringify([{ icon: "<i>save</i>" }, { icon: "second" }]),
+		options: [
+			{ ref: target.uuid, name: { en: "Heading @person @@icon @@missing" } },
+			{ ref: target.uuid }
+		]
+	});
+	accordion.isVisible = () => 1;
+	accordion.pathname = () => "/accordion";
+	const session = {
+		roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"], ["@person", "Alice"]]),
+		portal: { find: () => target }
+	};
+	const request = new Request("http://localhost/");
+	let result = await (await accordion.serve(request, session)).json();
+	assert.equal(result.error, false);
+	assert.match(result.body, /Heading Alice <i>save<\/i>/);
+	assert.match(result.body, /Fallback Alice/);
+	assert.doesNotMatch(result.body, /@@missing|second/);
+	accordion.query = JSON.stringify([{ icon: "" }]);
+	result = await (await accordion.serve(request, session)).json();
+	assert.match(result.body, /Heading Alice\s*<\/dt>/);
+	assert.doesNotMatch(result.body, /<i>save<\/i>/);
+	assert.equal(session.placeholders.has("@@icon"), false);
+});
+
+test("content options apply role visibility and still enforce referenced content visibility", async () => {
+	const visible = new STWContent({ uuid: "option-visible", subtype: "Text" });
+	const hidden = new STWContent({ uuid: "option-hidden", subtype: "Text" });
+	visible.isVisible = () => 1;
+	hidden.isVisible = () => 0;
+	const targets = new Map([[visible.uuid, visible], [hidden.uuid, hidden]]);
+	const session = {
+		roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]),
+		portal: { find: (_session, ref) => targets.get(ref) }
+	};
+	const request = new Request("http://localhost/");
+	const options = [
+		{ name: { en: "Denied option" }, ref: visible.uuid, visibility: { guest: false, developer: true } },
+		{ name: { en: "Visible option" }, ref: visible.uuid },
+		{ name: { en: "Hidden target" }, ref: hidden.uuid }
+	];
+	for (const Type of [STWTabs, STWAccordion]) {
+		const content = new Type({ uuid: "options-test", options });
+		const render = () => content.render(request, session, { fields: [], rows: [] });
+		let html = await render();
+		assert.doesNotMatch(html, /Denied option|Hidden target/);
+		assert.match(html, /Visible option/);
+		if (Type === STWAccordion) assert.match(html, /fa-angle-down/);
+		session.roles.push("developer");
+		html = await render();
+		assert.match(html, /Denied option/);
+		assert.doesNotMatch(html, /Hidden target/);
+		session.roles.pop();
+	}
+	const menu = new STWMenus({
+		uuid: "nested-options-test",
+		options: [
+			{ name: { en: "Group" }, options: [
+				{ name: { en: "Nested denied" }, ref: "/denied", visibility: { guest: false } },
+				{ name: { en: "Nested visible" }, ref: "/visible" },
+				{ name: { en: "Hidden target" }, ref: hidden.uuid }
+			] },
+			{ name: { en: "Hidden group" }, visibility: { guest: false }, options: [
+				{ name: { en: "Hidden child" }, ref: visible.uuid, visibility: { guest: true } }
+			] }
+		]
+	});
+	const html = await menu.render(request, session);
+	assert.match(html, /Nested visible/);
+	assert.doesNotMatch(html, /Nested denied|Hidden group|Hidden child|option-hidden/);
+});
+
+test("modal menus render empty and dash options as separators, including through shortcuts", async () => {
+	const options = [
+		{ name: { en: "Before" }, ref: "#before" },
+		{},
+		{ name: { en: "-" } },
+		{ name: { en: "After" }, ref: "#after" }
+	];
+	const session = {
+		roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]),
+		portal: { find: () => undefined }
+	};
+	const request = new Request("http://localhost/");
+	const menu = new STWMenus({ uuid: "separator-menu", subtype: "Menus", section: "modal", options });
+	let html = await menu.render(request, session);
+	assert.match(html, /Before.*<li><hr><\/li><li><hr><\/li>.*After/);
+	menu.section = "header";
+	html = await menu.render(request, session);
+	assert.doesNotMatch(html, /<hr>/);
+	assert.equal((html.match(/class="stwNotOption" style="flex-grow:1"/g) || []).length, 2);
+
+	menu.isVisible = () => 1;
+	menu.pathname = () => "/separator-menu";
+	const shortcut = new STWShortcut({ uuid: "separator-shortcut", subtype: "Shortcut", section: "modal", ref: menu.uuid });
+	shortcut.isVisible = () => 1;
+	const command = STWConnectors.command;
+	STWConnectors.command = async () => ({ fields: [], rows: [] });
+	STWIndex.set(menu.uuid, menu);
+	try {
+		const result = await (await shortcut.serve(request, session)).json();
+		assert.equal(result.section, "modal");
+		assert.match(result.body, /Before.*<li><hr><\/li><li><hr><\/li>.*After/);
+		menu.section = "modal";
+		shortcut.section = "header";
+		const horizontal = await (await shortcut.serve(request, session)).json();
+		assert.equal(horizontal.section, "header");
+		assert.doesNotMatch(horizontal.body, /<hr>/);
+		assert.equal((horizontal.body.match(/class="stwNotOption" style="flex-grow:1"/g) || []).length, 2);
+	} finally {
+		STWIndex.delete(menu.uuid);
+		STWConnectors.command = command;
+	}
+});
+
 test("Ace multiline editors synchronize their textarea and form reset", async () => {
 	const source = await readFile("./public/scripts/stwClient.js", "utf8");
 	const form = new EventTarget();
@@ -1066,6 +1370,107 @@ test("WYSIWYG multiline editors synchronize their textarea", async () => {
 	dispose();
 });
 
+test("modal menu positioning follows pointer or keyboard triggers and fits the viewport", async () => {
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
+	const window = { addEventListener() {}, innerWidth: 800, innerHeight: 600, location: { search: "?page=1" } };
+	window.self = window.top = window;
+	const sent = [];
+	const context = {
+		window, document: { addEventListener() {} }, sessionStorage: { getItem: () => "x1" },
+		WebSocket: { OPEN: 1 }, socket: { readyState: 1, send: data => sent.push(JSON.parse(data)) }
+	};
+	runInNewContext(source, context);
+	runInNewContext("stwWS = socket", context);
+	const target = {
+		ownerDocument: { defaultView: window },
+		getBoundingClientRect: () => ({ right: 100, bottom: 80 })
+	};
+	const pointer = context.stwMenuPosition({ currentTarget: target, detail: 1, clientX: 790, clientY: 590 });
+	context.stwOpenModalMenu("menu-resource", pointer);
+	assert.deepEqual(sent[0], {
+		method: "PATCH", resource: "menu-resource",
+		options: { placeholder: "", menuPosition: { x: 790, y: 590 } }, search: "?page=1"
+	});
+	const dialog = {
+		ownerDocument: { defaultView: window }, style: {},
+		getBoundingClientRect: () => ({ width: 200, height: 120 })
+	};
+	context._stwPositionModalMenu(dialog, pointer);
+	assert.equal(dialog.style.left, "586px");
+	assert.equal(dialog.style.top, "466px");
+	const keyboard = context.stwMenuPosition({ currentTarget: target, detail: 0 });
+	context._stwPositionModalMenu(dialog, keyboard);
+	assert.equal(dialog.style.left, "104px");
+	assert.equal(dialog.style.top, "84px");
+	const frame = {
+		ownerDocument: { defaultView: window }, offsetWidth: 200, offsetHeight: 100, clientLeft: 1, clientTop: 1,
+		getBoundingClientRect: () => ({ left: 100, top: 50, width: 400, height: 200 })
+	};
+	target.ownerDocument.defaultView = { top: window, frameElement: frame };
+	const embedded = context.stwMenuPosition({ currentTarget: target, detail: 1, clientX: 10, clientY: 20 });
+	assert.equal(embedded.x, 122);
+	assert.equal(embedded.y, 92);
+	assert.throws(() => context.stwOpenModalMenu("menu-resource", { x: NaN, y: 10 }), /Invalid menu trigger position/);
+});
+
+test("modal menus dismiss on Escape or an outside click without changing other dialogs", async () => {
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
+	const dialogs = [];
+	let socket;
+	const document = {
+		addEventListener() {},
+		getElementById: () => null,
+		querySelector: () => dialogs.at(-1),
+		body: { insertAdjacentHTML() {
+			const handlers = {};
+			dialogs.push({
+				handlers, dataset: {}, addEventListener: (type, handler) => { (handlers[type] ||= []).push(handler); },
+				showModal() { this.open = true; }, focus() { this.focused = true; },
+				getBoundingClientRect: () => ({ left: 100, right: 300, top: 100, bottom: 300 }),
+				close() { this.open = false; }
+			});
+		} }
+	};
+	const window = { addEventListener() {}, location: { protocol: "http:", host: "localhost" } };
+	window.self = window.top = window;
+	class FakeWebSocket {
+		static OPEN = 1;
+		static CONNECTING = 0;
+		constructor() { socket = this; }
+	}
+	const context = { window, document, WebSocket: FakeWebSocket, sessionStorage: { getItem: () => "x1" } };
+	runInNewContext(source, context);
+	context._stwSetupContent = async () => {};
+	context.stwStartWebsocket();
+	await socket.onmessage({ data: JSON.stringify({ method: "PUT", section: "modal", modalMenu: true, body: "<article></article>" }) });
+	const menu = dialogs[0];
+	assert.equal(menu.dataset.stwModalMenu, "true");
+	assert.equal(menu.focused, true);
+	menu.handlers.keydown[0]({ key: "Enter", defaultPrevented: false, preventDefault() { throw new Error("Unexpected cancellation"); } });
+	assert.equal(menu.open, true);
+	const pointer = (x, y, target = menu) => ({ target, button: 0, detail: 1, clientX: x, clientY: y });
+	menu.handlers.pointerdown[0](pointer(120, 120));
+	menu.handlers.click[0](pointer(50, 50));
+	assert.equal(menu.open, true, "dragging from inside to outside does not dismiss");
+	menu.handlers.pointerdown[0](pointer(50, 50));
+	menu.handlers.click[0](pointer(120, 120));
+	assert.equal(menu.open, true, "releasing inside does not dismiss");
+	menu.handlers.pointerdown[0](pointer(50, 50, {}));
+	menu.handlers.click[0](pointer(50, 50, {}));
+	assert.equal(menu.open, true, "menu descendants outside the dialog do not dismiss");
+	menu.handlers.pointerdown[0](pointer(50, 50));
+	menu.handlers.click[0](pointer(50, 50));
+	assert.equal(menu.open, false, "clicking the backdrop dismisses the menu");
+	menu.showModal();
+	let prevented = false;
+	menu.handlers.keydown[0]({ key: "Escape", defaultPrevented: false, preventDefault() { prevented = true; } });
+	assert.equal(prevented, true);
+	assert.equal(menu.open, false);
+	await socket.onmessage({ data: JSON.stringify({ method: "PUT", section: "modal", body: "<article></article>" }) });
+	assert.equal(dialogs[1].dataset.stwModalMenu, undefined);
+	assert.equal(dialogs[1].handlers.keydown, undefined);
+});
+
 test("dialog headings drag within the viewport without intercepting controls", async () => {
 	const source = await readFile("./public/scripts/stwClient.js", "utf8");
 	const handlers = {};
@@ -1121,388 +1526,20 @@ test("dialog headings drag within the viewport without intercepting controls", a
 	assert.ok(!classes.has("stwDragging"));
 });
 
-test("studio splitbars resize panels and respect available space and hidden panels", async () => {
-	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
-	const handlers = {};
-	const makeBar = () => ({
-		attributes: {},
-		handlers: {},
-		classList: { add() {} },
-		setAttribute(name, value) { this.attributes[name] = value; },
-		addEventListener(name, handler) { this.handlers[name] = handler; },
-		setPointerCapture() {}
-	});
-	const leftBar = makeBar();
-	const rightBar = makeBar();
-	const leftClasses = new Set();
-	const left = {
-		id: "leftPanel", style: {}, childElementCount: 0, nextElementSibling: leftBar,
-		classList: {
-			contains: name => leftClasses.has(name),
-			add: name => leftClasses.add(name),
-			remove: name => leftClasses.delete(name)
-		},
-		querySelector: () => ({ getBoundingClientRect: () => ({ width: 52 }) })
-	};
-	const right = { id: "rightPanel", style: {}, childElementCount: 0, previousElementSibling: rightBar };
-	const properties = {};
-	const classes = new Set();
-	const frame = {
-		clientWidth: 1200,
-		style: { setProperty: (name, value) => { properties[name] = value; } },
-		classList: { toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name) }
-	};
-	let visibilityChanged;
-	const observations = [];
-	const document = {
-		documentElement: {},
-		addEventListener() {},
-		getElementById: id => ({ frame, leftPanel: left, rightPanel: right })[id]
-	};
-	let rootFontSize = 16;
-	const window = {
-		addEventListener: (name, handler) => { handlers[name] = handler; },
-		getComputedStyle: panel => panel === document.documentElement
-			? { fontSize: `${rootFontSize}px` }
-			: { display: panel.style.display || "flex" }
-	};
-	const context = {
-		window, document,
-		MutationObserver: class {
-			constructor(callback) { visibilityChanged = callback; }
-			observe(target, options) { observations.push({ target, options }); }
-		}
-	};
-	runInNewContext(source, context);
-	context._stwSetupSplitters();
-	assert.equal(properties["--stw-left-width"], "0px");
-	assert.equal(properties["--stw-right-width"], "0px");
-	assert.equal(leftBar.hidden, true);
-	assert.equal(rightBar.hidden, true);
-	left.childElementCount = 1;
-	right.childElementCount = 1;
-	visibilityChanged();
-	assert.equal(properties["--stw-left-width"], "400px");
-	assert.equal(properties["--stw-right-width"], "320px");
-	assert.equal(properties["--stw-left-bar-width"], "1px");
-	assert.equal(leftBar.attributes.role, "separator");
-	assert.equal(observations.length, 2);
-	assert.ok(observations.every(observation => observation.options.childList));
-
-	const event = (clientX, pointerId = 1) => ({ button: 0, pointerId, clientX, preventDefault() {} });
-	leftBar.handlers.pointerdown(event(250));
-	leftBar.handlers.pointermove(event(290));
-	leftBar.handlers.pointerup(event(290));
-	assert.equal(properties["--stw-left-width"], "440px");
-	rightBar.handlers.pointerdown(event(950));
-	rightBar.handlers.pointermove(event(890));
-	rightBar.handlers.pointerup(event(890));
-	assert.equal(properties["--stw-right-width"], "380px");
-	rightBar.handlers.keydown({ key: "ArrowRight", preventDefault() {} });
-	assert.equal(properties["--stw-right-width"], "370px");
-	left.childElementCount = 0;
-	right.childElementCount = 0;
-	visibilityChanged();
-	assert.equal(properties["--stw-left-width"], "0px");
-	assert.equal(properties["--stw-right-width"], "0px");
-	assert.equal(leftBar.hidden, true);
-	assert.equal(rightBar.hidden, true);
-	left.childElementCount = 1;
-	right.childElementCount = 1;
-	visibilityChanged();
-	assert.equal(properties["--stw-left-width"], "440px");
-	assert.equal(properties["--stw-right-width"], "370px");
-	assert.equal(leftBar.hidden, false);
-	assert.equal(rightBar.hidden, false);
-	left.style.display = "none";
-	visibilityChanged();
-	assert.equal(properties["--stw-left-width"], "0px");
-	assert.equal(properties["--stw-left-bar-width"], "0px");
-	assert.equal(leftBar.hidden, true);
-	left.style.display = "flex";
-	visibilityChanged();
-	assert.equal(properties["--stw-left-width"], "440px");
-	assert.equal(leftBar.hidden, false);
-
-	rightBar.handlers.keydown({ key: "Home", preventDefault() {} });
-	assert.equal(properties["--stw-right-width"], "320px");
-	rightBar.handlers.keydown({ key: "ArrowLeft", shiftKey: true, preventDefault() {} });
-	assert.equal(properties["--stw-right-width"], "370px");
-	rightBar.handlers.keydown({ key: "End", preventDefault() {} });
-	assert.equal(properties["--stw-right-width"], "480px");
-	assert.equal(rightBar.attributes["aria-valuemax"], "480");
-
-	frame.clientWidth = 500;
-	handlers.resize();
-	assert.equal(properties["--stw-left-width"], "320px");
-	assert.equal(properties["--stw-right-width"], "0px");
-	assert.ok(classes.has("stwStudioAutoHideRight"));
-	assert.equal(rightBar.hidden, true);
-	assert.ok(Number(leftBar.attributes["aria-valuemin"]) <= Number(leftBar.attributes["aria-valuemax"]));
-	frame.clientWidth = 1200;
-	handlers.resize();
-	assert.equal(properties["--stw-right-width"], "480px");
-	assert.equal(rightBar.hidden, false);
-	assert.ok(!classes.has("stwStudioAutoHideRight"));
-
-	left.childElementCount = 0;
-	visibilityChanged();
-	frame.clientWidth = 500;
-	handlers.resize();
-	assert.ok(!rightBar.hidden);
-	assert.equal(properties["--stw-right-width"], "320px");
-	left.childElementCount = 1;
-	visibilityChanged();
-	assert.ok(rightBar.hidden);
-	frame.clientWidth = 320;
-	handlers.resize();
-	assert.equal(properties["--stw-left-width"], "0px");
-	assert.equal(properties["--stw-right-width"], "0px");
-	assert.ok(classes.has("stwStudioAutoHideLeft"));
-	frame.clientWidth = 1200;
-	rootFontSize = 20;
-	handlers.resize();
-	assert.equal(properties["--stw-left-width"], "400px");
-	assert.equal(properties["--stw-right-width"], "400px");
-
-	left.classList.add("stwStudioTabsCollapsed");
-	visibilityChanged();
-	assert.equal(properties["--stw-left-width"], "52px");
-	assert.equal(properties["--stw-left-bar-width"], "0px");
-	assert.equal(leftBar.hidden, true);
-	rightBar.handlers.keydown({ key: "ArrowLeft", preventDefault() {} });
-	assert.equal(properties["--stw-right-width"], "410px");
-	left.classList.remove("stwStudioTabsCollapsed");
-	visibilityChanged();
-	assert.equal(properties["--stw-left-width"], "400px");
-	assert.equal(properties["--stw-right-width"], "410px");
-	assert.equal(leftBar.hidden, false);
-
-	frame.clientWidth = 2000;
-	handlers.resize();
-	leftBar.handlers.keydown({ key: "End", preventDefault() {} });
-	rightBar.handlers.keydown({ key: "End", preventDefault() {} });
-	assert.equal(properties["--stw-left-width"], "600px");
-	assert.equal(properties["--stw-right-width"], "600px");
-	assert.equal(leftBar.attributes["aria-valuemax"], "600");
-	rootFontSize = 16;
-	handlers.resize();
-	assert.equal(properties["--stw-left-width"], "480px");
-	assert.equal(properties["--stw-right-width"], "480px");
-	leftBar.handlers.keydown({ key: "Home", preventDefault() {} });
-	rightBar.handlers.keydown({ key: "Home", preventDefault() {} });
-	leftBar.handlers.pointerdown(event(0));
-	leftBar.handlers.pointermove(event(1000));
-	leftBar.handlers.pointerup(event(1000));
-	rightBar.handlers.pointerdown(event(1000));
-	rightBar.handlers.pointermove(event(0));
-	rightBar.handlers.pointerup(event(0));
-	assert.equal(properties["--stw-left-width"], "480px");
-	assert.equal(properties["--stw-right-width"], "480px");
-
-	rightBar.handlers.keydown({ key: "Home", preventDefault() {} });
-	frame.clientWidth = 1000;
-	handlers.resize();
-	leftBar.handlers.keydown({ key: "End", preventDefault() {} });
-	assert.equal(properties["--stw-left-width"], "478px");
-	assert.equal(leftBar.attributes["aria-valuemax"], "478");
-
-	frame.clientWidth = 2000;
-	rootFontSize = 20;
-	context._stwSetupSplitters();
-	assert.equal(properties["--stw-left-width"], "500px");
-	assert.equal(properties["--stw-right-width"], "400px");
-});
-
-test("Studio search matches editable values in the current language", async () => {
-	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
-	const context = { window: { addEventListener() {} }, document: { addEventListener() {} } };
-	runInNewContext(source, context);
-	const literal = context._stwStudioSearchMatcher("a.b", false, false, false);
-	assert.ok(literal.test("A.B"));
-	assert.ok(!literal.test("axb"));
-	const regex = context._stwStudioSearchMatcher("a.b", true, true, false);
-	assert.ok(regex.test("axb"));
-	assert.ok(!regex.test("AXB"));
-	const word = context._stwStudioSearchMatcher("cat", false, false, true);
-	assert.ok(word.test("(Cat)"));
-	assert.ok(!word.test("cats"));
-	assert.ok(!word.test("écat"));
-	assert.throws(() => context._stwStudioSearchMatcher("[", true, false, false));
-
-	const values = context._stwStudioSearchValues({
-		name: { en: "Name", fr: "French only" },
-		layout: { en: "layout content", fr: "French layout" },
-		query: "select records", visibility: { editor: true },
-		options: [{ name: { en: "Option", fr: "French option" }, ref: "reference" }],
-		children: [{ name: { en: "child only" } }], blocked: "other user"
-	}, "en");
-	assert.ok(values.includes("Name") && values.includes("layout content") && values.includes("select records"));
-	assert.ok(values.includes("editor") && values.includes("Option") && values.includes("reference"));
-	assert.ok(!values.some(value => value.includes("French") || value === "child only" || value === "other user"));
-});
-
-test("Studio search refreshes the results content and reports invalid expressions", async () => {
-	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
-	const makeButton = action => ({
-		dataset: { stwSearchAction: action }, attributes: { "aria-pressed": "false" },
-		classList: { toggle() {} },
-		getAttribute(name) { return this.attributes[name]; },
-		setAttribute(name, value) { this.attributes[name] = value; }
-	});
-	const controls = ["case", "word", "regex", "search"].map(makeButton);
-	const input = { value: "needle", dataset: { stwLanguage: "en" } };
-	const status = { textContent: "" };
-	const results = { id: "c7StudioSearchResults01", dataset: {}, hidden: false };
-	const article = {
-		dataset: {},
-		querySelector(selector) {
-			return {
-				'input[name="search"]': input,
-				"[data-stw-search-status]": status,
-				'[data-stw-search-results], #c7StudioSearchResults01': results
-			}[selector];
-		},
-		querySelectorAll: () => controls
-	};
-	const document = { addEventListener() {} };
-	const tree = {
-		uuid: "portal", type: "Portal", children: [
-			{ uuid: "area", type: "Area", name: { en: "Area", fr: "needle" }, children: [] },
-			{ uuid: "content", type: "Content", name: { en: "Content" }, children: [] }
-		]
-	};
-	const fetch = async url => {
-		if (url === "/wbol") return { ok: true, json: async () => tree };
-		if (url === "/wbol/portal?locale=en&fallback=false") return { ok: false, status: 403 };
-		if (url === "/wbol/area?locale=en&fallback=false") return { ok: true, json: async () => ({ name: "Area" }) };
-		if (url === "/wbol/content?locale=en&fallback=false") return { ok: true, json: async () => ({ query: "select needle" }) };
-		throw new Error(`Unexpected URL: ${url}`);
-	};
-	const sent = [];
-	let nextId = 0;
-	const context = {
-		window: { addEventListener() {} }, document, fetch,
-		btoa: value => Buffer.from(value, "binary").toString("base64"),
-		crypto: { randomUUID: () => String(++nextId) },
-		_newId: id => "placeholder-" + id,
-		WebSocket: { OPEN: 1 },
-		stwWS: { readyState: 1, send: message => sent.push(JSON.parse(message)) }
-	};
-	runInNewContext(source, context);
-	const trigger = { closest: () => article };
-	await context._stwStudioSearch(trigger);
-	assert.equal(status.textContent, "");
-	assert.equal(sent[0].resource, "c7StudioSearchResults01");
-	assert.equal(sent[0].options.placeholder, "placeholder-1");
-	assert.ok(Object.hasOwn(results.dataset, "stwSearchResults"));
-	const ids = JSON.parse(decodeURIComponent(Buffer.from(sent[0].search.stwSearchIds, "base64url").toString()));
-	assert.deepEqual(ids, ["content"]);
-	assert.equal(results.hidden, true);
-	context._stwStudioSearchToggle(controls[2]);
-	input.value = "[";
-	await context._stwStudioSearch(trigger);
-	assert.match(status.textContent, /^Invalid regular expression:/);
-	assert.equal(sent.length, 1);
-	input.value = "";
-	await context._stwStudioSearch(trigger);
-	assert.equal(sent[1].options.placeholder, "placeholder-2");
-});
-
 test("studio pages cannot be framed, including when requested by UUID", async () => {
 	const area = new STWArea({ uuid: "a-frame-test", slug: { en: "stws" } });
-	const page = new STWPage({ uuid: "p7w0adQ8hdI0CUWkSHoOhYj", slug: { en: "interface" }, visibility: { developer: true } });
+	const page = new STWPage({ uuid: "p0pW96J9Jr3ZXfO7Adwq3zZ", slug: { en: "interface" }, visibility: { developer: true } });
 	area.parent = { pathname: () => "" };
 	page.parent = area;
 	const session = { roles: ["developer"], placeholders: new Map([["@@stwlanguage", "en"]]), portal: { mainpage: "" } };
 
-	const response = await page.serve(new Request("http://localhost/p7w0adQ8hdI0CUWkSHoOhYj"), session);
+	const response = await page.serve(new Request("http://localhost/p0pW96J9Jr3ZXfO7Adwq3zZ"), session);
 	assert.equal(response.status, 200);
 	assert.equal(response.headers.get("content-security-policy"), "frame-ancestors 'none'");
 
 	area.slug.set("en", "other");
 	const ordinaryResponse = await page.serve(new Request("http://localhost/other/interface"), session);
 	assert.equal(ordinaryResponse.headers.get("content-security-policy"), null);
-});
-
-test("studio editor links bypass the general navigation handler", async () => {
-	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
-	const context = {
-		window: { addEventListener() {}, location: { href: "http://localhost/stws" } },
-		document: { addEventListener() {} },
-		stwIsEmbedded: false,
-		URL
-	};
-	runInNewContext(source, context);
-	const anchor = {
-		dataset: { stwEditor: "" },
-		href: "http://localhost/stws/edit/edit-page?uuid=page-1",
-		getAttribute: () => "/stws/edit/edit-page?uuid=page-1"
-	};
-	const node = { nodeType: 1, closest: () => anchor };
-	let prevented = false;
-	context._stwHandleNavClick({ composedPath: () => [node], preventDefault: () => { prevented = true; } });
-	assert.equal(prevented, false);
-	assert.equal(context.window.location.href, "http://localhost/stws");
-	delete anchor.dataset.stwEditor;
-	context._stwHandleNavClick({ composedPath: () => [node], preventDefault: () => { prevented = true; } });
-	assert.equal(prevented, true);
-	assert.equal(context.window.location.href, "/stws/edit/edit-page?uuid=page-1");
-});
-
-test("studio creates elements under the nearest valid selected ancestor", async () => {
-	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
-	const node = (uuid, type, parent) => ({
-		firstElementChild: { querySelector: () => ({ dataset: { uuid, stwType: type } }) },
-		parentElement: { closest: () => parent }
-	});
-	const area = node("area", "Area", null);
-	const page = node("page", "Page", area);
-	const content = node("content", "Content", page);
-	let selected = content, failure = false;
-	const requests = [], messages = [], alerts = [];
-	const tree = {
-		querySelector: () => selected ? { closest: () => selected } : null,
-		contains: candidate => [area, page, content].includes(candidate)
-	};
-	const context = {
-		document: {
-			addEventListener() {},
-			getElementById: id => id === "c6TC0s1xSa5NgDIgMyCbIhL" ? tree : null
-		},
-		window: { addEventListener() {}, alert: message => alerts.push(message), location: { search: "" } },
-		stwCanStudio: true, WebSocket: { OPEN: 1 },
-		stwWS: { readyState: 1, send: message => messages.push(JSON.parse(message)) },
-		fetch: async (url, options) => {
-			requests.push({ url, options });
-			if (url === "/wbol") return failure
-				? { ok: false, status: 403, text: async () => "Forbidden" }
-				: { ok: true, json: async () => ({ uuid: "created" }) };
-			return { ok: true, json: async () => ({ blocked: "alice", token: "token" }) };
-		}
-	};
-	runInNewContext(source, context);
-	const event = { preventDefault() {}, stopPropagation() {} };
-	for (const [type, parent, subtype] of [["Area", "area"], ["Page", "area"], ["Content", "page", "Text"]]) {
-		const requestIndex = requests.length, messageIndex = messages.length;
-		await context._stwStudioCreate(event, type);
-		const body = JSON.parse(requests[requestIndex].options.body);
-		assert.equal(body.parentId, parent);
-		assert.equal(body.element.type, type);
-		assert.equal(body.element.subtype, subtype);
-		assert.equal(body.element.slug.en, "newelement");
-		assert.equal(messages[messageIndex].resource, "c6TC0s1xSa5NgDIgMyCbIhL");
-		assert.equal(messages[messageIndex + 1].resource, `/stws/edit/edit-${type.toLowerCase()}`);
-	}
-	selected = null;
-	await context._stwStudioCreate(event, "Page");
-	assert.match(alerts.at(-1), /Select an element/);
-	selected = content;
-	failure = true;
-	const before = messages.length;
-	await context._stwStudioCreate(event, "Content");
-	assert.match(alerts.at(-1), /Could not create content \(403\)/);
-	assert.equal(messages.length, before);
 });
 
 test("studio default element definitions can be created through the in-memory API", async () => {
@@ -1526,6 +1563,7 @@ test("studio default element definitions can be created through the in-memory AP
 			assert.equal(response.status, 201);
 			const data = await response.json();
 			created.push(data.uuid);
+			assert.match(data.uuid, new RegExp(`^${type[0].toLowerCase()}[0-9a-zA-Z]{22}$`));
 			const element = STWIndex.get(data.uuid);
 			assert.equal(element.parent, parent);
 			assert.equal(element.type, subtype || type);
@@ -1539,32 +1577,14 @@ test("studio default element definitions can be created through the in-memory AP
 	}
 });
 
-test("studio editor acquires and releases its block when the dialog closes", async () => {
-	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
-	const listeners = new Map();
-	const calls = [];
-	const messages = [];
-	const document = { addEventListener: (event, handler) => listeners.set(event, handler) };
-	const window = { addEventListener() {}, alert: (message) => assert.fail(message) };
-	const context = {
-		document, window, stwCanStudio: true, stwIsEmbedded: false,
-		stwWS: { readyState: 1, send: (message) => messages.push(JSON.parse(message)) },
-		WebSocket: { OPEN: 1 },
-		fetch: async (url, options) => {
-			calls.push({ url, method: options.method });
-			return options.method === "POST"
-				? { ok: true, json: async () => ({ blocked: "alice", token: "token-1" }) }
-				: { ok: true };
-		}
-	};
-	runInNewContext(source, context);
-	await context._stwSendEditorRequest("/stws/edit/edit-page", "page-1");
-	assert.equal(calls[0].url, "/wbol/page-1/block");
-	assert.equal(messages[0].search.stwBlockToken, "token-1");
-	listeners.get("close")({ target: { querySelector: () => ({ dataset: { stwBlockToken: "token-1" } }) } });
-	await new Promise((resolve) => setImmediate(resolve));
-	assert.equal(calls[1].url, "/wbol/page-1/block?token=token-1");
-	assert.equal(calls[1].method, "DELETE");
+test("generated portal IDs use the webbase prefix and are indexed", () => {
+	const portal = new STWPortal({ type: "Portal" });
+	try {
+		assert.match(portal.uuid, /^w[0-9a-zA-Z]{22}$/);
+		assert.equal(STWIndex.get(portal.uuid), portal);
+	} finally {
+		STWIndex.delete(portal.uuid);
+	}
 });
 
 test("area content inheritance can stop before the portal", () => {
@@ -2035,6 +2055,82 @@ test("language route switches the session and reloads the referring page", async
 	}
 });
 
+test("WebSocket associates trigger positions only with modal menus", async () => {
+	const portal = STWPortal.instance;
+	const previousFind = portal.find;
+	const hadOwnFind = Object.hasOwn(portal, "find");
+	const session = new STWSession("modal-menu-position", {}, portal);
+	const handlers = new Map(), messages = [];
+	const socket = { on: (event, handler) => handlers.set(event, handler), send: message => messages.push(JSON.parse(message)) };
+	const menu = new STWMenus({ uuid: "menu-position", subtype: "Menus", section: "modal" });
+	const content = new STWContent({ uuid: "other-position", subtype: "Text", section: "modal" });
+	const shortcut = new STWShortcut({ uuid: "shortcut-position", subtype: "Shortcut", ref: menu.uuid, section: "modal" });
+	for (const element of [menu, content, shortcut]) {
+		element.serve = async () => new Response(JSON.stringify({ method: "PUT", id: element.uuid, section: "modal", body: "", error: Boolean(element.testError) }));
+	}
+	const elements = new Map([menu, content, shortcut].map(element => [element.uuid, element]));
+	STWIndex.set(menu.uuid, menu);
+	portal.find = (_session, resource) => elements.get(resource);
+	try {
+		handleWebSocket(new Request("http://localhost/?tab=menu-position"), socket, session, new Map());
+		for (const resource of [menu.uuid, content.uuid, shortcut.uuid]) {
+			await handlers.get("message")(Buffer.from(JSON.stringify({
+				method: "PATCH", resource, options: { placeholder: "", menuPosition: { x: 120, y: 80 } }
+			})));
+		}
+		assert.deepEqual(messages[0].menuPosition, { x: 120, y: 80 });
+		assert.equal(messages[0].modalMenu, true);
+		assert.equal("menuPosition" in messages[1], false);
+		assert.equal("modalMenu" in messages[1], false);
+		assert.deepEqual(messages[2].menuPosition, { x: 120, y: 80 });
+		assert.equal(messages[2].modalMenu, true);
+		await handlers.get("message")(Buffer.from(JSON.stringify({
+			method: "PATCH", resource: menu.uuid, options: { placeholder: "" }
+		})));
+		assert.equal(messages[3].modalMenu, true);
+		assert.equal("menuPosition" in messages[3], false);
+		menu.testError = true;
+		await handlers.get("message")(Buffer.from(JSON.stringify({
+			method: "PATCH", resource: menu.uuid, options: { placeholder: "", menuPosition: { x: 120, y: 80 } }
+		})));
+		assert.equal("menuPosition" in messages[4], false);
+		assert.equal("modalMenu" in messages[4], false);
+	} finally {
+		STWIndex.delete(menu.uuid);
+		if (hadOwnFind) portal.find = previousFind;
+		else delete portal.find;
+	}
+});
+
+test("WebSocket identifies invisible Studio editor responses", async () => {
+	const portal = STWPortal.instance;
+	const previousFind = portal.find;
+	const hadOwnFind = Object.hasOwn(portal, "find");
+	const session = new STWSession("invisible-editor", {}, portal);
+	const handlers = new Map(), messages = [];
+	const socket = { on: (event, handler) => handlers.set(event, handler), send: message => messages.push(JSON.parse(message)) };
+	const content = new STWContent({ uuid: "invisible-editor-content", subtype: "Text" });
+	let status = 204;
+	content.serve = async () => new Response(null, { status });
+	portal.find = (_session, resource) => resource === content.uuid ? content : undefined;
+	try {
+		handleWebSocket(new Request("http://localhost/?tab=invisible-editor"), socket, session, new Map());
+		const request = { method: "PATCH", resource: content.uuid, options: { placeholder: "", studioBlockToken: "token" } };
+		await handlers.get("message")(Buffer.from(JSON.stringify(request)));
+		assert.equal(messages[0].visibilitySuppressed, true);
+		status = 500;
+		await handlers.get("message")(Buffer.from(JSON.stringify(request)));
+		assert.equal("visibilitySuppressed" in messages[1], false);
+		delete request.options.studioBlockToken;
+		status = 204;
+		await handlers.get("message")(Buffer.from(JSON.stringify(request)));
+		assert.equal("visibilitySuppressed" in messages[2], false);
+	} finally {
+		if (hadOwnFind) portal.find = previousFind;
+		else delete portal.find;
+	}
+});
+
 test("WebSocket language negotiation synchronizes the session language placeholder", async () => {
 	const portal = STWPortal.instance;
 	const previousLanguages = portal.langs;
@@ -2137,91 +2233,6 @@ test("WebSocket identifies the resolved preview page for Studio users", async ()
 		if (hadOwnFind) portal.find = previousFind;
 		else delete portal.find;
 	}
-});
-
-test("Studio preview navigation controls track and navigate the frame", async () => {
-	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
-	const calls = [];
-	const input = { value: "" };
-	const frame = {
-		dataset: {},
-		contentWindow: {
-			location: { href: "https://example.test/area/page", reload: () => calls.push("refresh") },
-			history: { back: () => calls.push("back"), forward: () => calls.push("forward") }
-		}
-	};
-	const alerts = [];
-	const context = {
-		URL,
-		MouseEvent: class { constructor(type) { this.type = type; } },
-		window: {
-			location: { origin: "https://example.test", href: "https://example.test/stws" },
-			addEventListener() {},
-			alert: message => alerts.push(message)
-		},
-		document: {
-			addEventListener() {},
-			getElementById: id => id === "stwStudioPreview" ? frame : null,
-			querySelector: () => input
-		}
-	};
-	runInNewContext(source, context);
-	context._stwStudioSyncUrl();
-	assert.equal(input.value, "https://example.test/area/page");
-	context._stwStudioBack();
-	context._stwStudioForward();
-	context._stwStudioRefresh();
-	assert.deepEqual(calls, ["back", "forward", "refresh"]);
-	let prevented = false;
-	context._stwStudioUrlKey({ key: "Enter", currentTarget: { value: "../other" }, preventDefault: () => { prevented = true; } });
-	assert.ok(prevented);
-	assert.equal(frame.src, "https://example.test/other");
-	context._stwStudioNavigate("/", true);
-	assert.equal(frame.src, "https://example.test/");
-	context._stwStudioNavigate("https://other.test/", true);
-	assert.equal(frame.src, "https://example.test/");
-	assert.deepEqual(alerts, ["The portal preview only supports URLs on this site."]);
-	let clicked = false;
-	context._stwStudioIconKey({ key: " ", currentTarget: { dispatchEvent: event => { clicked = event.type === "click"; } }, preventDefault() {} });
-	assert.ok(clicked);
-});
-
-test("Studio reveals the preview page without opening its editor", async () => {
-	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
-	const selected = new Set();
-	const arrowClasses = new Set(["fa-angle-right"]);
-	const arrow = { classList: { replace: (oldName, newName) => { arrowClasses.delete(oldName); arrowClasses.add(newName); } } };
-	const tree = {
-		querySelectorAll: () => [anchor],
-		querySelector: () => ({ classList: { remove: name => selected.delete(name) } }),
-		closest: () => null
-	};
-	const ul = { tagName: "UL", style: {}, parentElement: tree, previousElementSibling: { querySelector: () => arrow } };
-	const row = {
-		parentElement: { parentElement: ul },
-		classList: { add: name => selected.add(name) },
-		scrollIntoView: () => selected.add("scrolled")
-	};
-	const anchor = { dataset: { uuid: "page" }, closest: () => ({ firstElementChild: row }) };
-	const structure = { classList: { contains: () => true } };
-	const list = { querySelector: selector => selector.startsWith("dt") ? structure : { hidden: false } };
-	const tabs = { querySelector: () => list };
-	const preview = { stwCurrentPageId: "page" };
-	const frame = { contentWindow: preview };
-	const elements = {
-		stwStudioPreview: frame, c6TC0s1xSa5NgDIgMyCdmzX: tabs, c6TC0s1xSa5NgDIgMyCbIhL: tree
-	};
-	const alerts = [];
-	const context = {
-		window: { addEventListener() {}, alert: message => alerts.push(message) },
-		document: { addEventListener() {}, getElementById: id => elements[id] }
-	};
-	runInNewContext(source, context);
-	await context._stwStudioRevealPage();
-	assert.deepEqual([...selected], ["stwSelected", "scrolled"]);
-	assert.equal(ul.style.display, "block");
-	assert.ok(arrowClasses.has("fa-angle-down"));
-	assert.deepEqual(alerts, []);
 });
 
 test("concurrent WebSocket choice queries preserve session roles and request placeholders", async () => {
@@ -2766,6 +2777,24 @@ test("search and filter actions redirect with the expected query-string behavior
 		url: request.url
 	});
 	assert.equal(filter.redirect, "https://example.test/search?existing=yes&page=3");
+});
+
+test("WBOL session resource exposes only current effective roles", async () => {
+	const session = new STWSession("wbol-session-roles", {}, STWPortal.instance);
+	for (const roles of [["guest"], ["user", "seo"], ["user", "developer", "leaddeveloper"]]) {
+		session.roles = roles;
+		const response = await handleWbolApi(new Request("http://localhost/wbol/session"), session);
+		assert.equal(response.status, 200);
+		assert.equal(response.headers.get("cache-control"), "private, no-store");
+		assert.deepEqual(await response.json(), { roles });
+		const result = await STWConnectors.execute(session, {
+			connector: "wbol", params: "/session", query: '{"developer": "developer" in roles}'
+		}, { throwOnError: true });
+		assert.equal(result.rows[0].developer, roles.includes("developer"));
+	}
+	const response = await handleWbolApi(new Request("http://localhost/wbol/session", { method: "POST" }), session);
+	assert.equal(response.status, 405);
+	assert.equal(response.headers.get("allow"), "GET");
 });
 
 test("the built-in wbol connector reads and updates WBOL content in-process", async () => {
@@ -3624,6 +3653,24 @@ test("WBOL developer and LeadDeveloper routes enforce their RBV permissions", as
 		response = await call(`${tabsId}/options?locale=de`, "PATCH", { path: [0], name: "Details deutsch" });
 		updatedOptions = await response.json();
 		assert.deepEqual(updatedOptions[0].name, { en: "Details", fr: "Details francais", de: "Details deutsch" });
+		const leadSession = { ...session, roles: ["developer", "leaddeveloper"] };
+		updatedOptions[0].visibility.guest = false;
+		assert.equal((await call(`${tabsId}/options`, "PUT", updatedOptions)).status, 403);
+		assert.equal((await callAs(leadSession, `${tabsId}/options`, "PUT", updatedOptions)).status, 200);
+		updatedOptions = await (await call(`${tabsId}/options`)).json();
+		updatedOptions.push({ name: { en: "Second" }, ref: "second" });
+		updatedOptions.reverse();
+		response = await call(`${tabsId}/options`, "PUT", updatedOptions);
+		assert.equal(response.status, 200, await response.clone().text());
+		updatedOptions = await response.json();
+		assert.equal(updatedOptions[1].visibility.guest, false);
+		updatedOptions[1].visibility.guest = true;
+		assert.equal((await call(`${tabsId}/options`, "PUT", updatedOptions)).status, 403);
+		updatedOptions[1].visibility.root = true;
+		assert.equal((await callAs(leadSession, `${tabsId}/options`, "PUT", updatedOptions)).status, 403);
+		delete updatedOptions[1].visibility.root;
+		updatedOptions[1].visibility["no-such-role"] = true;
+		assert.equal((await callAs(leadSession, `${tabsId}/options`, "PUT", updatedOptions)).status, 400);
 
 		response = await call(`${portalId}/connectors`);
 		assert.equal(response.status, 403, "developer users cannot manage the root-only portal");
@@ -3657,6 +3704,11 @@ test("WBOL developer and LeadDeveloper routes enforce their RBV permissions", as
 			element: { type: "Page", visibility: { guest: true } }
 		});
 		assert.equal(response.status, 403, "element creation cannot bypass visibility permissions");
+		response = await call("", "POST", {
+			parentId: portalId,
+			element: { type: "Menus", options: [{ options: [{ visibility: { guest: true } }] }] }
+		});
+		assert.equal(response.status, 403, "nested option creation cannot bypass visibility permissions");
 		portal.visibility.delete("developer");
 
 		tabs.visibility.delete("developer");
@@ -3741,6 +3793,8 @@ test("tab instances route selections independently and preserve panels when clos
 	const request = new Request("http://localhost/");
 	const first = await tabs.render(request, session, { fields: [] });
 	const second = await tabs.render(request, session, { fields: [] });
+	assert.match(first, /<span class="stwTabLabel">one<\/span>/);
+	assert.match(first, /<span class="stwTabLabel">two<\/span>/);
 	assert.notEqual(first.match(/<article id="([^"]+)"/)[1], second.match(/<article id="([^"]+)"/)[1]);
 	const script = first.match(/<script name="STWTabs"[^>]*>([\s\S]*?)<\/script>/)[1];
 	const sent = [];
@@ -3833,6 +3887,46 @@ test("saving a Studio editor closes only that editor and refreshes the tree", as
 	assert.equal(refreshed, 1);
 });
 
+test("denied form submissions and role updates do not alert or report success", async () => {
+	const formSource = await readFile("./public/scripts/stwClient.js", "utf8");
+	const roleSource = await readFile("./public/scripts/client.js", "utf8");
+	const listeners = {}, alerts = [], warnings = [];
+	let status = 403, navigations = 0;
+	const window = {
+		addEventListener() {}, alert: message => alerts.push(message),
+		location: { href: "http://localhost/stws", assign: () => { navigations++; }, reload: () => { navigations++; } }
+	};
+	window.self = window.top = window;
+	const context = {
+		window, document: { addEventListener: (type, listener) => { listeners[type] = listener; } },
+		console: { warn: message => warnings.push(message) },
+		sessionStorage: { getItem: () => "x1" }, history: { replaceState() {} },
+		FormData: class { set() {} has() { return false; } }, URL,
+		fetch: async () => ({ status, ok: false, text: async () => "Form failure", json: async () => ({ error: "Role failure" }) })
+	};
+	runInNewContext(formSource, context);
+	const submit = listeners.submit;
+	runInNewContext(roleSource, context);
+	const event = {
+		target: { id: "stwFA", querySelector: () => null, closest: () => assert.fail("denied form was closed"), action: "" },
+		submitter: { dataset: { stwActionToken: "token" }, value: "stwupdate", closest: () => null },
+		preventDefault() {}
+	};
+	const button = { dataset: { user: "test" }, closest: () => ({ querySelector: () => ({ value: "user" }) }) };
+	await submit(event);
+	await context.stwUpdateManagedRoles(button);
+	assert.deepEqual(alerts, []);
+	assert.equal(warnings.length, 2);
+	assert.equal(button.disabled, false);
+	assert.equal(navigations, 0);
+	status = 500;
+	await submit(event);
+	await context.stwUpdateManagedRoles(button);
+	assert.deepEqual(alerts, ["Form failure", "Role failure"]);
+	assert.equal(button.disabled, false);
+	assert.equal(navigations, 0);
+});
+
 test("overlapping content resource loads initialize each connected script once", async () => {
 	const source = await readFile("./public/scripts/stwClient.js", "utf8");
 	const calls = [], resources = [];
@@ -3921,6 +4015,77 @@ test("content resource loads skip replaced scripts and continue after failures",
 	assert.deepEqual(calls, ["stylesheet", "replacement", "after-failure"]);
 });
 
+test("shared client waits for Studio resources before dispatching Studio events", async () => {
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
+	const calls = [];
+	let finishStyle, finishScript, scriptStarted, socket;
+	const style = new Promise(resolve => { finishStyle = resolve; });
+	const script = new Promise(resolve => { finishScript = resolve; });
+	const started = new Promise(resolve => { scriptStarted = resolve; });
+	const window = {
+		addEventListener() {},
+		location: { protocol: "http:", host: "localhost", origin: "http://localhost", pathname: "/stws", href: "http://localhost/stws" }
+	};
+	window.self = window.top = window;
+	class FakeWebSocket {
+		static OPEN = 1;
+		static CONNECTING = 0;
+		constructor() { socket = this; }
+	}
+	const context = {
+		window, document: { addEventListener() {} }, WebSocket: FakeWebSocket,
+		sessionStorage: { getItem: () => "x1" }, URL
+	};
+	runInNewContext(source, context);
+	context._stwLoadStyle = url => { calls.push(url); return style; };
+	context._stwLoadScript = url => { calls.push(url); scriptStarted(); return script; };
+	context.stwStartWebsocket();
+	await socket.onmessage({ data: JSON.stringify({ method: "STW_BLOCK", id: "early" }) });
+	await socket.onmessage({ data: JSON.stringify({ method: "STW_TREE_CHANGED" }) });
+	await socket.onmessage({ data: JSON.stringify({ method: "STW_DELETED", ids: ["early", "child"] }) });
+	const auth = socket.onmessage({ data: JSON.stringify({ method: "AUTH", canStudio: true }) });
+	const block = socket.onmessage({ data: JSON.stringify({ method: "STW_BLOCK", id: "page" }) });
+	assert.deepEqual(calls, ["/stws/studio-style"]);
+	finishStyle();
+	await started;
+	assert.deepEqual(calls, ["/stws/studio-style", "/stws/studio-script"]);
+	context._stwStudioBlockChanged = data => calls.push(data.id);
+	context._stwStudioElementsDeleted = ids => calls.push(`deleted:${ids.join(",")}`);
+	context._stwStudioTreeChanged = () => calls.push("tree-changed");
+	finishScript();
+	await Promise.all([auth, block]);
+	await socket.onmessage({ data: JSON.stringify({ method: "STW_DELETED", ids: ["later"] }) });
+	await socket.onmessage({ data: JSON.stringify({ method: "STW_TREE_CHANGED" }) });
+	assert.deepEqual(calls, ["/stws/studio-style", "/stws/studio-script", "deleted:early,child", "page", "deleted:later", "tree-changed"]);
+});
+
+test("shared client buffers early Studio tree changes", async () => {
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
+	const calls = [];
+	let socket;
+	const window = {
+		addEventListener() {},
+		location: { protocol: "http:", host: "localhost", origin: "http://localhost", pathname: "/stws", href: "http://localhost/stws" }
+	};
+	window.self = window.top = window;
+	class FakeWebSocket {
+		static OPEN = 1;
+		static CONNECTING = 0;
+		constructor() { socket = this; }
+	}
+	const context = { window, document: { addEventListener() {} }, WebSocket: FakeWebSocket, sessionStorage: { getItem: () => "x1" }, URL };
+	runInNewContext(source, context);
+	context._stwLoadStyle = async () => {};
+	context._stwLoadScript = async () => {};
+	context._stwStudioTreeChanged = () => calls.push("refresh");
+	context.stwStartWebsocket();
+	delete context._stwStudioTreeChanged;
+	await socket.onmessage({ data: JSON.stringify({ method: "STW_TREE_CHANGED" }) });
+	context._stwStudioTreeChanged = () => calls.push("refresh");
+	await socket.onmessage({ data: JSON.stringify({ method: "AUTH", canStudio: true }) });
+	assert.deepEqual(calls, ["refresh"]);
+});
+
 test("content rendering errors replace their content, while editor errors remain in their dialogs", async () => {
 	const source = await readFile("./public/scripts/stwClient.js", "utf8");
 	const dialogs = [];
@@ -3988,7 +4153,7 @@ test("content rendering errors replace their content, while editor errors remain
 test("modeless Studio editors with the same content id open independently", async () => {
 	const source = await readFile("./public/scripts/stwClient.js", "utf8");
 	const dialogs = [];
-	const released = [], alerts = [];
+	const released = [], alerts = [], releaseErrors = [];
 	const body = {
 		querySelectorAll: () => [],
 		insertAdjacentHTML() {
@@ -4016,7 +4181,12 @@ test("modeless Studio editors with the same content id open independently", asyn
 	const context = {
 		window, document, WebSocket: FakeWebSocket,
 		sessionStorage: { getItem: () => "x1" },
-		_stwReleaseBlock: async token => released.push(token),
+		console: { warn() {}, error() {} },
+		_stwReleaseBlock: async token => {
+			released.push(token);
+			if (token === "hidden") throw new Error("Release denied");
+		},
+		_stwStudioReportError: error => releaseErrors.push(error.message),
 		MutationObserver: class { observe() {} }
 	};
 	runInNewContext(source, context);
@@ -4032,6 +4202,10 @@ test("modeless Studio editors with the same content id open independently", asyn
 	await socket.onmessage({ data: JSON.stringify({ method: "DELETE", id: "editor", studioBlockToken: "failed" }) });
 	assert.deepEqual(released, ["failed"]);
 	assert.deepEqual(alerts, ["Could not open the Studio editor."]);
+	await socket.onmessage({ data: JSON.stringify({ method: "DELETE", id: "editor", studioBlockToken: "hidden", visibilitySuppressed: true }) });
+	assert.deepEqual(released, ["failed", "hidden"]);
+	assert.deepEqual(releaseErrors, ["Release denied"]);
+	assert.deepEqual(alerts, ["Could not open the Studio editor."]);
 	assert.equal(dialogs.length, 2);
 });
 
@@ -4041,66 +4215,818 @@ test("Studio broadcasts lock transitions only to authorized connections", async 
 	const page = new STWPage({ uuid: "broadcast-page" });
 	area.parent = portal;
 	page.parent = area;
+	portal.children.push(area);
+	area.children.push(page);
 	STWIndex.set(page.uuid, page);
-	const alice = { user: "alice", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
-	const bob = { user: "bob", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
-	const guest = { user: "guest", roles: ["guest"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
-	const aliceMessages = [], bobMessages = [], guestMessages = [];
+	const alice = { sessionId: "alice-session", user: "alice", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const otherAlice = { ...alice, sessionId: "other-alice-session" };
+	const bob = { sessionId: "bob-session", user: "bob", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const guest = { sessionId: "guest-session", user: "guest", roles: ["guest"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const aliceMessages = [], otherAliceMessages = [], bobMessages = [], guestMessages = [];
 	const connect = (session, messages) => registerStudioConnection({
 		readyState: 1,
 		send: (message, callback) => { messages.push(JSON.parse(message)); callback(); }
 	}, session);
-	const disconnect = [connect(alice, aliceMessages), connect(bob, bobMessages), connect(guest, guestMessages)];
-	const call = (path, method) => handleWbolApi(new Request(`http://localhost/wbol/${path}`, { method }), alice);
+	const disconnect = [connect(alice, aliceMessages), connect(otherAlice, otherAliceMessages), connect(bob, bobMessages), connect(guest, guestMessages)];
+	const call = (path, method, session = alice) => handleWbolApi(new Request(`http://localhost/wbol/${path}`, { method }), session);
 	try {
 		const first = await (await call(`${page.uuid}/block`, "POST")).json();
-		const second = await (await call(`${page.uuid}/block`, "POST")).json();
+		assert.equal((await call(`${page.uuid}/block`, "POST")).status, 409);
 		assert.deepEqual(aliceMessages, [{ method: "STW_BLOCK", id: page.uuid, blocked: true, own: true }]);
+		assert.deepEqual(otherAliceMessages, [{ method: "STW_BLOCK", id: page.uuid, blocked: true, own: false }]);
 		assert.deepEqual(bobMessages, [{ method: "STW_BLOCK", id: page.uuid, blocked: true, own: false }]);
 		assert.deepEqual(guestMessages, []);
-		await call(`${page.uuid}/block?token=${first.token}`, "DELETE");
+		assert.equal((await (await call(page.uuid, "GET")).json()).blockOwned, true);
+		assert.equal((await (await call(page.uuid, "GET", otherAlice)).json()).blockOwned, false);
+		assert.equal((await (await call("", "GET")).json()).children[0].children[0].blockOwned, true);
+		assert.equal((await (await call("", "GET", otherAlice)).json()).children[0].children[0].blockOwned, false);
+		const readonly = await (await call(`${page.uuid}/block`, "POST", otherAlice)).json();
+		assert.equal(readonly.blocked, "alice");
+		assert.equal(readonly.readonly, true);
+		assert.ok(readonly.token);
+		assert.equal((await call(`${page.uuid}/block?token=${first.token}`, "DELETE", otherAlice)).status, 404);
+		assert.equal((await handleWbolApi(new Request(`http://localhost/wbol/${page.uuid}`, {
+			method: "PATCH", headers: { "Content-Type": "application/json" }, body: "{}"
+		}), otherAlice)).status, 409);
+		await call(`${page.uuid}/block?token=${readonly.token}`, "DELETE", otherAlice);
 		assert.equal(bobMessages.length, 1);
-		await call(`${page.uuid}/block?token=${second.token}`, "DELETE");
+		await call(`${page.uuid}/block?token=${first.token}`, "DELETE");
 		assert.deepEqual(bobMessages[1], { method: "STW_BLOCK", id: page.uuid, blocked: false, own: false });
+		assert.deepEqual(aliceMessages[1], { method: "STW_BLOCK", id: page.uuid, blocked: false, own: false });
+		await call(`${page.uuid}/block`, "POST");
+		releaseSessionBlocks(alice);
+		assert.equal(page.blocked, "");
+		assert.deepEqual(otherAliceMessages.at(-1), { method: "STW_BLOCK", id: page.uuid, blocked: false, own: false });
 	} finally {
+		releaseSessionBlocks(alice);
+		releaseSessionBlocks(otherAlice);
 		disconnect.forEach(remove => remove());
 		STWIndex.delete(page.uuid);
 	}
 });
 
-test("Studio block updates change the matching tree badge", async () => {
-	const source = await readFile("./public/scripts/stwClientStudio.js", "utf8");
-	const badge = { hidden: true, setAttribute(name, value) { this[name] = value; } };
-	const anchor = {
-		dataset: { uuid: "page-1" },
-		closest: () => ({ firstElementChild: { querySelector: () => badge } })
-	};
-	const sent = [];
-	let tree = null;
-	const context = {
-		window: { addEventListener() {}, location: { search: "" } },
-		WebSocket: { OPEN: 1 },
-		stwWS: { readyState: 1, send: message => sent.push(JSON.parse(message)) },
-		document: {
-			addEventListener() {},
-			getElementById: () => tree
-		}
-	};
-	runInNewContext(source, context);
-	context._stwStudioBlockChanged({ id: "page-1", blocked: true, own: false });
-	tree = { querySelectorAll: () => [anchor] };
-	context._stwStudioApplyBlockStates();
-	assert.equal(badge.hidden, false);
-	assert.match(badge.className, /fa-lock$/);
-	context._stwStudioBlockChanged({ id: "page-1", blocked: true, own: true });
-	assert.match(badge.className, /fa-lock-open$/);
-	context._stwStudioBlockChanged({ id: "page-1", blocked: false, own: false });
-	assert.equal(badge.hidden, true);
-	context._stwRefreshStudioTree();
-	assert.equal(sent[0].resource, "c6TC0s1xSa5NgDIgMyCbIhL");
+test("Studio broadcasts deleted elements only to authorized sessions", async () => {
+	const portal = new STWPortal({ uuid: "delete-event-portal", langs: ["en"] });
+	const area = new STWArea({ uuid: "delete-event-area", visibility: { developer: true, seo: true } });
+	const page = new STWPage({ uuid: "delete-event-page" });
+	const child = new STWContent({ uuid: "delete-event-child", subtype: "Text", visibility: { developer: true, seo: false } });
+	area.parent = portal;
+	page.parent = area;
+	child.parent = page;
+	portal.children.push(area);
+	area.children.push(page);
+	page.children.push(child);
+	STWIndex.set(page.uuid, page);
+	STWIndex.set(child.uuid, child);
+	const alice = { sessionId: "delete-alice", user: "alice", roles: ["developer"], portal };
+	const bob = { sessionId: "delete-bob", user: "bob", roles: ["developer"], portal };
+	const seo = { sessionId: "delete-seo", user: "seo", roles: ["seo"], portal };
+	const guest = { sessionId: "delete-guest", user: "guest", roles: ["guest"], portal };
+	const messages = [[], [], [], []];
+	const disconnect = [alice, bob, seo, guest].map((session, index) => registerStudioConnection({
+		readyState: 1,
+		send: (message, callback) => { messages[index].push(JSON.parse(message)); callback(); }
+	}, session));
+	const call = (session, id, method) => handleWbolApi(new Request(`http://localhost/wbol/${id}`, { method }), session);
+	try {
+		assert.ok((await (await call(alice, `${child.uuid}/block`, "POST")).json()).token);
+		messages.forEach(items => { items.length = 0; });
+		assert.equal((await call(bob, page.uuid, "DELETE")).status, 409);
+		assert.ok(messages.every(items => items.length === 0));
+		assert.equal((await call(alice, page.uuid, "DELETE")).status, 204);
+		assert.deepEqual(messages[0], [{ method: "STW_DELETED", ids: [page.uuid, child.uuid] }]);
+		assert.deepEqual(messages[1], [{ method: "STW_DELETED", ids: [page.uuid, child.uuid] }]);
+		assert.deepEqual(messages[2], [{ method: "STW_DELETED", ids: [page.uuid] }]);
+		assert.deepEqual(messages[3], []);
+		assert.equal(STWIndex.has(page.uuid), false);
+		assert.equal(STWIndex.has(child.uuid), false);
+		assert.equal(area.children.length, 0);
+	} finally {
+		releaseSessionBlocks(alice);
+		disconnect.forEach(remove => remove());
+		STWIndex.delete(page.uuid);
+		STWIndex.delete(child.uuid);
+	}
 });
 
-test("WBOL element blocks protect edits until every owner token is released", async () => {
+test("Studio WBOL transfers enforce roles, preserve languages and reject UUID conflicts", async () => {
+	const ids = { portal: newId("w"), area: newId("a"), page: newId("P"), content: newId("c"), menu: newId("c") };
+	const source = `<webbase uuid="${ids.portal}" langs="en it"><name><text xml:lang="en" slug="portal">Portal</text></name>
+<children><area uuid="${ids.area}" origin="${ids.portal}"><name><text xml:lang="en" slug="area">Area</text></name>
+<visibility><role id="developer" visibility="true"/></visibility><children>
+<page uuid="${ids.page}" origin="${ids.area}"><name><text xml:lang="en" slug="page">Page</text></name><children>
+<content uuid="${ids.content}" origin="${ids.area}" type="text"><name><text xml:lang="en" slug="content">${ids.content}</text><text xml:lang="it" slug="contenuto">Contenuto</text></name>
+<documentation><text format="text/plain" xml:lang="en">Preserved documentation</text></documentation>
+<layout><text xml:lang="en">${ids.content}</text><text xml:lang="it">Italiano</text></layout></content>
+<content uuid="${ids.menu}" origin="${ids.area}" type="menus"><name><text xml:lang="en" slug="menu">Menu</text></name>
+<options><option ref="${ids.page}"/><option ref="/outside"/></options></content>
+</children></page></children></area></children></webbase>`;
+	const portal = new STWPortal(WBOL(source));
+	const session = new STWSession("transfer", {}, portal);
+	session.user = "alice";
+	session.roles = ["user", "developer", "leaddeveloper"];
+	const call = (path, method = "GET", body) => handleWbolApi(new Request(`http://localhost/wbol/${path}`, {
+		method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {})
+	}), session);
+	try {
+		session.roles = ["developer"];
+		assert.equal((await call(`${ids.area}/export`)).status, 403);
+		assert.equal((await call(`${ids.portal}/import`, "POST", { wbol: source })).status, 403);
+		session.roles = ["developer", "leaddeveloper"];
+		const exported = await (await call(`${ids.area}/export`)).json();
+		const contentExport = await (await call(`${ids.content}/export`)).json();
+		const area = WBOL(exported.wbol);
+		assert.equal(area.uuid, ids.area);
+		assert.equal(area.children[0].children[0].layout.it, "Italiano");
+		assert.equal((await call(`${ids.portal}/import`, "POST", { wbol: exported.wbol })).status, 409);
+		assert.equal((await handleWbolApi(new Request(`http://localhost/wbol/${ids.portal}/import`, {
+			method: "POST", headers: { "Content-Type": "application/json", Origin: "http://other.example" },
+			body: JSON.stringify({ wbol: exported.wbol })
+		}), session)).status, 403);
+		const importedIds = Object.fromEntries(["area", "page", "content", "menu"].map(key => [key, newId(ids[key][0].toLowerCase())]));
+		let importedXml = exported.wbol;
+		for (const key of Object.keys(importedIds)) importedXml = importedXml.replaceAll(ids[key], importedIds[key]);
+		const imports = await Promise.all([
+			call(`${ids.portal}/import`, "POST", { wbol: importedXml }),
+			call(`${ids.portal}/import`, "POST", { wbol: importedXml })
+		]);
+		assert.deepEqual(imports.map(response => response.status).sort(), [201, 409]);
+		const importedArea = await imports.find(response => response.status === 201).json();
+		assert.deepEqual(importedArea.ids, [importedIds.area]);
+		assert.ok(importedArea.slugConflicts.some(item => item.slug === "area" && item.language === "en"));
+		assert.equal((await call(`${ids.portal}/import`, "POST", {
+			wbol: importedXml.replace("<children>", "<children/><children>")
+		})).status, 400);
+		assert.equal((await call(`${ids.portal}/import`, "POST", { wbol: source })).status, 400);
+		const copiedResponse = await call(`${ids.area}/copy`, "POST", { parentId: ids.portal });
+		assert.equal(copiedResponse.status, 201, await copiedResponse.clone().text());
+		const copyResult = await copiedResponse.json();
+		assert.ok(copyResult.slugConflicts.some(item => item.slug === "area"));
+		const copied = STWIndex.get(copyResult.ids[0]);
+		assert.notEqual(copied.uuid, ids.area);
+		const copiedContent = copied.children[0].children[0];
+		const copiedMenu = copied.children[0].children[1];
+		assert.notEqual(copiedContent.uuid, ids.content);
+		assert.equal(copiedContent.name.get("en"), ids.content);
+		assert.equal(copiedContent.layout.get("en"), copiedContent.uuid);
+		assert.equal(copiedContent.layout.get("it"), "Italiano");
+		assert.equal(copiedMenu.options[0].ref, copied.children[0].uuid);
+		assert.equal(copiedMenu.options[1].ref, "/outside");
+		const copiedPage = copied.children[0];
+		assert.match(copiedPage.uuid, /^p[0-9a-zA-Z]{22}$/);
+		assert.equal((await call(`${ids.area}/copy`, "POST", { parentId: copiedPage.uuid })).status, 400);
+		const copiedContentResponse = await call(`${ids.content}/copy`, "POST", { parentId: copiedPage.uuid });
+		assert.equal(copiedContentResponse.status, 201, await copiedContentResponse.clone().text());
+		const copiedContentResult = await copiedContentResponse.json();
+		assert.ok(copiedContentResult.slugConflicts.some(item => item.slug === "content"));
+		assert.equal(STWIndex.get(copiedContentResult.ids[0]).layout.get("en"), copiedContentResult.ids[0]);
+		const savedXml = portal.export();
+		assert.match(savedXml, /Preserved documentation/);
+		const saved = WBOL(savedXml);
+		assert.ok(saved.children.some(child => child.uuid === copied.uuid));
+		assert.equal((await call(`${ids.page}/import`, "POST", { wbol: exported.wbol })).status, 409);
+		assert.equal((await call(ids.area, "DELETE")).status, 204);
+		assert.equal((await call(`${copiedPage.uuid}/import`, "POST", { wbol: exported.wbol })).status, 400);
+		const imported = await call(`${copiedPage.uuid}/import`, "POST", { wbol: contentExport.wbol });
+		assert.equal(imported.status, 201, await imported.clone().text());
+		assert.deepEqual((await imported.json()).ids, [ids.content]);
+		const importedContent = WBOL(portal.export()).children.find(child => child.uuid === copied.uuid)
+			.children[0].children.find(child => child.uuid === ids.content);
+		assert.equal(importedContent.origin, copied.uuid);
+		assert.equal(importedContent.layout.it, "Italiano");
+		const portalExport = await (await call(`${ids.portal}/export`)).json();
+		assert.equal(WBOL(portalExport.wbol).type, "Portal");
+	} finally {
+		const remove = node => { node.children.forEach(remove); STWIndex.delete(node.uuid); };
+		remove(portal);
+	}
+});
+
+test("linked webbaselet loader resolves local overrides and preserves references", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-linked-"));
+	const main = join(directory, "webbase.wbol");
+	const linked = join(directory, "local.wbol");
+	const source = `<webbase uuid="w-link" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
+<webbaselet uuid="a-link" src="https://example.invalid/module.wbol"/>
+</children></webbase>`;
+	const module = `<webbaselet uuid="a-link" langs="en" version="1.0"><name><text xml:lang="en" slug="module">Module</text></name></webbaselet>`;
+	await writeFile(main, source);
+	await writeFile(linked, module);
+	const definition = WBOL(source);
+	const portal = new STWPortal(definition);
+	const previousWebbase = process.env.WEBBASE;
+	const previousUrl = process.env.PORTAL_URL;
+	process.env.WEBBASE = main;
+	delete process.env.PORTAL_URL;
+	try {
+		initializeWebbaseSave(portal, main, source);
+		await loadLinkedWebbaselets(portal, definition, main);
+		assert.equal(portal.children[0].uuid, "a-link");
+		assert.match(portal.export(), /<webbaselet uuid="a-link" src="https:\/\/example\.invalid\/module\.wbol"\/>/);
+		portal.children[0].name.set("en", "Edited");
+		saveWebbase(portal);
+		assert.equal(WBOL(await readFile(linked, "utf8")).name.en, "Edited");
+		assert.match(await readFile(main, "utf8"), /<webbaselet uuid="a-link" src="https:\/\/example\.invalid\/module\.wbol"\/>/);
+		portal.children[0].name.set("en", "Edited again");
+		await writeFile(linked, module);
+		assert.throws(() => saveWebbase(portal), /file changed/);
+	} finally {
+		if (previousWebbase === undefined) delete process.env.WEBBASE;
+		else process.env.WEBBASE = previousWebbase;
+		if (previousUrl === undefined) delete process.env.PORTAL_URL;
+		else process.env.PORTAL_URL = previousUrl;
+		STWIndex.delete("w-link");
+		STWIndex.delete("a-link");
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("linked webbaselets preserve unavailable links and save edited HTTPS sources locally", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-linked-remote-"));
+	const main = join(directory, "webbase.wbol");
+	const source = `<webbase uuid="w-link-remote" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
+<webbaselet uuid="a-missing" src="missing.wbol"/><webbaselet uuid="a-remote" src="https://example.invalid/module.wbol"/>
+</children></webbase>`;
+	const module = `<webbaselet uuid="a-remote" langs="en" version="1.0"><name><text xml:lang="en" slug="module">Remote</text></name>
+<children><webbaselet uuid="a-nested" src="/modules/nested.wbol"/></children></webbaselet>`;
+	const nested = `<webbaselet uuid="a-nested" langs="en" version="1.0"><name><text xml:lang="en" slug="nested">Nested</text></name></webbaselet>`;
+	await writeFile(main, source);
+	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL;
+	const previousFetch = globalThis.fetch, previousError = console.error;
+	const fetched = [], errors = [];
+	process.env.WEBBASE = main;
+	delete process.env.PORTAL_URL;
+	globalThis.fetch = async url => {
+		url = String(url);
+		fetched.push(url);
+		return { ok: true, url, text: async () => url.endsWith("nested.wbol") ? nested : module };
+	};
+	console.error = (...args) => errors.push(args.join(" "));
+	const definition = WBOL(source);
+	const portal = new STWPortal(definition);
+	try {
+		initializeWebbaseSave(portal, main, source);
+		await loadLinkedWebbaselets(portal, definition, main);
+		assert.equal(errors.length, 1);
+		assert.deepEqual(fetched, ["https://example.invalid/module.wbol", "https://example.invalid/modules/nested.wbol"]);
+		assert.equal(portal.children[0].children[0].uuid, "a-nested");
+		portal.children[0].name.set("en", "Edited remote");
+		portal.children[0].children[0].name.set("en", "Edited nested");
+		saveWebbase(portal);
+		assert.equal(WBOL(await readFile(join(directory, "a-remote.wbol"), "utf8")).name.en, "Edited remote");
+		assert.equal(WBOL(await readFile(join(directory, "a-nested.wbol"), "utf8")).name.en, "Edited nested");
+		assert.match(await readFile(main, "utf8"), /uuid="a-missing" src="missing.wbol"/);
+		assert.match(await readFile(join(directory, "a-remote.wbol"), "utf8"), /uuid="a-nested" src="\/modules\/nested.wbol"/);
+		for (const id of ["w-link-remote", "a-remote", "a-nested"]) STWIndex.delete(id);
+		const reloadedDefinition = WBOL(await readFile(main, "utf8"));
+		const reloaded = new STWPortal(reloadedDefinition);
+		fetched.length = 0;
+		await loadLinkedWebbaselets(reloaded, reloadedDefinition, main);
+		assert.deepEqual(fetched, []);
+		assert.equal(reloaded.children[0].name.get("en"), "Edited remote");
+		assert.equal(reloaded.children[0].children[0].name.get("en"), "Edited nested");
+	} finally {
+		globalThis.fetch = previousFetch;
+		console.error = previousError;
+		if (previousWebbase === undefined) delete process.env.WEBBASE;
+		else process.env.WEBBASE = previousWebbase;
+		if (previousUrl === undefined) delete process.env.PORTAL_URL;
+		else process.env.PORTAL_URL = previousUrl;
+		for (const id of ["w-link-remote", "a-remote", "a-nested"]) STWIndex.delete(id);
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("linked loader skips malformed sources and refuses HTTPS downgrade redirects", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-linked-errors-"));
+	const main = join(directory, "webbase.wbol");
+	const source = `<webbase uuid="w-link-errors" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
+<webbaselet uuid="a-invalid" src="invalid.wbol"/><webbaselet uuid="a-redirect" src="https://example.invalid/redirect"/>
+</children></webbase>`;
+	await writeFile(main, source);
+	await writeFile(join(directory, "invalid.wbol"), `<webbaselet uuid="a-invalid" langs="en" version="1.0"/>`);
+	const previousFetch = globalThis.fetch, previousError = console.error, fetched = [], errors = [];
+	globalThis.fetch = async url => {
+		fetched.push(String(url));
+		return { status: 302, headers: new Headers({ location: "http://example.invalid/insecure" }) };
+	};
+	console.error = (...args) => errors.push(args.join(" "));
+	const definition = WBOL(source), portal = new STWPortal(definition);
+	try {
+		await loadLinkedWebbaselets(portal, definition, main);
+		assert.equal(portal.children.length, 0);
+		assert.deepEqual(fetched, ["https://example.invalid/redirect"]);
+		assert.equal(errors.length, 2);
+		assert.match(portal.export(), /uuid="a-invalid" src="invalid.wbol"/);
+		assert.match(portal.export(), /uuid="a-redirect" src="https:\/\/example\.invalid\/redirect"/);
+	} finally {
+		globalThis.fetch = previousFetch;
+		console.error = previousError;
+		STWIndex.delete("w-link-errors");
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("linked webbaselet development requires persistent independent approval", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-linked-approval-"));
+	const main = join(directory, "webbase.wbol");
+	const source = `<webbase uuid="w-approval" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
+<webbaselet uuid="a-approval" src="outer.wbol"/></children></webbase>`;
+	const outer = `<webbaselet uuid="a-approval" langs="en" version="1"><name><text xml:lang="en" slug="outer">Outer</text></name>
+<visibility><role id="developer" visibility="true"/></visibility><children>
+<page uuid="p-approval"><name><text xml:lang="en" slug="page">Page</text></name></page>
+<page uuid="p-hidden"><name><text xml:lang="en" slug="hidden">Hidden</text></name><visibility><role id="developer" visibility="false"/></visibility></page>
+<webbaselet uuid="a-inner" src="inner.wbol"/></children></webbaselet>`;
+	const inner = `<webbaselet uuid="a-inner" langs="en" version="1"><name><text xml:lang="en" slug="inner">Inner</text></name></webbaselet>`;
+	await writeFile(main, source);
+	await writeFile(join(directory, "outer.wbol"), outer);
+	await writeFile(join(directory, "inner.wbol"), inner);
+	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL;
+	process.env.WEBBASE = main;
+	delete process.env.PORTAL_URL;
+	let portal = new STWPortal(WBOL(source));
+	const developer = new STWSession("approval-developer", {}, portal);
+	developer.user = "developer";
+	developer.roles = ["developer"];
+	const lead = new STWSession("approval-lead", {}, portal);
+	lead.user = "lead";
+	lead.roles = ["developer", "leaddeveloper"];
+	const call = (session, path, method = "GET", body) => handleWbolApi(new Request(`http://localhost/wbol/${path}`, {
+		method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {})
+	}), session);
+	const ids = ["w-approval", "a-approval", "p-approval", "p-hidden", "a-inner"];
+	try {
+		await loadLinkedWebbaselets(portal, WBOL(source), main);
+		const tree = await (await call(developer, "")).json();
+		assert.equal(tree.children[0].readonly, true);
+		assert.deepEqual(tree.children[0].children.map(child => child.uuid), ["p-approval", "a-inner"]);
+		assert.equal((await call(developer, "a-approval/approve-development", "POST")).status, 403);
+		assert.equal((await handleWbolApi(new Request("http://localhost/wbol/a-approval/approve-development", {
+			method: "POST", headers: { "Content-Type": "application/json", Origin: "http://other.example" }
+		}), lead)).status, 403);
+		assert.equal((await call(developer, "p-approval", "PATCH", { name: "Changed" })).status, 403);
+		assert.equal((await call(developer, "", "POST", { parentId: "a-approval", element: { type: "Page" } })).status, 403);
+		assert.equal((await call(lead, "p-approval/visibility", "PUT", { developer: true })).status, 403);
+		const block = await (await call(developer, "p-approval/block", "POST")).json();
+		assert.equal(block.readonly, true);
+		assert.equal((await call(developer, `p-approval/block?token=${block.token}`, "DELETE")).status, 204);
+		assert.equal((await call(lead, "a-approval/approve-development", "POST")).status, 204);
+		assert.equal((await call(developer, "p-approval", "PATCH", { name: "Changed" })).status, 200);
+		assert.equal((await call(developer, "a-inner", "PATCH", { name: "Denied" })).status, 403);
+		assert.equal((await readFile(join(directory, "outer.wbol"), "utf8")), outer);
+		for (const id of ids) STWIndex.delete(id);
+		portal = new STWPortal(WBOL(source));
+		await loadLinkedWebbaselets(portal, WBOL(source), main);
+		assert.equal(isProtectedWebbaselet(STWIndex.get("p-approval")), false);
+		assert.equal(isProtectedWebbaselet(STWIndex.get("a-inner")), true);
+		lead.portal = portal;
+		assert.equal((await call(lead, "a-inner/approve-development", "POST")).status, 204);
+		assert.equal(isProtectedWebbaselet(STWIndex.get("a-inner")), false);
+		const approvalsPath = `${main}.forks.json`;
+		const savedApprovals = await readFile(approvalsPath, "utf8");
+		await writeFile(approvalsPath, "{}");
+		assert.equal((await call(lead, "a-approval/approve-development", "POST")).status, 409);
+		assert.equal(await readFile(approvalsPath, "utf8"), "{}");
+		await writeFile(approvalsPath, savedApprovals);
+		await writeFile(join(directory, "other.wbol"), outer);
+		for (const id of ids) STWIndex.delete(id);
+		const changedSource = source.replace("outer.wbol", "other.wbol");
+		portal = new STWPortal(WBOL(changedSource));
+		await loadLinkedWebbaselets(portal, WBOL(changedSource), main);
+		assert.equal(isProtectedWebbaselet(STWIndex.get("a-approval")), true);
+	} finally {
+		releaseSessionBlocks(developer);
+		releaseSessionBlocks(lead);
+		if (previousWebbase === undefined) delete process.env.WEBBASE;
+		else process.env.WEBBASE = previousWebbase;
+		if (previousUrl === undefined) delete process.env.PORTAL_URL;
+		else process.env.PORTAL_URL = previousUrl;
+		for (const id of ids) STWIndex.delete(id);
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("links nested in project webbaselets retain independent editing and save state", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-linked-project-"));
+	const main = join(directory, "webbase.wbol"), projectPath = join(directory, "project.wbol");
+	const source = `<webbase uuid="w-link-project" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children/></webbase>`;
+	const projectSource = `<webbaselet uuid="a-project" langs="en" version="1.0"><name><text xml:lang="en" slug="project">Project</text></name>
+<children><webbaselet uuid="a-project-child" src="child.wbol"/></children></webbaselet>`;
+	const childSource = `<webbaselet uuid="a-project-child" langs="en" version="1.0"><name><text xml:lang="en" slug="child">Child</text></name></webbaselet>`;
+	await writeFile(main, source);
+	await writeFile(projectPath, projectSource);
+	await writeFile(join(directory, "child.wbol"), childSource);
+	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL, previousDeployed = process.env.DEPLOYED;
+	process.env.WEBBASE = main;
+	process.env.DEPLOYED = "true";
+	delete process.env.PORTAL_URL;
+	const definition = WBOL(source), portal = new STWPortal(definition);
+	const projectDefinition = WBOL(projectSource), project = new STWArea(projectDefinition);
+	project.parent = portal;
+	portal.children.push(project);
+	STWIndex.set(project.uuid, project);
+	registerWebbaselet(project, "common");
+	registerWBOLExportSource(portal, project, projectDefinition, undefined, true, projectPath);
+	try {
+		initializeWebbaseSave(portal, main, source);
+		await loadLinkedWebbaselets(portal, definition, main, getWBOLExportSources(portal).external);
+		assert.equal(project.children[0].uuid, "a-project-child");
+		assert.equal(isProtectedWebbaselet(project), true);
+		assert.equal(isProtectedWebbaselet(project.children[0]), true);
+		approveLinkedWebbaselet(portal, linkedRoot(project.children[0]));
+		assert.equal(isProtectedWebbaselet(project.children[0]), false);
+		project.children[0].name.set("en", "Edited child");
+		assert.deepEqual(changedWebbaselets(portal), []);
+		saveWebbase(portal);
+		assert.equal(WBOL(await readFile(join(directory, "child.wbol"), "utf8")).name.en, "Edited child");
+		assert.equal(await readFile(projectPath, "utf8"), projectSource);
+	} finally {
+		if (previousWebbase === undefined) delete process.env.WEBBASE;
+		else process.env.WEBBASE = previousWebbase;
+		if (previousUrl === undefined) delete process.env.PORTAL_URL;
+		else process.env.PORTAL_URL = previousUrl;
+		if (previousDeployed === undefined) delete process.env.DEPLOYED;
+		else process.env.DEPLOYED = previousDeployed;
+		for (const id of ["w-link-project", "a-project", "a-project-child"]) STWIndex.delete(id);
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("linked source boundaries block content moves but allow moving and removing links", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-linked-moves-"));
+	const main = join(directory, "webbase.wbol"), linked = join(directory, "module.wbol");
+	const source = `<webbase uuid="w-link-moves" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
+<area uuid="a-destination"><name><text xml:lang="en" slug="destination">Destination</text></name><visibility><role id="developer" visibility="true"/></visibility></area>
+<webbaselet uuid="a-link-moves" src="module.wbol"/></children></webbase>`;
+	const module = `<webbaselet uuid="a-link-moves" langs="en" version="1.0"><name><text xml:lang="en" slug="module">Module</text></name>
+<visibility><role id="developer" visibility="true"/></visibility><children><content uuid="c-link-moves" type="text"><name><text xml:lang="en" slug="content">Content</text></name></content></children></webbaselet>`;
+	await writeFile(main, source);
+	await writeFile(linked, module);
+	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL;
+	process.env.WEBBASE = main;
+	delete process.env.PORTAL_URL;
+	const definition = WBOL(source), portal = new STWPortal(definition);
+	const session = new STWSession("linked-moves", {}, portal);
+	session.roles = ["developer", "leaddeveloper"];
+	const call = (path, method, body) => handleWbolApi(new Request(`http://localhost/wbol/${path}`, {
+		method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {})
+	}), session);
+	try {
+		initializeWebbaseSave(portal, main, source);
+		await loadLinkedWebbaselets(portal, definition, main);
+		approveLinkedWebbaselet(portal, linkedRoot(STWIndex.get("a-link-moves")));
+		assert.equal((await call("c-link-moves/move", "POST", { parentId: "a-destination" })).status, 409);
+		assert.equal((await call("c-link-moves", "PATCH", { parentId: "a-destination" })).status, 409);
+		assert.equal((await call("a-link-moves/move", "POST", { parentId: "a-destination" })).status, 200);
+		saveWebbase(portal);
+		assert.match(await readFile(main, "utf8"), /<area uuid="a-destination"[\s\S]*<webbaselet uuid="a-link-moves" src="module\.wbol"/);
+		assert.equal(await readFile(linked, "utf8"), module);
+		assert.equal((await call("a-link-moves", "DELETE")).status, 204);
+		saveWebbase(portal);
+		assert.doesNotMatch(await readFile(main, "utf8"), /a-link-moves/);
+		assert.equal(await readFile(linked, "utf8"), module);
+	} finally {
+		if (previousWebbase === undefined) delete process.env.WEBBASE;
+		else process.env.WEBBASE = previousWebbase;
+		if (previousUrl === undefined) delete process.env.PORTAL_URL;
+		else process.env.PORTAL_URL = previousUrl;
+		for (const id of ["w-link-moves", "a-destination", "a-link-moves", "c-link-moves"]) STWIndex.delete(id);
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("moving an HTTPS link preserves its local override beside its new containing file", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-linked-relocate-"));
+	const nestedDir = join(directory, "nested"), main = join(directory, "webbase.wbol");
+	await mkdir(nestedDir);
+	const source = `<webbase uuid="w-link-relocate" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
+<webbaselet uuid="a-owner" src="nested/owner.wbol"/><webbaselet uuid="a-remote-move" src="https://example.invalid/module.wbol"/>
+<webbaselet uuid="a-file-move" src="local.wbol"/>
+</children></webbase>`;
+	const owner = `<webbaselet uuid="a-owner" langs="en" version="1.0"><name><text xml:lang="en" slug="owner">Owner</text></name>
+<visibility><role id="developer" visibility="true"/></visibility></webbaselet>`;
+	const remote = `<webbaselet uuid="a-remote-move" langs="en" version="1.0"><name><text xml:lang="en" slug="remote">Edited</text></name>
+<visibility><role id="developer" visibility="true"/></visibility></webbaselet>`;
+	const local = `<webbaselet uuid="a-file-move" langs="en" version="1.0"><name><text xml:lang="en" slug="local">Local</text></name>
+<visibility><role id="developer" visibility="true"/></visibility></webbaselet>`;
+	await writeFile(main, source);
+	await writeFile(join(nestedDir, "owner.wbol"), owner);
+	await writeFile(join(directory, "override.wbol"), remote);
+	await writeFile(join(directory, "local.wbol"), local);
+	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL;
+	process.env.WEBBASE = main;
+	delete process.env.PORTAL_URL;
+	const definition = WBOL(source), portal = new STWPortal(definition);
+	const session = new STWSession("linked-relocate", {}, portal);
+	session.roles = ["developer", "leaddeveloper"];
+	try {
+		initializeWebbaseSave(portal, main, source);
+		await loadLinkedWebbaselets(portal, definition, main);
+		approveLinkedWebbaselet(portal, linkedRoot(STWIndex.get("a-owner")));
+		approveLinkedWebbaselet(portal, linkedRoot(STWIndex.get("a-remote-move")));
+		const response = await handleWbolApi(new Request("http://localhost/wbol/a-remote-move/move", {
+			method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parentId: "a-owner" })
+		}), session);
+		assert.equal(response.status, 200);
+		const localMove = await handleWbolApi(new Request("http://localhost/wbol/a-file-move/move", {
+			method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parentId: "a-remote-move" })
+		}), session);
+		assert.equal(localMove.status, 200);
+		saveWebbase(portal);
+		assert.equal(await readFile(join(directory, "override.wbol"), "utf8"), remote);
+		assert.equal(WBOL(await readFile(join(nestedDir, "override.wbol"), "utf8")).name.en, "Edited");
+		assert.match(await readFile(join(nestedDir, "owner.wbol"), "utf8"), /uuid="a-remote-move" src="https:\/\/example\.invalid\/module\.wbol"/);
+		assert.ok((await readFile(join(nestedDir, "override.wbol"), "utf8")).includes(`src="${pathToFileURL(join(directory, "local.wbol")).href}"`));
+		for (const id of ["w-link-relocate", "a-owner", "a-remote-move", "a-file-move"]) STWIndex.delete(id);
+		const reloadedDefinition = WBOL(await readFile(main, "utf8")), reloaded = new STWPortal(reloadedDefinition);
+		await loadLinkedWebbaselets(reloaded, reloadedDefinition, main);
+		assert.equal(reloaded.children[0].children[0].name.get("en"), "Edited");
+		assert.equal(reloaded.children[0].children[0].children[0].name.get("en"), "Local");
+	} finally {
+		if (previousWebbase === undefined) delete process.env.WEBBASE;
+		else process.env.WEBBASE = previousWebbase;
+		if (previousUrl === undefined) delete process.env.PORTAL_URL;
+		else process.env.PORTAL_URL = previousUrl;
+		for (const id of ["w-link-relocate", "a-owner", "a-remote-move", "a-file-move"]) STWIndex.delete(id);
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("WBOL exporter preserves source metadata and round-trips edited element trees", () => {
+	const source = `<?xml version="1.0"?>
+<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="w-export" mainpage="p-export" langs="en it" protocol="https://">
+<name><text xml:lang="en" slug="portal">Portal</text></name>
+<visibility><role id="root"/><role id="developer"/></visibility>
+<children><area uuid="a-export" origin="w-export" mainpage="p-export" src="source.wbol">
+<name><text xml:lang="en" slug="area">Area</text></name><visibility><role id="developer" visibility="true"/></visibility>
+<children><page uuid="p-export" origin="a-export"><name><text xml:lang="en" slug="page">Page</text></name>
+<children><content uuid="c-export" origin="a-export" type="menus" section="main">
+<name><text xml:lang="en" slug="menu">Menu</text><text xml:lang="it" slug="menu-it">Menu IT</text></name>
+<query connector="json" parameters="a=1">&lt;value&gt;</query>
+<layout><text xml:lang="en">f</text></layout><options><option ref="p-export"><text xml:lang="en">Original</text>
+<options><option ref="p-export"><text xml:lang="it">Nested</text></option></options></option></options>
+</content></children></page></children></area></children></webbase>`;
+	const definition = WBOL(source);
+	const portal = new STWPortal(definition);
+	const area = portal.children[0], page = area.children[0], content = page.children[0];
+	try {
+		let exported = WBOL(portal.export());
+		assert.equal(exported.children[0].src, "source.wbol");
+		assert.equal(exported.children[0].children[0].children[0].origin, "a-export");
+		assert.equal(exported.children[0].children[0].children[0].options[0].options[0].name.it, "Nested");
+		content.name.set("it", "Nuovo & migliore");
+		content.query = "<changed & query>";
+		content.options[0].name.set("en", "Updated");
+		content.options[0].visibility.guest = false;
+		content.options[0].options[0].visibility.user = true;
+		const added = new STWContent({ uuid: "c-export-new", subtype: "Text", name: { en: "New" }, slug: { en: "new" }, layout: { en: "Hello" } });
+		added.parent = area;
+		area.children.push(added);
+		exported = WBOL(portal.export());
+		const result = exported.children[0];
+		assert.equal(result.src, "source.wbol");
+		assert.equal(result.children[0].children[0].name.it, "Nuovo & migliore");
+		assert.equal(result.children[0].children[0].query, "<changed & query>");
+		assert.equal(result.children[0].children[0].options[0].name.en, "Updated");
+		assert.equal(result.children[0].children[0].options[0].options[0].name.it, "Nested");
+		assert.deepEqual(result.children[0].children[0].options[0].visibility, { guest: false });
+		assert.deepEqual(result.children[0].children[0].options[0].options[0].visibility, { user: true });
+		assert.equal(result.children[1].origin, portal.uuid);
+		assert.equal(result.children[1].layout.en, "Hello");
+		page.children.splice(0, 1);
+		content.parent = area;
+		area.children.unshift(content);
+		area.children.splice(area.children.indexOf(page), 1);
+		const external = new STWArea({ uuid: "a-export-external", name: { en: "External" } });
+		external.parent = portal;
+		registerWebbaselet(external, "common");
+		portal.children.push(external);
+		exported = WBOL(portal.export());
+		assert.deepEqual(exported.children.map(item => item.uuid), [area.uuid]);
+		assert.deepEqual(exported.children[0].children.map(item => item.uuid), [content.uuid, added.uuid]);
+		assert.equal(exported.children[0].children[0].origin, "a-export");
+	} finally {
+		for (const id of ["w-export", "a-export", "p-export", "c-export", "c-export-new"]) STWIndex.delete(id);
+	}
+});
+
+test("WBOL exporter refuses to discard source elements that were not loaded", () => {
+	const definition = WBOL(`<webbase uuid="w-export-unknown" mainpage="p-unknown" langs="en">
+<name><text xml:lang="en" slug="portal">Portal</text></name>
+<children><content uuid="c-export-unknown" type="unregistered" origin="w-export-unknown"><name><text xml:lang="en" slug="unknown">Unknown</text></name></content></children>
+</webbase>`);
+	const portal = new STWPortal(definition);
+	try {
+		assert.throws(() => portal.export(), /elements not loaded/);
+	} finally {
+		STWIndex.delete(portal.uuid);
+	}
+});
+
+test("WBOL save authorizes, rebases, and refuses conflicting or unsafe saves", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-save-"));
+	const path = join(directory, "webbase.wbol");
+	const source = `<?xml version="1.0"?>\n<!-- keep this comment -->\n<webbase uuid="w-save-fixture" langs="en"><name><text xml:lang="en">Portal</text></name><children><area uuid="a-save-fixture"><name><text xml:lang="en" slug="area">Area</text></name><visibility><role id="developer" visibility="true"/></visibility></area></children></webbase>`;
+	const previousWebbase = process.env.WEBBASE;
+	const previousUrl = process.env.PORTAL_URL;
+	const previousCommon = process.env.COMMON_WEBBASELET;
+	const previousStudio = process.env.STUDIO_WEBBASELET;
+	const previousDeployed = process.env.DEPLOYED;
+	await writeFile(path, source);
+	process.env.WEBBASE = path;
+	delete process.env.PORTAL_URL;
+	process.env.COMMON_WEBBASELET = join(directory, "common.wbol");
+	process.env.STUDIO_WEBBASELET = join(directory, "missing.wbol");
+	process.env.DEPLOYED = "false";
+	const portal = new STWPortal(WBOL(source));
+	initializeWebbaseSave(portal, path, source);
+	const area = portal.children[0];
+	const session = { roles: ["developer", "leaddeveloper"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const messages = [];
+	const disconnect = registerStudioConnection({
+		readyState: 1,
+		send: (message, callback) => { messages.push(JSON.parse(message)); callback(); }
+	}, session);
+	const request = (options = {}) => new Request("http://localhost/wbol/save", {
+		method: "POST", headers: { "Content-Type": "application/json", ...options.headers }, ...options
+	});
+	const treeElement = async id => (await (await handleWbolApi(new Request("http://localhost/wbol"), session)).json())
+		.children.find(child => child.uuid === id);
+	try {
+		session.roles = ["developer"];
+		assert.equal((await handleWbolApi(request(), session)).status, 403);
+		assert.equal(await readFile(path, "utf8"), source);
+		session.roles = ["developer", "leaddeveloper"];
+		assert.equal((await handleWbolApi(new Request("http://localhost/wbol/save"), session)).status, 405);
+		assert.equal((await handleWbolApi(request({ headers: { "Content-Type": "application/json", Origin: "http://other.example" } }), session)).status, 403);
+		assert.equal((await treeElement(area.uuid)).unsaved, false);
+		assert.equal((await handleWbolApi(new Request(`http://localhost/wbol/${area.uuid}`, {
+			method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "First" })
+		}), session)).status, 200);
+		assert.equal((await treeElement(area.uuid)).unsaved, true);
+		assert.equal(messages.at(-1).method, "STW_TREE_CHANGED");
+		assert.equal((await handleWbolApi(request(), session)).status, 204);
+		assert.equal((await treeElement(area.uuid)).unsaved, false);
+		assert.equal(messages.at(-1).method, "STW_TREE_CHANGED");
+		assert.match(await readFile(path, "utf8"), /<!-- keep this comment -->/);
+		area.name.set("en", "Second");
+		session.roles = ["developer", "root"];
+		assert.equal((await treeElement(area.uuid)).unsaved, true);
+		assert.equal((await handleWbolApi(request(), session)).status, 204);
+		assert.equal((await treeElement(area.uuid)).unsaved, false);
+		assert.equal(WBOL(await readFile(path, "utf8")).children[0].name.en, "Second");
+
+		await writeFile(process.env.COMMON_WEBBASELET, `<webbaselet uuid="a-save-external"><name><text xml:lang="en" slug="external">External</text></name></webbaselet>`);
+		const external = new STWArea(WBOL(await readFile(process.env.COMMON_WEBBASELET, "utf8")));
+		external.parent = portal;
+		registerWebbaselet(external, "common");
+		portal.children.unshift(external);
+		assert.equal((await treeElement(external.uuid)).unsaved, false);
+		external.name.set("en", "Changed");
+		assert.equal((await treeElement(external.uuid)).unsaved, true);
+		assert.equal((await handleWbolApi(request(), session)).status, 409);
+		external.name.set("en", "External");
+		const externalPage = new STWPage({ uuid: "p-save-external", type: "Page" });
+		externalPage.parent = external;
+		external.children.push(externalPage);
+		assert.equal((await handleWbolApi(request(), session)).status, 409);
+		external.children.pop();
+		portal.children.splice(portal.children.indexOf(external), 1);
+		assert.equal((await handleWbolApi(request(), session)).status, 409);
+		portal.children.unshift(external);
+		external.description.set("en", "Pending");
+		const revision = captureRevision(external);
+		applyPersistentChanges(external, "en", { name: "Persisted" }, revision);
+		assert.equal((await handleWbolApi(request(), session)).status, 409);
+		external.description.delete("en");
+		assert.equal((await treeElement(external.uuid)).unsaved, false);
+		assert.equal((await handleWbolApi(request(), session)).status, 204);
+
+		const saved = await readFile(path, "utf8");
+		process.env.PORTAL_URL = "https://example.test/webbase.wbol";
+		assert.equal((await handleWbolApi(request(), session)).status, 409);
+		delete process.env.PORTAL_URL;
+		area.extra = { unsupported: true };
+		assert.equal((await treeElement(area.uuid)).unsaved, true);
+		assert.equal((await handleWbolApi(request(), session)).status, 500);
+		assert.equal((await treeElement(area.uuid)).unsaved, true);
+		assert.equal(await readFile(path, "utf8"), saved);
+		area.extra = undefined;
+		assert.equal((await treeElement(area.uuid)).unsaved, false);
+		assert.equal((await handleWbolApi(request(), session)).status, 204);
+		await writeFile(path, "external change");
+		assert.equal((await handleWbolApi(request(), session)).status, 409);
+		assert.equal(await readFile(path, "utf8"), "external change");
+	} finally {
+		disconnect();
+		if (previousWebbase === undefined) delete process.env.WEBBASE;
+		else process.env.WEBBASE = previousWebbase;
+		if (previousUrl === undefined) delete process.env.PORTAL_URL;
+		else process.env.PORTAL_URL = previousUrl;
+		if (previousCommon === undefined) delete process.env.COMMON_WEBBASELET;
+		else process.env.COMMON_WEBBASELET = previousCommon;
+		if (previousStudio === undefined) delete process.env.STUDIO_WEBBASELET;
+		else process.env.STUDIO_WEBBASELET = previousStudio;
+		if (previousDeployed === undefined) delete process.env.DEPLOYED;
+		else process.env.DEPLOYED = previousDeployed;
+		for (const id of ["w-save-fixture", "a-save-fixture", "a-save-external", "p-save-external"]) STWIndex.delete(id);
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("WBOL tree provides localized preview paths for portal, areas, and pages", async () => {
+	const portal = new STWPortal({ uuid: "preview-path-portal", langs: ["en", "it"] });
+	const area = new STWArea({ uuid: "preview-path-area", slug: { en: "area", it: "zona" }, visibility: { developer: true, seo: true } });
+	const page = new STWPage({ uuid: "preview-path-page", slug: { en: "page" } });
+	const content = new STWContent({ uuid: "preview-path-content", subtype: "Text" });
+	portal.children.push(area);
+	area.parent = portal;
+	area.children.push(page);
+	page.parent = area;
+	page.children.push(content);
+	content.parent = page;
+	try {
+		for (const role of ["developer", "seo"]) {
+			const session = { roles: [role], portal, placeholders: new Map([["@@stwlanguage", "it"], ["@@stwdefaultlanguage", "en"]]) };
+			const response = await handleWbolApi(new Request("http://localhost/wbol"), session);
+			assert.equal(response.status, 200);
+			const tree = await response.json();
+			assert.equal(tree.pathname, "/");
+			assert.equal(tree.children[0].pathname, "/zona");
+			assert.equal(tree.children[0].children[0].pathname, "/zona/page");
+			assert.equal("pathname" in tree.children[0].children[0].children[0], false);
+		}
+	} finally {
+		STWIndex.delete(portal.uuid);
+	}
+});
+
+test("Studio moves resolve visible sibling anchors, enforce descendant locks, and broadcast", async () => {
+	const portal = new STWPortal({ uuid: "move-portal", langs: ["en"] });
+	const area = new STWArea({ uuid: "move-area", visibility: { developer: true, seo: true } });
+	const page = new STWPage({ uuid: "move-page" });
+	const first = new STWContent({ uuid: "move-first", subtype: "Text" });
+	const hidden = new STWContent({ uuid: "move-hidden", subtype: "Text", visibility: { developer: false, seo: false } });
+	const last = new STWContent({ uuid: "move-last", subtype: "Text" });
+	const tabs = new STWTabs({ uuid: "move-tabs", subtype: "Tabs" });
+	const other = new STWArea({ uuid: "move-other", visibility: { developer: true } });
+	portal.children.push(area, other);
+	area.parent = other.parent = portal;
+	area.children.push(page);
+	page.parent = area;
+	page.children.push(first, hidden, last, tabs);
+	for (const item of page.children) item.parent = page;
+	const elements = [area, other, page, first, hidden, last, tabs];
+	elements.forEach(element => STWIndex.set(element.uuid, element));
+	const alice = { sessionId: "move-alice", user: "alice", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const bob = { sessionId: "move-bob", user: "bob", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const seo = { sessionId: "move-seo", user: "seo", roles: ["seo"], portal };
+	const guest = { sessionId: "move-guest", user: "guest", roles: ["guest"], portal };
+	const messages = [[], [], [], []];
+	const disconnect = [alice, bob, seo, guest].map((session, index) => registerStudioConnection({
+		readyState: 1,
+		send: (message, callback) => { messages[index].push(JSON.parse(message)); callback(); }
+	}, session));
+	const call = (session, path, method, body) => handleWbolApi(new Request(`http://localhost/wbol/${path}`, {
+		method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {})
+	}), session);
+	try {
+		assert.ok((await (await call(bob, `${first.uuid}/block`, "POST")).json()).token);
+		messages.forEach(items => { items.length = 0; });
+		assert.equal((await call(alice, `${page.uuid}/move`, "POST", { parentId: other.uuid })).status, 409);
+		assert.equal((await call(alice, page.uuid, "PATCH", { parentId: other.uuid })).status, 409);
+		assert.ok(messages.every(items => items.length === 0));
+		releaseSessionBlocks(bob);
+		messages.forEach(items => { items.length = 0; });
+		assert.equal((await call(alice, `${first.uuid}/move`, "POST", { parentId: page.uuid, afterId: last.uuid })).status, 200);
+		assert.deepEqual(page.children.map(item => item.uuid), [hidden.uuid, last.uuid, first.uuid, tabs.uuid]);
+		assert.deepEqual(messages.map(items => items.length), [1, 1, 1, 0]);
+		assert.deepEqual(messages[0][0], { method: "STW_TREE_CHANGED" });
+		messages.forEach(items => { items.length = 0; });
+		assert.equal((await call(alice, `${first.uuid}/move`, "POST", { parentId: page.uuid, beforeId: hidden.uuid })).status, 409);
+		assert.equal((await call(alice, `${first.uuid}/move`, "POST", { parentId: other.uuid, beforeId: last.uuid })).status, 409);
+		assert.equal((await call(alice, `${page.uuid}/move`, "POST", { parentId: page.uuid })).status, 400);
+		assert.equal((await call(alice, `${first.uuid}/move`, "POST", { parentId: page.uuid, beforeId: last.uuid, position: 0 })).status, 400);
+		assert.ok(messages.every(items => items.length === 0));
+		assert.equal((await call(alice, `${first.uuid}/move`, "POST", { parentId: page.uuid, beforeId: last.uuid })).status, 200);
+		assert.deepEqual(page.children.map(item => item.uuid), [hidden.uuid, first.uuid, last.uuid, tabs.uuid]);
+		messages.forEach(items => { items.length = 0; });
+		assert.equal((await call(alice, page.uuid, "PATCH", { parentId: other.uuid })).status, 200);
+		assert.equal(page.parent, other);
+		assert.deepEqual(messages.map(items => items.length), [1, 1, 1, 0]);
+		messages.forEach(items => { items.length = 0; });
+		assert.equal((await call(alice, `${first.uuid}/move`, "POST", { parentId: tabs.uuid })).status, 200);
+		assert.equal(first.parent, page);
+		assert.equal(tabs.options[0].ref, first.uuid);
+		assert.deepEqual(messages.map(items => items.length), [1, 1, 1, 0]);
+	} finally {
+		releaseSessionBlocks(bob);
+		disconnect.forEach(remove => remove());
+		elements.forEach(element => STWIndex.delete(element.uuid));
+	}
+});
+
+test("WBOL editor reservations prevent duplicates and protect edits across sessions", async () => {
 	const portal = new STWPortal({ uuid: "block-test-portal", langs: ["en"] });
 	const area = new STWArea({ uuid: "block-test-area", visibility: { developer: true, seo: true } });
 	const page = new STWPage({ uuid: "block-test-page" });
@@ -4110,9 +5036,9 @@ test("WBOL element blocks protect edits until every owner token is released", as
 	area.children.push(page);
 	STWIndex.set(area.uuid, area);
 	STWIndex.set(page.uuid, page);
-	const alice = { user: "alice", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
-	const bob = { user: "bob", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
-	const seo = { user: "seo", roles: ["seo"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const alice = { sessionId: "block-alice", user: "alice", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const bob = { sessionId: "block-bob", user: "bob", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const seo = { sessionId: "block-seo", user: "seo", roles: ["seo"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
 	const call = (session, path, method = "GET", body) => handleWbolApi(
 		new Request(`http://localhost/wbol/${path}`, {
 			method,
@@ -4122,26 +5048,50 @@ test("WBOL element blocks protect edits until every owner token is released", as
 	);
 	try {
 		const first = await (await call(alice, `${page.uuid}/block`, "POST")).json();
-		const second = await (await call(alice, `${page.uuid}/block`, "POST")).json();
+		const duplicate = await call({ ...alice }, `${page.uuid}/block`, "POST");
+		assert.equal(duplicate.status, 409);
+		assert.ok(first.focusId);
+		assert.equal((await duplicate.json()).focusId, first.focusId);
 		assert.equal(first.blocked, "alice");
+		assert.equal(first.readonly, false);
 		assert.ok(first.token);
-		assert.notEqual(first.token, second.token);
-		assert.deepEqual(await (await call(bob, `${page.uuid}/block`, "POST")).json(), { blocked: "alice", token: null });
+		const otherElement = await (await call(alice, `${area.uuid}/block`, "POST")).json();
+		assert.equal(otherElement.readonly, false);
+		assert.equal((await call(alice, `${area.uuid}/block?token=${otherElement.token}`, "DELETE")).status, 204);
+		const readonly = await (await call(bob, `${page.uuid}/block`, "POST")).json();
+		assert.equal(readonly.blocked, "alice");
+		assert.equal(readonly.readonly, true);
+		assert.ok(readonly.token);
+		assert.notEqual(readonly.focusId, first.focusId);
+		assert.equal((await call(bob, `${page.uuid}/block`, "POST")).status, 409);
 		assert.equal((await (await call(seo, page.uuid)).json()).blocked, "alice");
 		assert.equal((await call(bob, page.uuid, "PATCH", { name: "Blocked" })).status, 409);
 		assert.equal((await call(bob, area.uuid, "DELETE")).status, 409);
 		assert.equal((await call(bob, `${page.uuid}/block?token=${first.token}`, "DELETE")).status, 404);
-		assert.equal((await call(alice, `${page.uuid}/block?token=${first.token}`, "DELETE")).status, 204);
-		assert.equal(page.blocked, "alice");
 		assert.equal((await call(alice, page.uuid, "PATCH", { name: "Allowed" })).status, 200);
-		assert.equal((await call(alice, `${page.uuid}/block?token=${second.token}`, "DELETE")).status, 204);
+		assert.equal((await call(alice, `${page.uuid}/block?token=${first.token}`, "DELETE")).status, 204);
 		assert.equal(page.blocked, "");
+		assert.equal((await call(bob, `${page.uuid}/block`, "POST")).status, 409);
+		assert.equal((await call(bob, page.uuid, "PATCH", { name: "Still read-only" })).status, 409);
+		assert.equal((await call(bob, `${page.uuid}/block?token=${readonly.token}`, "DELETE")).status, 204);
+		const reopened = await (await call(bob, `${page.uuid}/block`, "POST")).json();
+		assert.equal(reopened.readonly, false);
+		assert.notEqual(reopened.focusId, readonly.focusId);
+		assert.equal((await call(bob, `${page.uuid}/block?token=${reopened.token}`, "DELETE")).status, 204);
 		assert.equal((await call(bob, page.uuid, "PATCH", { name: "Released" })).status, 200);
 		const seoBlock = await (await call(seo, `${page.uuid}/block`, "POST")).json();
 		assert.equal(seoBlock.blocked, "seo");
 		assert.ok(seoBlock.token);
+		assert.equal((await (await call(bob, `${page.uuid}/block`, "POST")).json()).readonly, true);
+		releaseSessionBlocks(bob);
+		const afterCleanup = await (await call(bob, `${page.uuid}/block`, "POST")).json();
+		assert.equal(afterCleanup.readonly, true);
+		assert.equal((await call(bob, `${page.uuid}/block?token=${afterCleanup.token}`, "DELETE")).status, 204);
 		assert.equal((await call(seo, `${page.uuid}/block?token=${seoBlock.token}`, "DELETE")).status, 204);
 	} finally {
+		releaseSessionBlocks(alice);
+		releaseSessionBlocks(bob);
+		releaseSessionBlocks(seo);
 		STWIndex.delete(page.uuid);
 		STWIndex.delete(area.uuid);
 		STWIndex.delete(portal.uuid);
@@ -4173,11 +5123,10 @@ test("SEO users can edit only locale-sensitive metadata on SEO-visible elements"
 	});
 	portal.children.push(content, hidden);
 	content.parent = portal;
-	content.blocked = "editor";
 	hidden.parent = portal;
 	STWIndex.set(seoId, content);
 	STWIndex.set(hiddenId, hidden);
-	const session = { user: "editor", roles: ["seo"], placeholders: new Map([["@@stwlanguage", "en"]]), portal };
+	const session = { sessionId: "seo-editor-session", user: "editor", roles: ["seo"], placeholders: new Map([["@@stwlanguage", "en"]]), portal };
 	const call = (path, method = "GET", body) => handleWbolApi(
 		new Request(`http://localhost/wbol/${path}`, {
 			method,
@@ -4187,6 +5136,7 @@ test("SEO users can edit only locale-sensitive metadata on SEO-visible elements"
 		session
 	);
 	try {
+		assert.ok((await (await call(`${seoId}/block`, "POST")).json()).token);
 		const treeResponse = await call("");
 		assert.equal(treeResponse.status, 200);
 		const tree = await treeResponse.json();
@@ -4239,6 +5189,7 @@ test("SEO users can edit only locale-sensitive metadata on SEO-visible elements"
 		response = await call(seoId, "DELETE");
 		assert.equal(response.status, 403);
 	} finally {
+		releaseSessionBlocks(session);
 		STWIndex.delete(seoId);
 		STWIndex.delete(hiddenId);
 		STWIndex.delete(portalId);
@@ -4262,7 +5213,7 @@ test("deployed project webbaselets are visible as specified and protected from e
 	registerWebbaselet(common, "common");
 	registerWebbaselet(studio, "studio");
 	for (const element of [common, studio, commonTabs, studioPage]) STWIndex.set(element.uuid, element);
-	const session = { roles: ["developer", "leaddeveloper"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const session = { sessionId: "deployed-editor", user: "developer", roles: ["developer", "leaddeveloper"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
 	const call = (path, method = "GET", body) => handleWbolApi(new Request(`http://localhost/wbol/${path}`, {
 		method,
 		headers: { "Content-Type": "application/json" },
@@ -4277,6 +5228,11 @@ test("deployed project webbaselets are visible as specified and protected from e
 		const commonResponse = await call(commonTabs.uuid);
 		assert.equal(commonResponse.status, 200);
 		assert.equal((await commonResponse.json()).readonly, "true");
+		const protectedEditor = await (await call(`${commonTabs.uuid}/block`, "POST")).json();
+		assert.equal(protectedEditor.readonly, true);
+		assert.ok(protectedEditor.token);
+		assert.equal((await call(`${commonTabs.uuid}/block`, "POST")).status, 409);
+		assert.equal((await call(`${commonTabs.uuid}/block?token=${protectedEditor.token}`, "DELETE")).status, 204);
 		assert.equal((await call(commonTabs.uuid, "PATCH", { name: "Changed" })).status, 403);
 		assert.equal((await call(studioPage.uuid, "DELETE")).status, 403);
 		assert.equal((await call("", "POST", { parentId: common.uuid, element: { type: "Page" } })).status, 403);
@@ -4285,6 +5241,10 @@ test("deployed project webbaselets are visible as specified and protected from e
 		assert.throws(() => captureRevision(commonTabs), /read-only/);
 		assert.throws(() => applyPersistentChanges(commonTabs, "en", { name: "Changed" }, {}), /read-only/);
 		commonTabs.visibility.set("test-managed-role", true);
+		assert.equal((await call("roles/test-managed-role", "PATCH", { role: "renamed" })).status, 403);
+		assert.equal((await call("roles/test-managed-role", "DELETE")).status, 403);
+		commonTabs.visibility.delete("test-managed-role");
+		commonTabs.options.push({ name: new Map(), ref: "", parameters: "", visibility: { "test-managed-role": true } });
 		assert.equal((await call("roles/test-managed-role", "PATCH", { role: "renamed" })).status, 403);
 		assert.equal((await call("roles/test-managed-role", "DELETE")).status, 403);
 		process.env.DEPLOYED = "false";
@@ -4296,6 +5256,7 @@ test("deployed project webbaselets are visible as specified and protected from e
 		delete process.env.DEPLOYED;
 		assert.equal((await call(commonTabs.uuid, "PATCH", { name: "Denied" })).status, 403);
 	} finally {
+		releaseSessionBlocks(session);
 		if (oldDeployed === undefined) delete process.env.DEPLOYED;
 		else process.env.DEPLOYED = oldDeployed;
 		for (const element of [portal, common, studio, commonTabs, studioPage]) STWIndex.delete(element.uuid);
@@ -4307,6 +5268,7 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 	const previousUsersPath = process.env.USERS;
 	const directory = await mkdtemp(join(tmpdir(), "webspinner-role-assignment-"));
 	const element = new STWContent({ uuid: `role-test-${Date.now()}`, subtype: "Text" });
+	element.options = [{ visibility: { editors: false }, options: [{ visibility: { editors: true } }] }];
 	STWIndex.set(element.uuid, element);
 	try {
 		process.env.ROLES = join(directory, "roles.json");
@@ -4354,9 +5316,13 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 		assert.equal((await request("roles/developer", "DELETE", undefined, ["leaddeveloper"])).status, 409);
 		assert.equal((await request("roles/editors", "PATCH", { role: "writers" }, ["leaddeveloper"])).status, 200);
 		assert.equal(element.visibility.get("writers"), true);
+		assert.deepEqual(element.options[0].visibility, { writers: false });
+		assert.deepEqual(element.options[0].options[0].visibility, { writers: true });
 		assert.equal((await STWSecurity.listUsers()).find((user) => user.user === "editor").roles, "writers");
 		assert.equal((await request("roles/writers", "DELETE", undefined, ["leaddeveloper"])).status, 204);
 		assert.equal(element.visibility.has("writers"), false);
+		assert.deepEqual(element.options[0].visibility, {});
+		assert.deepEqual(element.options[0].options[0].visibility, {});
 		assert.equal((await STWSecurity.listUsers()).find((user) => user.user === "editor").roles, "");
 		assert.equal((await request("roles", "POST", { role: "root-managed" }, ["root"])).status, 201);
 		assert.equal((await request("roles/root-managed", "DELETE", undefined, ["root"])).status, 204);

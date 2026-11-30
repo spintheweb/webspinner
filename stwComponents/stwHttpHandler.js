@@ -19,6 +19,7 @@ import { secureResponse } from "./stwResponse.js";
 import { envGet } from "./stwConfig.js";
 import { actionRouter } from "./stwActions.js";
 import { handleWbolApi } from "./stwWBOLApi.js";
+import { handleStudioFiles } from "./stwStudioFiles.js";
 import { verifyAction } from "./stwActionToken.js";
 
 async function handleHttp(request, session, sessionId, rotateSession) {
@@ -50,6 +51,7 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 		});
 	}
 
+	if (pathname === "/wbol/studio-files") return await handleStudioFiles(request, session);
 	if (pathname === "/wbol" || pathname.startsWith("/wbol/")) {
 		return await handleWbolApi(request, session);
 	}
@@ -63,6 +65,8 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 			response = await serveFile(request, `./public${pathname}`);
 		else if (element?.type === "Page" || element?.type === "Area" || element?.type === "Portal")
 			response = await element.serve(request, session);
+		else if (typeof element?.serveResource === "function")
+			response = await element.serveResource(request, session);
 		else if (api) {
 			try {
 				response = await api.serve(request, session, element === api ? undefined : element);

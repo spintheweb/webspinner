@@ -11,8 +11,9 @@
  * @license Apache-2.0
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
-import { STWContent } from "../stwElements/stwContent.js";
+import { STWContent, loadOptions, optionIsVisible } from "../stwElements/stwContent.js";
 import { localizedValue } from "../stwComponents/stwLocalization.js";
+import { WBPL } from "../stwComponents/stwWBPL.js";
 import { newId } from "../stwComponents/stwIds.js";
 
 class STWAccordion extends STWContent {
@@ -21,10 +22,7 @@ class STWAccordion extends STWContent {
 
 	constructor(content) {
 		super(content);
-		if (content.options)
-			content.options.forEach((option) => {
-				this.options.push({ name: new Map(Object.entries(option.name || {})), ref: option.ref || "", parameters: option.parameters || "" });
-			});
+		this.options = loadOptions(content.options || []);
 	}
 
 	toLocalizedJSON(session) {
@@ -37,15 +35,16 @@ class STWAccordion extends STWContent {
 		};
 	}
 
-	async render(_req, session) {
+	async render(_req, session, _records, placeholders = session.placeholders) {
 		let body = "";
 		const search = new URL(_req.url).search;
-		this.options.forEach((option, i) => {
+		this.options.forEach((option) => {
+			if (!optionIsVisible(option, session, true)) return;
 			const element = session.portal.find(session, option.ref || "");
 			if (element instanceof STWContent && (element.isVisible(session) & 1)) {
-				const name = localizedValue(option.name, session) || (element ? element.localize(session, "name") : option.ref);
+				const name = WBPL(localizedValue(option.name, session) || element.localize(session, "name") || option.ref, placeholders);
 				const contentSearch = option.parameters ? `${search}${search ? "&" : "?"}${option.parameters.replace(/^[?&]/, "")}` : search;
-				body += `<dt data-ref="${element.uuid}"><i class="fa-light fa-angle-${i > 0 ? "right" : "down"}"></i>${name}</dt><dd><article id="${newId("c")}" href="${option.ref}${contentSearch}"><i class="fa-light fa-loader fa-spin stwLoading"></i></article></dd>`;
+				body += `<dt data-ref="${element.uuid}"><i class="fa-light fa-angle-${body ? "right" : "down"}"></i>${name}</dt><dd><article id="${newId("c")}" href="${option.ref}${contentSearch}"><i class="fa-light fa-loader fa-spin stwLoading"></i></article></dd>`;
 			}
 		});
 		if (body === "")

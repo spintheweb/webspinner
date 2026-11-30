@@ -24,6 +24,23 @@ import { secureResponse } from "../stwComponents/stwResponse.js";
 import { debugLog } from "../stwComponents/stwConfig.js";
 import { localizedEntry, localizedValue } from "../stwComponents/stwLocalization.js";
 
+function loadOptions(options) {
+	return options.map(option => ({
+		name: new Map(Object.entries(option.name || {})),
+		ref: option.ref || "",
+		parameters: option.parameters || "",
+		visibility: { ...option.visibility },
+		...(Array.isArray(option.options) ? { options: loadOptions(option.options) } : {})
+	}));
+}
+
+function optionIsVisible(option, session, inherited) {
+	const visibility = option.visibility || {};
+	if (!Object.keys(visibility).length) return Boolean(inherited);
+	const matching = session.roles.filter(role => Object.hasOwn(visibility, role));
+	return matching.length ? matching.some(role => visibility[role]) : Boolean(inherited);
+}
+
 class STWContent extends STWElement {
 	#layoutErrors = new Map();
 	type;
@@ -49,7 +66,7 @@ class STWContent extends STWElement {
 		this.stateful = content.stateful || false;
 		this.contentType = content.contentType || "text/html; charset=utf-8";
 
-		if (!["Text", "ClientScript", "Shortcut"].includes(this.type) && content.layout) {
+		if (!["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"].includes(this.type) && content.layout) {
 			this.layout = new Map();
 			for (const [lang, wbll] of Object.entries(content.layout)) {
 				try {
@@ -124,7 +141,7 @@ class STWContent extends STWElement {
 			settings = (await layout.render(records.fields, placeholders, session)).settings;
 			if (settings.get("visible") === "false")
 				return secureResponse(null, { status: 204 });
-			HTML = await this.render(request, session, records, placeholders);
+			HTML = await this.render(request, session, records, placeholders, ref);
 			if (HTML?.includes("data-stw-action-token") && !/<form\b/i.test(HTML)) {
 				HTML = `<form id="stwFA${this.uuid}"><input type="hidden" name="stwOrigin" value="${this.uuid}"></form>${HTML}`;
 			}
@@ -170,7 +187,7 @@ class STWContent extends STWElement {
 
 	update(session, data) {
 		const layout = typeof data.layout === "string"
-			? ["Text", "ClientScript", "Shortcut"].includes(this.type) ? data.layout : new STWLayout(data.layout)
+			? ["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"].includes(this.type) ? data.layout : new STWLayout(data.layout)
 			: undefined;
 		super.update(session, data);
 		this.cssClass = data.cssClass ?? this.cssClass;
@@ -189,5 +206,7 @@ class STWContent extends STWElement {
 }
 
 export {
-	STWContent
+	STWContent,
+	loadOptions,
+	optionIsVisible
 };

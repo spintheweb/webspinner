@@ -1,3 +1,17 @@
+dialog[data-stw-modal-menu] {
+	font-size: smaller;
+	width: min(15rem, calc(100vw - 2rem));
+	min-width: 0;
+}
+
+dialog[data-stw-modal-menu]:focus {
+	outline: none;
+}
+
+dialog[data-stw-modal-menu] .stwMenus nav>menu {
+	flex-direction: column;
+}
+
 .stwMenus > section {
 	overflow: visible;
 }

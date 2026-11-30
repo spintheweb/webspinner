@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <webbase xmlns="https://spintheweb.org/schemas/wbol.xsd"
-    uuid="wDefaultWebbase00000001" mainpage="pDefaultHome00000000001" langs="en">
+    uuid="w14nTxiSlEw0rXF7tkAcoGp" mainpage="p3v4PDSuaxx3kgTbREPaWPu" langs="en">
   <name><text xml:lang="en" slug="home">Webspinner</text></name>
   <children>
-    <content uuid="cDefaultMenu00000000001" origin="wDefaultWebbase00000001" type="menus" section="header">
+    <content uuid="c3snkC4PLkCrU45lGly8z0O" origin="w14nTxiSlEw0rXF7tkAcoGp" type="menus" section="header">
       <name><text xml:lang="en" slug="menu">Menu</text></name>
       <visibility><role id="guest" visibility="true" /><role id="user" visibility="true" /></visibility>
       <options>
@@ -11,19 +11,19 @@
         <option ref="/stwc/users" />
       </options>
     </content>
-    <content uuid="cDefaultLogin0000000001" ref="c2hvVEcjC57XCDxmovj54PD" origin="wDefaultWebbase00000001" type="shortcut" section="leftPanel">
+    <content uuid="c5YDx8tsm6DKd6OGl5BPSG4" ref="c5NFNrQaPOxr4yZ4Po3oMwV" origin="w14nTxiSlEw0rXF7tkAcoGp" type="shortcut" section="leftPanel">
       <name><text xml:lang="en" slug="log-on">Log on</text></name>
       <visibility><role id="guest" visibility="true" /></visibility>
     </content>
-    <content uuid="cDefaultLogout000000001" ref="c3gJOg8rVapMR0eiVIizt6c" origin="wDefaultWebbase00000001" type="shortcut" section="leftPanel">
+    <content uuid="c0ttDghAkuzPatFd1pVuvVH" ref="c3E8j7GKWTKU1z92E74cWfk" origin="w14nTxiSlEw0rXF7tkAcoGp" type="shortcut" section="leftPanel">
       <name><text xml:lang="en" slug="log-off">Log off</text></name>
       <visibility><role id="user" visibility="true" /></visibility>
     </content>
-    <page uuid="pDefaultHome00000000001" origin="wDefaultWebbase00000001">
+    <page uuid="p3v4PDSuaxx3kgTbREPaWPu" origin="w14nTxiSlEw0rXF7tkAcoGp">
       <name><text xml:lang="en" slug="home">Home</text></name>
       <visibility><role id="guest" visibility="true" /></visibility>
       <children>
-        <content uuid="cDefaultWelcome0000001" origin="wDefaultWebbase00000001" type="text" section="main">
+        <content uuid="c16s1hmj81ZI7HMO4nd6pAd" origin="w14nTxiSlEw0rXF7tkAcoGp" type="text" section="main">
           <name><text xml:lang="en" slug="welcome">Welcome</text></name>
           <visibility><role id="guest" visibility="true" /></visibility>
           <layout><text xml:lang="en"><![CDATA[

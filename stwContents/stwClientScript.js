@@ -1,13 +1,7 @@
 /**
- * @fileoverview Defines the client-script content element.
+ * Browser script and stylesheet contents.
  *
- * Provides the content subtype for returning client-side script payloads to
- * the browser.
- *
- * @author Giancarlo
- * @version 1.0.0
  * @module stwClientScript
- * @note Copilot-assisted
  * @license Apache-2.0
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
@@ -15,29 +9,54 @@ import { STWContent } from "../stwElements/stwContent.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
 import { localizedValue } from "../stwComponents/stwLocalization.js";
 
-class STWScript extends STWContent {
-	icon = "code";
-	serve(_request, _session) {
-		if (!(this.isVisible(_session) & 1))
-			return new Promise((resolve) => resolve(secureResponse(null, { status: 204 })));
+class STWClientResource extends STWContent {
+	resourceType;
+	resourceTag;
 
-		const data = {
+	serveResource(_request, session) {
+		if (!(this.isVisible(session) & 1)) return secureResponse("Forbidden", { status: 403 });
+		const body = localizedValue(this.layout, session);
+		if (typeof body !== "string") return secureResponse("Resource not found", { status: 404 });
+		return secureResponse(body, {
+			headers: {
+				"Content-Type": this.resourceType,
+				"Cache-Control": "private, no-store",
+				"X-Content-Type-Options": "nosniff"
+			}
+		});
+	}
+
+	async serve(_request, session, ref) {
+		if (!(this.isVisible(session) & 1) || (ref && !(ref.isVisible(session) & 1)))
+			return secureResponse(null, { status: 204 });
+		const url = encodeURI(this.pathname(session));
+		const resource = this.resourceTag === "script"
+			? `<script src="${url}"></script>`
+			: `<link rel="stylesheet" href="${url}">`;
+		return secureResponse(JSON.stringify({
 			method: "PUT",
 			id: this.uuid,
-			section: this.section,
-			sequence: this.sequence,
-			body: localizedValue(this.layout, _session)
-		};
-		
-		return new Promise((resolve) => {
-			const response = secureResponse(`<script>${JSON.stringify(data)}<\/script>`);
-			resolve(response);
-		});
+			section: (ref || this).section,
+			sequence: (ref || this).sequence,
+			body: `<article id="${this.uuid}" data-sequence="${this.sequence}">${resource}</article>`
+		}), { headers: { "Content-Type": "application/json" } });
 	}
 }
 
-registerElement("Script", STWScript);
+class STWScript extends STWClientResource {
+	icon = "code";
+	resourceType = "text/javascript; charset=utf-8";
+	resourceTag = "script";
+}
 
-export {
-	STWScript
-};
+class STWStyle extends STWClientResource {
+	icon = "palette";
+	resourceType = "text/css; charset=utf-8";
+	resourceTag = "style";
+}
+
+registerElement("Script", STWScript);
+registerElement("Clientside", STWScript);
+registerElement("Style", STWStyle);
+
+export { STWScript, STWStyle };

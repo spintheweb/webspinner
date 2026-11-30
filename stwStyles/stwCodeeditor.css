@@ -3,6 +3,45 @@
 	min-height: 10rem;
 }
 
+.stwCodeeditor.ace_dark .ace_search {
+	background-color: #282a2e;
+	color: #c5c8c6;
+	border-color: #4d5054;
+}
+
+.stwCodeeditor.ace_dark .ace_search_field,
+.stwCodeeditor.ace_dark .ace_searchbtn {
+	background-color: #1d1f21;
+	color: #c5c8c6;
+	border-color: #4d5054;
+}
+
+.stwCodeeditor.ace_dark .ace_searchbtn:hover {
+	background-color: #373b41;
+}
+
+.stwCodeeditor.ace_dark .ace_searchbtn:disabled {
+	background: none;
+}
+
+.stwCodeeditor.ace_dark .ace_searchbtn_close {
+	filter: invert(1);
+}
+
+.stwCodeeditor.ace_dark .ace_button {
+	color: #c5c8c6;
+	border-color: #4d5054;
+}
+
+.stwCodeeditor.ace_dark .ace_button:hover,
+.stwCodeeditor.ace_dark .ace_button:active {
+	background-color: #373b41;
+}
+
+.stwCodeeditor.ace_dark .ace_button.checked {
+	border-color: #3399ff;
+}
+
 .stwWysiwyg {
 	width: 100%;
 	min-height: 10rem;

@@ -20,8 +20,9 @@
 
 .stwHTabs>div {
 	display: flex;
-	flex: 1 1 0;
+	flex: 0 0 auto;
 	min-width: 0;
+	overflow-x: auto;
 }
 
 .stwVTabs>div {
@@ -31,17 +32,34 @@
 	min-height: 0;
 }
 
-.stwTabs dt[data-ref] {
-	display: inline-block;
+:is(.stwHTabs, .stwVTabs) > div > dt[data-ref] {
+	display: inline-flex;
+	align-items: center;
+	box-sizing: border-box;
+	flex: 0 0 auto;
+	gap: 0.4rem;
+	max-width: 12rem;
+	overflow: hidden;
 	padding: var(--padding-reduced) calc(2 * var(--padding));
 	cursor: pointer;
+}
+
+:is(.stwHTabs, .stwVTabs) > div > dt[data-ref] > .stwTabLabel {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+:is(.stwHTabs, .stwVTabs) > div > dt[data-ref] > :not(.stwTabLabel) {
+	flex: none;
 }
 
 .stwTabs dt i.fa-2x {
 	padding: 0.5rem 0;
 }
 
-.stwTabs dt[data-ref]:hover {
+:is(.stwHTabs, .stwVTabs) > div > dt[data-ref]:hover {
 	background-color: var(--special-hover);
 }
 

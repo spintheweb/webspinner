@@ -1,25 +1,20 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd"
-	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-	xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd ../public/schemas/wbol.xsd
-							  https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd"
-	uuid="wGGpiW7IjjrFqapqVuZopW"
-	mainpage="pGGpiXMKLBB9JzXmwCV1IY" langs="en it fr de nl">
+<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd ../public/schemas/wbol.xsd          https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd" uuid="w4xSP56cYx8n53DB5oxNXXH" mainpage="p6Tni4MpBg99guTteYwaZGj" langs="en it fr de nl">
 	<visibility>
-		<role id="root" />
-		<role id="administrator" />
-		<role id="guest" />
-		<role id="user" />
-		<role id="developer" />
-		<role id="leaddeveloper" />
-		<role id="seo" />
+		<role id="root"/>
+		<role id="administrator"/>
+		<role id="guest"/>
+		<role id="user"/>
+		<role id="developer"/>
+		<role id="leaddeveloper"/>
+		<role id="seo"/>
 	</visibility>
 	<name>
 		<text xml:lang="en" slug="spin-the-web"><![CDATA[Spin the Web]]></text>
 	</name>
 	<children>
-		<content uuid="c4sHhyptkJDFXjfOgnM0lRD" origin="wGGpiW7IjjrFqapqVuZopW" type="menus"
-			section="header" sequence="1">
+	
+	<webbaselet uuid="a5SgchgDWf1i2qYfrfoON4h" src="https://spintheweb.org/webbaselets/bpms.wbol"/><content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="1">
 			<name>
 				<text xml:lang="en" slug="menus"><![CDATA[Menus]]></text>
 			</name>
@@ -27,30 +22,28 @@
 				<text xml:lang="en"><![CDATA[\s('xvertical')]]></text>
 			</layout>
 			<visibility>
-				<role id="guest" visibility="true" />
-				<role id="user" visibility="true" />
+				<role id="guest" visibility="true"/>
+				<role id="user" visibility="true"/>
 			</visibility>
 			<options>
-				<option ref="/home"></option>
+				<option ref="/home"/>
 				<option>
 					<text xml:lang="en"><![CDATA[Data]]></text>
 					<options>
-						<option ref="/sales"></option>
-						<option ref="/customers"></option>
+						<option ref="/sales"/>
+						<option ref="/customers"/>
 					</options>
 				</option>
 				<option ref="/quality">
 					<text xml:lang="en"><![CDATA[Quality]]></text>
 				</option>
-				<option ref="/stwc/users"></option>
-				<option ref="/stwc/mail"></option>
-				<option ref="/stwc/configuration"></option>
-				<option></option>
-				<option ref="c3gJOg8rVapMR0eiVIizt6c" />
+				<option ref="/stwc/users"/>
+				<option ref="/stwc/mail"/>
+				<option ref="/stwc/configuration"/>
+				<option/>
+				<option ref="c3E8j7GKWTKU1z92E74cWfk"/>
 			</options>
-		</content>
-		<content uuid="c7be7AxZl4EpUSHsMrRVMPD" origin="wGGpiW7IjjrFqapqVuZopW" type="breadcrumbs"
-			section="header" sequence="2">
+		</content><content uuid="c5frCCWxZlrOqrWFI3Mb0wd" origin="w4xSP56cYx8n53DB5oxNXXH" type="breadcrumbs" section="header" sequence="2">
 			<name>
 				<text xml:lang="en" slug="breadcrumbs"><![CDATA[Breadcrumbs]]></text>
 			</name>
@@ -58,48 +51,47 @@
 				<text xml:lang="en"><![CDATA[\s('header='<i class="fa-light fa-sidebar" onclick="toggleSidebar(event)"></i>' footer='<i class="fa-light fa-sidebar-flip" onclick="toggleSidebar(event)"></i>'')]]></text>
 			</layout>
 			<visibility>
-				<role id="guest" visibility="true" />
-				<role id="user" visibility="true" />
+				<role id="guest" visibility="true"/>
+				<role id="user" visibility="true"/>
 			</visibility>
-		</content>
-		<content uuid="c8PW7Ll3WxQGzFYtKAyojK" origin="wGGpiW7IjjrFqapqVuZopW" type="languages"
-			section="footer" sequence="1">
+		</content><content uuid="c71FTIWQJ1oO1U7tbtJi1Gj" origin="w4xSP56cYx8n53DB5oxNXXH" type="languages" section="footer" sequence="1">
 			<name>
 				<text xml:lang="en" slug="languages"><![CDATA[Languages]]></text>
 			</name>
 			<visibility>
-				<role id="guest" visibility="true" />
-				<role id="user" visibility="true" />
+				<role id="guest" visibility="true"/>
+				<role id="user" visibility="true"/>
 			</visibility>
-		</content>
-		<content uuid="c7be7AxZl4EpUSHsMrsVMPD" ref="c2hvVEcjC57XCDxmovj54PD"
-			origin="wGGpiW7IjjrFqapqVuZopW" type="shortcut"
-			section="leftPanel" sequence="0">
+		</content><content uuid="c41xAVd7rioAazCQC5MV97s" ref="c5NFNrQaPOxr4yZ4Po3oMwV" origin="w4xSP56cYx8n53DB5oxNXXH" type="shortcut" section="leftPanel" sequence="0">
 			<name>
 				<text xml:lang="en" slug="log-on"><![CDATA[Log on]]></text>
 			</name>
 			<visibility>
-				<role id="guest" visibility="true" />
-				<role id="root" visibility="true" />
+				<role id="guest" visibility="true"/>
+				<role id="root" visibility="true"/>
 			</visibility>
-		</content>
-		<area uuid="aQuality000000000000001" origin="wGGpiW7IjjrFqapqVuZopW"
-			mainpage="pQualityProcesses0000001">
+		</content><area uuid="a47tXeNOmP2wM11l88YdWco" origin="w4xSP56cYx8n53DB5oxNXXH" mainpage="p34LnCIbs7sXTmCjdkaLn34">
 			<name>
 				<text xml:lang="en" slug="quality"><![CDATA[Quality]]></text>
 			</name>
 			<visibility>
-				<role id="guest" visibility="true" />
-				<role id="user" visibility="true" />
+				<role id="guest" visibility="true"/>
+				<role id="user" visibility="true"/>
 			</visibility>
 			<children>
-				<page uuid="pQualityProcesses0000001" origin="wGGpiW7IjjrFqapqVuZopW">
+
+				
+			<page uuid="p34LnCIbs7sXTmCjdkaLn34" origin="w4xSP56cYx8n53DB5oxNXXH">
 					<name>
 						<text xml:lang="en" slug="processes"><![CDATA[Processes]]></text>
 					</name>
 					<children>
-						<content uuid="cQualityProcessList00001" origin="wGGpiW7IjjrFqapqVuZopW"
-							type="table" section="main" sequence="1">
+
+
+						
+						
+						
+					<content uuid="c6PzFvE6F87FCIdpeSnHHNs" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="1">
 							<name>
 								<text xml:lang="en" slug="process-list"><![CDATA[Processes]]></text>
 							</name>
@@ -112,9 +104,7 @@
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('caption="Processes"')l('Process')a('@@path')f]]></text>
 							</layout>
-						</content>
-						<content uuid="cQualityDocumentBPMN0001" origin="wGGpiW7IjjrFqapqVuZopW"
-							type="bpmn" section="modal">
+						</content><content uuid="c3AyEO7cupojCu0rIFWnYE1" origin="w4xSP56cYx8n53DB5oxNXXH" type="bpmn" section="modal">
 							<name>
 								<text xml:lang="en" slug="document-control"><![CDATA[Document control]]></text>
 							</name>
@@ -124,9 +114,7 @@
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('field="diagram" mode="view" caption="Document control"')]]></text>
 							</layout>
-						</content>
-						<content uuid="cQualityCorrectiveBPMN01" origin="wGGpiW7IjjrFqapqVuZopW"
-							type="bpmn" section="modal">
+						</content><content uuid="c4LJseOCnFZD9WpZ9f9ZShR" origin="w4xSP56cYx8n53DB5oxNXXH" type="bpmn" section="modal">
 							<name>
 								<text xml:lang="en" slug="corrective-action"><![CDATA[Corrective action]]></text>
 							</name>
@@ -136,18 +124,19 @@
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('field="diagram" mode="view" caption="Corrective action"')]]></text>
 							</layout>
-						</content>
-					</children>
-				</page>
-			</children>
-		</area>
-		<page uuid="pGGpiXMKLdB9JzXAwCV1IY" origin="wGGpiW7IjjrFqapqVuZopW">
+						</content></children>
+				</page></children>
+		</area><page uuid="p6v9TviSz2iiLu9StaJrhVk" origin="w4xSP56cYx8n53DB5oxNXXH">
 			<name>
 				<text xml:lang="en" slug="customers"><![CDATA[Customers]]></text>
 			</name>
 			<children>
-				<content uuid="c4sHhyqzM0UjizY20C0N9LP" origin="wGGpiW7IjjrFqapqVuZopW" type="form"
-					section="main" sequence="1">
+
+
+				
+				
+				
+			<content uuid="c0EAHTAygretbafjT2yR9Nt" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1">
 					<name>
 						<text xml:lang="en" slug="search"><![CDATA[Search]]></text>
 					</name>
@@ -155,11 +144,9 @@
 						<text xml:lang="en"><![CDATA[e('search;txt;@txt')b('/customers;stwsearch')\a('style="margin-right:0.5rem" ')b(';stwreset')]]></text>
 					</layout>
 					<visibility>
-						<role id="guest" visibility="true" />
+						<role id="guest" visibility="true"/>
 					</visibility>
-				</content>
-				<content uuid="cGGpiZrNdTKE2Zvi7KQF20" origin="wGGpiW7IjjrFqapqVuZopW" type="table"
-					section="main" sequence="2">
+				</content><content uuid="c0Q2e9ncOHRr62VJWIKcZgb" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="2">
 					<name>
 						<text xml:lang="en" slug="list"><![CDATA[Customers]]></text>
 					</name>
@@ -168,11 +155,9 @@
 						<text xml:lang="en"><![CDATA[\s('caption="Customers" rows="3" nodata="<span>No customer name found that includes <b>@txt</b></span>" ')l('Name;1')a('/customers/customer')pfl('Contact last name;')el('Contact name;;sum')flfb(';stwsearch')]]></text>
 					</layout>
 					<visibility>
-						<role id="guest" visibility="true" />
+						<role id="guest" visibility="true"/>
 					</visibility>
-				</content>
-				<content uuid="cGGpiZrNdTKE3Zvi7KQF20" origin="wGGpiW7IjjrFqapqVuZopW" type="form"
-					section="main" sequence="3">
+				</content><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="3">
 					<name>
 						<text xml:lang="en" slug="customer"><![CDATA[Customer]]></text>
 					</name>
@@ -184,40 +169,45 @@
 							l\tf]]></text>
 					</layout>
 					<visibility>
-						<role id="guest" visibility="true" />
+						<role id="guest" visibility="true"/>
 					</visibility>
-				</content>
-			</children>
+				</content></children>
 			<visibility>
-				<role id="guest" visibility="true" />
-				<role id="user" visibility="true" />
+				<role id="guest" visibility="true"/>
+				<role id="user" visibility="true"/>
 			</visibility>
-		</page>
-		<page uuid="pGGpiXMKLBB9JzXmwCV1IY" origin="wGGpiW7IjjrFqapqVuZopW">
+		</page><page uuid="p6Tni4MpBg99guTteYwaZGj" origin="w4xSP56cYx8n53DB5oxNXXH">
 			<name>
 				<text xml:lang="en" slug="home"><![CDATA[Home]]></text>
 			</name>
 			<children>
-				<content uuid="c4sHhypzM0UjizY20BICPrH" origin="wGGpiW7IjjrFqapqVuZopW" type="tabs"
-					section="main" sequence="10">
+
+
+				
+				
+				
+				
+				
+				
+				
+			<content uuid="c1UKLh5iK31b0KZgD021ihb" origin="w4xSP56cYx8n53DB5oxNXXH" type="tabs" section="main" sequence="10">
 					<name>
 						<text xml:lang="en" slug="tabs"><![CDATA[Tabs]]></text>
 					</name>
 					<layout>
-						<text xml:lang="en"><![CDATA[]]></text>
+						<text xml:lang="en"/>
 					</layout>
 					<visibility>
-						<role id="guest" visibility="true" />
+						<role id="guest" visibility="true"/>
 					</visibility>
 					<options>
-						<option ref="c3YCLoAbUczj9NNvlOFO081">
+						<option ref="c4cD4V7unAZJo9aUXtrZRoH">
 							<text xml:lang="en"><![CDATA[./public]]></text>
 						</option>
-						<option ref="c3YCLoAbUczjbaXTHruz8Yx" />
-						<option ref="c4sHhypzM1UjizY20C0N9LP" />
+						<option ref="c3QP4t1VSYuUVVPqPw8VP6i"/>
+						<option ref="c2FlKThOqDljDumlKLymxTO"/>
 					</options>
-				</content>
-				<content uuid="c4sHhypzM1UjizY20C0N9LP" origin="wGGpiW7IjjrFqapqVuZopW" type="geomap">
+				</content><content uuid="c2FlKThOqDljDumlKLymxTO" origin="w4xSP56cYx8n53DB5oxNXXH" type="geomap">
 					<name>
 						<text xml:lang="en" slug="map"><![CDATA[Map]]></text>
 					</name>
@@ -231,9 +221,7 @@
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('key="latlng"')f\rf]]></text>
 					</layout>
-				</content>
-				<content uuid="c4sHhypzM0UjizY20C0N9LP" origin="wGGpiW7IjjrFqapqVuZopW" type="form"
-					section="main" sequence="11">
+				</content><content uuid="c23Q5atfrmGUQQC1HSG00OL" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="11">
 					<name>
 						<text xml:lang="en" slug="code-editor"><![CDATA[Code Editor]]></text>
 					</name>
@@ -241,11 +229,9 @@
 						<text xml:lang="en"><![CDATA[\s('caption="Code Editor"')m('javascript;note;Hello World!')\rb(';stwsubmit')p('fufi;what')q('.')t('Submit')]]></text>
 					</layout>
 					<visibility>
-						<role id="guest" visibility="true" />
+						<role id="guest" visibility="true"/>
 					</visibility>
-				</content>
-				<content uuid="c3wlBbkAmqeXp1h6wE8T6FS" origin="wGGpiW7IjjrFqapqVuZopW" type="chart"
-					section="leftPanel" sequence="12">
+				</content><content uuid="c3wlBbkAmqeXp1h6wE8T6FS" origin="w4xSP56cYx8n53DB5oxNXXH" type="chart" section="leftPanel" sequence="12">
 					<name>
 						<text xml:lang="en" slug="line-chart"><![CDATA[Line Chart]]></text>
 					</name>
@@ -260,9 +246,7 @@
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('mode="line" caption="Line Chart"')x('0.0000;Time;sec')y('0.00;Distance;km')y('0.00;Speed;km/h')z('0.0;Power;HP')]]></text>
 					</layout>
-				</content>
-				<content uuid="c4sHhypzNzBJ7LpOv3ROBvX" origin="wGGpiW7IjjrFqapqVuZopW" type="text"
-					section="main" sequence="9">
+				</content><content uuid="c4hAEQ3NyDQ3uKTQER5coDQ" origin="w4xSP56cYx8n53DB5oxNXXH" type="text" section="main" sequence="9">
 					<name>
 						<text xml:lang="en" slug="explain"><![CDATA[Explain]]></text>
 					</name>
@@ -271,11 +255,9 @@
 						<text xml:lang="it"><![CDATA[<h2>Benvenuti nei Laboratori di Spin the Web</h2><h3>Che cos'è WBOL (Webbase Ontology Language)?</h3><spn>Mentre <strong>HTML (HyperText Markup Language)</strong> descrive la struttura e il contenuto di una singola pagina web ed è interpretato e visualizzato dai <i>browser lato client</i>, <strong>WBOL (Webbase Ontology Language)</strong> descrive l'architettura, la composizione e la funzione di un intero portale web ed è interpretato e visualizzato dai <i>webspinner lato server</i>.</span>]]></text>
 					</layout>
 					<visibility>
-						<role id="guest" visibility="true" />
+						<role id="guest" visibility="true"/>
 					</visibility>
-				</content>
-				<content uuid="c5B17joaUJGDnbYu9ft7xlH" origin="wGGpiW7IjjrFqapqVuZopW" type="calendar"
-					section="leftPanel" sequence="1">
+				</content><content uuid="c5B17joaUJGDnbYu9ft7xlH" origin="w4xSP56cYx8n53DB5oxNXXH" type="calendar" section="leftPanel" sequence="1">
 					<name>
 						<text xml:lang="en" slug="calendar"><![CDATA[Calendar]]></text>
 					</name>
@@ -284,11 +266,9 @@
 						<text xml:lang="en"><![CDATA[\s('key="date"')]]></text>
 					</layout>
 					<visibility>
-						<role id="guest" visibility="true" />
+						<role id="guest" visibility="true"/>
 					</visibility>
-				</content>
-				<content uuid="c6LiTD27dGS77UhsHoIsoLQ" origin="wGGpiW7IjjrFqapqVuZopW" type="keypad"
-					section="leftPanel" sequence="2">
+				</content><content uuid="c6LiTD27dGS77UhsHoIsoLQ" origin="w4xSP56cYx8n53DB5oxNXXH" type="keypad" section="leftPanel" sequence="2">
 					<name>
 						<text xml:lang="en" slug="keypad"><![CDATA[Keypad]]></text>
 					</name>
@@ -296,22 +276,23 @@
 						<text xml:lang="en"><![CDATA[\s('mode="123\n456\n789\n0.{TAB}"')]]></text>
 					</layout>
 					<visibility>
-						<role id="guest" visibility="true" />
-						<role id="developer" visibility="true" />
+						<role id="guest" visibility="true"/>
+						<role id="developer" visibility="true"/>
 					</visibility>
-				</content>
-			</children>
-		</page>
-		<page uuid="p76qSPuePylfg88klSQBx5r" origin="wGGpiW7IjjrFqapqVuZopW">
+				</content></children>
+		</page><page uuid="p1A2qniQRLBnJMB0nkXiuse" origin="w4xSP56cYx8n53DB5oxNXXH">
 			<name>
 				<text xml:lang="en" slug="sales"><![CDATA[Sales]]></text>
 			</name>
 			<visibility>
-				<role id="guest" visibility="true" />
+				<role id="guest" visibility="true"/>
 			</visibility>
 			<children>
-				<content uuid="c5pFgYiS4cfdHZyTCNV3Wdi" origin="wGGpiW7IjjrFqapqVuZopW" type="table"
-					section="rightPanel" sequence="1">
+				
+				
+				
+				
+			<content uuid="c0d6N4cxrymgBbbkYl8MjcW" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="rightPanel" sequence="1">
 					<name>
 						<text xml:lang="en" slug="offices"><![CDATA[Offices]]></text>
 					</name>
@@ -323,11 +304,9 @@
 						<text xml:lang="en"><![CDATA[\s('caption="Offices" key="officeId" footer="This is a footer" header="This is a header" collapsible')]]></text>
 					</layout>
 					<visibility>
-						<role id="guest" visibility="true" />
+						<role id="guest" visibility="true"/>
 					</visibility>
-				</content>
-				<content uuid="c3YCLoAbUczj9NNvlOFO081" origin="wGGpiW7IjjrFqapqVuZopW" type="table"
-					sequence="1">
+				</content><content uuid="c4cD4V7unAZJo9aUXtrZRoH" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" sequence="1">
 					<name>
 						<text xml:lang="en" slug="files"><![CDATA[Files]]></text>
 					</name>
@@ -336,9 +315,7 @@ const fs = require("node:fs");
 console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
     .map(entry => ({ name: entry.name, type: entry.isDirectory() ? "directory" : "file" }))));
 ]]></query>
-				</content>
-				<content uuid="c3YCLoAbUczjbaXTHruz8Yx" origin="wGGpiW7IjjrFqapqVuZopW" type="list"
-					sequence="5">
+				</content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i" origin="w4xSP56cYx8n53DB5oxNXXH" type="list" sequence="5">
 					<name>
 						<text xml:lang="en" slug="objects"><![CDATA[Objects]]></text>
 					</name>
@@ -347,11 +324,9 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 						<text xml:lang="en"><![CDATA[\s('rownumber="False" closable header="This data comes from the API: https://api.restful-api.dev/objects"')]]></text>
 					</layout>
 					<visibility>
-						<role id="guest" visibility="true" />
+						<role id="guest" visibility="true"/>
 					</visibility>
-				</content>
-				<content uuid="c7mIXOTljyDnSgsnYFNOqrh" origin="wGGpiW7IjjrFqapqVuZopW" type="table"
-					section="main" sequence="1">
+				</content><content uuid="c7vXbGLD0BU8csgY8SgO6aF" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="1">
 					<name>
 						<text xml:lang="en" slug="employees"><![CDATA[Employees]]></text>
 					</name>
@@ -365,20 +340,17 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 								lf
 								l('Title;3')f]]></text>
 					</layout>
-				</content>
-			</children>
-		</page>
-		<page uuid="p3ACYHuY1IOe1UCmBuXClNc" origin="ayfpEhe2ISsKb9NiVLcw5y">
+				</content></children>
+		</page><page uuid="p3WuDJeW9w92fR5KEf56f1D" origin="w4xSP56cYx8n53DB5oxNXXH">
 			<name>
 				<text xml:lang="en" slug="page"><![CDATA[Page]]></text>
 			</name>
 			<visibility>
-				<role id="guest" visibility="true" />
+				<role id="guest" visibility="true"/>
 			</visibility>
 			<children>
-				<content uuid="cno61aDt5dXpvK93DcE96l" origin="wGGpiW7IjjrFqapqVuZopW"
-					type="tree"
-					section="main" sequence="10">
+				
+			<content uuid="c3WV2hvixxUueoyhZTHRTgk" origin="w4xSP56cYx8n53DB5oxNXXH" type="tree" section="main" sequence="10">
 					<name>
 						<text xml:lang="en" slug="db-schema"><![CDATA[DB Schema]]></text>
 					</name>
@@ -419,11 +391,8 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 						<text xml:lang="en"><![CDATA[\s('caption="DB Schema" key="PATH"')]]></text>
 					</layout>
 					<visibility>
-						<role id="guest" visibility="false" />
+						<role id="guest" visibility="false"/>
 					</visibility>
-				</content>
-
-			</children>
-		</page>
-	</children>
+				</content></children>
+		</page></children>
 </webbase>

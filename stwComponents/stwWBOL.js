@@ -15,6 +15,8 @@
 import { readFileSync } from "node:fs";
 import { DOMParser } from "@xmldom/xmldom";
 
+const WBOL_SOURCE = Symbol("wbolSource");
+
 function WBOL(source) {
 	if (!source.trimStart().startsWith("<")) source = readFileSync(source, "utf8");
 
@@ -35,11 +37,13 @@ function WBOL(source) {
 
 	if (!root) throw new Error("WBOL: document has no root element");
 	
+	let result;
 	switch (localName(root)) {
 		case "webbase":
-			return WBOLFragment(root);
 		case "webbaselet":
-			return WBOLFragment(root);
+			result = WBOLFragment(root);
+			Object.defineProperty(result, WBOL_SOURCE, { value: root });
+			return result;
 		default:
 			throw new Error(`WBOL: unsupported root element ${localName(root)}`);
 	}
@@ -50,6 +54,9 @@ function WBOLFragment(element) {
 	const name = localName(element);
 	if (!["webbase", "webbaselet", "area", "page", "content", "shortcut"].includes(name))
 		throw new Error(`WBOL: unsupported element ${name}`);
+	if (name === "webbaselet" && element.parentNode?.nodeType === 1 && element.hasAttribute("src")) {
+		return { type: "LinkedWebbaselet", uuid: element.getAttribute("uuid"), src: element.getAttribute("src") };
+	}
 	obj.type = name.charAt(0).toUpperCase() + name.slice(1);
 	for (let i = 0; i < element.attributes.length; i++) {
 		const attribute = element.attributes.item(i);
@@ -75,6 +82,8 @@ function WBOLFragment(element) {
 			case "description":
 				obj[localName(child)] = parseText(child);
 				break;
+			case "documentation":
+				break;
 			case "connectors":
 				obj.connectors = {};
 				childElements(child).filter((connector) => localName(connector) === "connector").forEach((connector) => {
@@ -93,13 +102,7 @@ function WBOLFragment(element) {
 			case "roles":
 			case "visibilities":
 			case "visibility":
-				obj.visibility = {};
-				childElements(child).filter((role) => localName(role) === "role").forEach((role) => {
-					if (name === "webbase")
-						obj.visibility[role.getAttribute("id")] = role.getAttribute("id") === "root";
-					else if (role.getAttribute("visibility") === "true" || role.getAttribute("visibility") === "false")
-						obj.visibility[role.getAttribute("id")] = role.getAttribute("visibility") === "true";
-				});
+				obj.visibility = parseVisibility(child, name === "webbase");
 				break;
 			case "children":
 				obj.children = [];
@@ -133,10 +136,22 @@ function parseOptions(wbol) {
 			name: parseText(option),
 			ref: option.getAttribute("ref") ?? void 0,
 			parameters: option.getAttribute("parameters") ?? void 0,
+			visibility: parseVisibility(childElements(option).find(child => localName(child) === "visibility")),
 			options: parseOptions(childElements(option).find((options) => localName(options) === "options") ?? null)
 		});
 	});
 	return obj;
+}
+
+function parseVisibility(element, webbase = false) {
+	const visibility = {};
+	if (!element) return visibility;
+	childElements(element).filter(role => localName(role) === "role").forEach(role => {
+		const value = role.getAttribute("visibility");
+		if (webbase) visibility[role.getAttribute("id")] = role.getAttribute("id") === "root";
+		else if (value === "true" || value === "false") visibility[role.getAttribute("id")] = value === "true";
+	});
+	return visibility;
 }
 
 function innerText(wbol) {
@@ -174,5 +189,5 @@ function localName(element) {
 }
 
 export {
-	WBOL
+	WBOL, WBOL_SOURCE
 };

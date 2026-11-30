@@ -10,7 +10,7 @@ import { existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSy
 import { dirname, join, resolve } from "node:path";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { envGet } from "./stwConfig.js";
-import { isProtectedWebbaselet } from "./stwWebbaselets.js";
+import { isProtectedWebbaselet, markWebbaseletPersisted } from "./stwWebbaselets.js";
 import { WBOL } from "./stwWBOL.js";
 import { normalizeSlug, serializeSTWElement, STWElement } from "../stwElements/stwElement.js";
 import { STWContent } from "../stwElements/stwContent.js";
@@ -76,7 +76,7 @@ function definitionValue(definition, field, locale) {
 }
 
 function captureRevision(element) {
-	if (isProtectedWebbaselet(element)) throw new Error("Deployed webbaselets are read-only");
+	if (isProtectedWebbaselet(element)) throw new Error("Webbaselet is read-only");
 	const source = sourceFor(element.uuid);
 	return {
 		path: source.path,
@@ -132,7 +132,7 @@ function writeLocalized(document, node, field, locale, value) {
 }
 
 function applyPersistentChanges(element, locale, changes, revision) {
-	if (isProtectedWebbaselet(element)) throw new Error("Deployed webbaselets are read-only");
+	if (isProtectedWebbaselet(element)) throw new Error("Webbaselet is read-only");
 	const shadow = validateChanges(element, locale, changes);
 	const source = sourceFor(element.uuid);
 	if (source.path !== revision.path || hash(source.source) !== revision.sourceHash ||
@@ -175,6 +175,7 @@ function applyPersistentChanges(element, locale, changes, revision) {
 		else element[field] = shadow[field];
 	}
 	element.modified = Date.now();
+	markWebbaseletPersisted(element, locale, changes);
 }
 
 export { applyPersistentChanges, AssistantConflictError, captureRevision, validateChanges };

@@ -10,26 +10,55 @@ function registerStudioConnection(socket, session) {
 	return () => connections.delete(connection);
 }
 
-function broadcastElementBlock(element) {
+function canReadElement(session, element) {
+	return canDevelopElement(session, element) ||
+		(element instanceof STWPortal && session.roles.includes("developer") &&
+			(session.roles.includes("leaddeveloper") || session.roles.includes("root"))) ||
+		(session.roles.includes("seo") && Boolean(element.isVisible(session, "seo") & 1));
+}
+
+function send(socket, message) {
+	try {
+		socket.send(JSON.stringify(message), error => {
+			if (error) console.error("Could not broadcast Studio event:", error);
+		});
+	} catch (error) {
+		console.error("Could not broadcast Studio event:", error);
+	}
+}
+
+function broadcastElementBlock(element, ownerSessionId) {
+	for (const { socket, session } of connections) {
+		if (socket.readyState !== WebSocket.OPEN || !canReadElement(session, element)) continue;
+		send(socket, {
+			method: "STW_BLOCK", id: element.uuid, blocked: Boolean(element.blocked),
+			own: Boolean(element.blocked) && Boolean(ownerSessionId) &&
+				ownerSessionId === session.sessionId && element.blocked === session.user
+		});
+	}
+}
+
+function broadcastElementDeletion(element) {
+	const elements = [];
+	const collect = current => {
+		elements.push(current);
+		current.children.forEach(collect);
+	};
+	collect(element);
 	for (const { socket, session } of connections) {
 		if (socket.readyState !== WebSocket.OPEN) continue;
-		const canRead = canDevelopElement(session, element) ||
-			(element instanceof STWPortal && session.roles.includes("developer") &&
-				(session.roles.includes("leaddeveloper") || session.roles.includes("root"))) ||
-			(session.roles.includes("seo") && Boolean(element.isVisible(session, "seo") & 1));
-		if (!canRead) continue;
-		const message = JSON.stringify({
-			method: "STW_BLOCK", id: element.uuid, blocked: Boolean(element.blocked),
-			own: Boolean(element.blocked) && element.blocked === session.user
-		});
-		try {
-			socket.send(message, error => {
-				if (error) console.error("Could not broadcast Studio block:", error);
-			});
-		} catch (error) {
-			console.error("Could not broadcast Studio block:", error);
+		const ids = elements.filter(item => canReadElement(session, item)).map(item => item.uuid);
+		if (ids.length) send(socket, { method: "STW_DELETED", ids });
+	}
+}
+
+function broadcastStudioTreeChange() {
+	for (const { socket, session } of connections) {
+		if (socket.readyState === WebSocket.OPEN &&
+			session.roles.some(role => role === "developer" || role === "seo")) {
+			send(socket, { method: "STW_TREE_CHANGED" });
 		}
 	}
 }
 
-export { registerStudioConnection, broadcastElementBlock };
+export { registerStudioConnection, broadcastElementBlock, broadcastElementDeletion, broadcastStudioTreeChange };

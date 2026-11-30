@@ -31,19 +31,7 @@
 			<xs:selector xpath="." />
 			<xs:field xpath="@mainpage" />
 		</xs:keyref>
-		<xs:keyref name="areaMainpageRef" refer="pageUuids">
-			<xs:selector xpath=".//wbol:area | .//wbol:webbaselet" />
-			<xs:field xpath="@mainpage" />
-		</xs:keyref>
-		<xs:keyref name="optionTargetRef" refer="navigableUuids">
-			<xs:annotation>
-				<xs:documentation>Every option target must resolve to a uuid in scope (webbase, area,
-					webbaselet, page, or content). Type-specific rules (menu vs tabs/accordion) are
-					semantic constraints and should be enforced by runtime logic or XSD 1.1 assertions.</xs:documentation>
-			</xs:annotation>
-			<xs:selector xpath=".//wbol:content/wbol:options/wbol:option" />
-			<xs:field xpath="@target" />
-		</xs:keyref>
+		<!-- Area mainpages and option references may point outside this file. -->
 		<!-- Keys and keyrefs for roles: the webbase's own visibility element is the role registry -->
 		<xs:key name="portalRoleIds">
 			<xs:selector xpath="wbol:visibility/wbol:role" />
@@ -72,23 +60,7 @@
 			<xs:selector xpath=". | .//wbol:area | .//wbol:webbaselet | .//wbol:page | .//wbol:content" />
 			<xs:field xpath="@uuid" />
 		</xs:key>
-		<xs:keyref name="webbaseletMainpageRef" refer="pageUuidsInWebbaselet">
-			<xs:selector xpath="." />
-			<xs:field xpath="@mainpage" />
-		</xs:keyref>
-		<xs:keyref name="areaMainpageRefInWebbaselet" refer="pageUuidsInWebbaselet">
-			<xs:selector xpath=". | .//wbol:area | .//wbol:webbaselet" />
-			<xs:field xpath="@mainpage" />
-		</xs:keyref>
-		<xs:keyref name="optionTargetRefInWebbaselet" refer="navigableUuidsInWebbaselet">
-			<xs:annotation>
-				<xs:documentation>Every option target in a webbaselet must resolve to a uuid in the same
-					webbaselet scope. Type-specific rules are semantic constraints and should be enforced
-					by runtime logic or XSD 1.1 assertions.</xs:documentation>
-			</xs:annotation>
-			<xs:selector xpath=".//wbol:content/wbol:options/wbol:option" />
-			<xs:field xpath="@target" />
-		</xs:keyref>
+		<!-- References may resolve outside this webbaselet in its destination webbase. -->
 	</xs:element>
 
 	<xs:complexType name="WebbaseType">
@@ -216,6 +188,7 @@
 			<xs:enumeration value="map" />
 			<xs:enumeration value="serverside" />
 			<xs:enumeration value="clientside" />
+			<xs:enumeration value="style" />
 			<xs:enumeration value="shortcut" />
 		</xs:restriction>
 	</xs:simpleType>
@@ -265,7 +238,10 @@
 		<xs:sequence>
 			<xs:choice maxOccurs="unbounded">
 				<xs:element name="area" type="AreaType" />
-				<xs:element name="webbaselet" type="NestedWebbaseletType" />
+				<xs:element name="webbaselet">
+					<xs:alternative test="@src" type="LinkedWebbaseletType" />
+					<xs:alternative type="NestedWebbaseletType" />
+				</xs:element>
 				<xs:element name="page" type="PageType" />
 				<xs:element name="content" type="ContentType" />
 			</xs:choice>
@@ -290,6 +266,10 @@
 					<xs:sequence>
 						<xs:choice maxOccurs="unbounded">
 							<xs:element name="area" type="AreaType" />
+							<xs:element name="webbaselet">
+								<xs:alternative test="@src" type="LinkedWebbaseletType" />
+								<xs:alternative type="NestedWebbaseletType" />
+							</xs:element>
 							<xs:element name="page" type="PageType" />
 							<xs:element name="content" type="ContentType" />
 						</xs:choice>
@@ -305,9 +285,15 @@
 		<xs:attribute name="sequence" type="xs:decimal" use="optional" />
 	</xs:complexType>
 
+	<xs:complexType name="LinkedWebbaseletType">
+		<xs:attribute name="uuid" type="AreaUuidType" use="required" />
+		<xs:attribute name="src" type="xs:anyURI" use="required" />
+	</xs:complexType>
+
 	<xs:complexType name="NestedWebbaseletType">
 		<xs:all>
 			<xs:element name="name" type="NameType" />
+			<xs:element name="description" type="DescriptionType" minOccurs="0" />
 			<xs:element name="visibility" type="VisibilityType" minOccurs="0" />
 			<xs:element name="documentation" type="DocumentationType" minOccurs="0" />
 			<xs:element name="children" minOccurs="0">
@@ -315,7 +301,10 @@
 					<xs:sequence>
 						<xs:choice maxOccurs="unbounded">
 							<xs:element name="area" type="AreaType" />
-							<xs:element name="webbaselet" type="NestedWebbaseletType" />
+							<xs:element name="webbaselet">
+								<xs:alternative test="@src" type="LinkedWebbaseletType" />
+								<xs:alternative type="NestedWebbaseletType" />
+							</xs:element>
 							<xs:element name="page" type="PageType" />
 							<xs:element name="content" type="ContentType" />
 						</xs:choice>
@@ -336,6 +325,7 @@
 	<xs:complexType name="WebbaseletType">
 		<xs:all>
 			<xs:element name="name" type="NameType" />
+			<xs:element name="description" type="DescriptionType" minOccurs="0" />
 			<xs:element name="visibility" type="VisibilityType" minOccurs="0" />
 			<xs:element name="documentation" type="DocumentationType" minOccurs="0" />
 			<xs:element name="children" minOccurs="0">
@@ -343,7 +333,10 @@
 					<xs:sequence>
 						<xs:choice maxOccurs="unbounded">
 							<xs:element name="area" type="AreaType" />
-							<xs:element name="webbaselet" type="NestedWebbaseletType" />
+							<xs:element name="webbaselet">
+								<xs:alternative test="@src" type="LinkedWebbaseletType" />
+								<xs:alternative type="NestedWebbaseletType" />
+							</xs:element>
 							<xs:element name="page" type="PageType" />
 							<xs:element name="content" type="ContentType" />
 						</xs:choice>
@@ -475,6 +468,7 @@
 		</xs:annotation>
 		<xs:sequence>
 			<xs:element name="text" type="LocalizedTextType" minOccurs="0" maxOccurs="unbounded" />
+			<xs:element name="visibility" type="VisibilityType" minOccurs="0" maxOccurs="1" />
 			<xs:element name="options" type="OptionsType" minOccurs="0" maxOccurs="1" />
 		</xs:sequence>
 		<xs:attribute name="ref" type="OptionRefType" use="optional" />

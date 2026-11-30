@@ -14,6 +14,50 @@
 let stwWS;
 let stwCanStudio = false;
 const stwIsEmbedded = window.self !== window.top;
+const stwStudioReturnUrlKey = "stwStudioReturnUrl";
+const stwPendingStudioBlocks = new Map();
+const stwPendingStudioDeletions = new Set();
+let stwPendingStudioTreeChange = false;
+let stwStudioReady;
+
+function _isStudioPage() {
+	return /^\/stws(?:\/|$)/.test(window.location.pathname);
+}
+
+function _isStudioUrl(url) {
+	return url.origin === window.location.origin && /^\/stws(?:\/|$)/.test(url.pathname);
+}
+
+function _stwStudioReturnUrl() {
+	const destination = sessionStorage.getItem(stwStudioReturnUrlKey);
+	if (!destination) return null;
+	const url = new URL(destination, window.location.origin);
+	return url.origin === window.location.origin && !_isStudioUrl(url) ? url.href : null;
+}
+
+function _stwStudioFrame() {
+	return window.stwStudioPreviewFrame?.isConnected
+		? window.stwStudioPreviewFrame
+		: document.getElementById("stwStudioPreview");
+}
+
+function _disableStudio() {
+	const wasEnabled = _isStudioPage();
+	let destination = window.stwStudioPreviewUrl || _stwStudioReturnUrl() || window.location.href;
+	const preview = _stwStudioFrame();
+	if (wasEnabled && preview?.contentWindow) {
+		try {
+			const previewUrl = new URL(preview.contentWindow.location.href);
+			if (previewUrl.origin === window.location.origin) destination = previewUrl.href;
+		} catch (error) {
+			if (!(error instanceof DOMException && error.name === "SecurityError")) throw error;
+		}
+	}
+	if (wasEnabled) {
+		sessionStorage.removeItem(stwStudioReturnUrlKey);
+		window.location.assign(destination);
+	}
+}
 
 document.addEventListener("submit", async (event) => {
 	const form = event.target;
@@ -78,6 +122,10 @@ document.addEventListener("submit", async (event) => {
 			request.body = formData;
 		}
 		const response = await fetch(url, request);
+		if (response.status === 403) {
+			console.warn("Action was denied.");
+			return;
+		}
 		if (!response.ok) {
 			const message = await response.text();
 			throw new Error(message || `Action failed (${response.status})`);
@@ -109,6 +157,82 @@ function setup() {
 	});
 	_stwObserveEditorRemoval();
 	document.body.querySelectorAll("textarea[data-stw-editor]").forEach(_stwInitializeEditor);
+}
+
+function stwMenuPosition(event) {
+	const target = event.currentTarget;
+	if (!target?.getBoundingClientRect) throw new TypeError("A menu trigger is required");
+	const rect = target.getBoundingClientRect();
+	let x = event.detail ? event.clientX : rect.right;
+	let y = event.detail ? event.clientY : rect.bottom;
+	let view = target.ownerDocument.defaultView;
+	while (view !== view.top) {
+		const frame = view.frameElement;
+		if (!frame) throw new Error("Cannot locate the menu trigger's frame");
+		const bounds = frame.getBoundingClientRect();
+		const scaleX = bounds.width / frame.offsetWidth;
+		const scaleY = bounds.height / frame.offsetHeight;
+		x = bounds.left + (x + frame.clientLeft) * scaleX;
+		y = bounds.top + (y + frame.clientTop) * scaleY;
+		view = frame.ownerDocument.defaultView;
+	}
+	if (!Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError("Invalid menu trigger position");
+	return { x, y };
+}
+
+function stwOpenModalMenu(resource, position, search = window.location.search) {
+	if (typeof resource !== "string" || !resource) throw new TypeError("A menu resource is required");
+	if (!Number.isFinite(position?.x) || !Number.isFinite(position?.y)) throw new TypeError("Invalid menu trigger position");
+	if (!stwWS || stwWS.readyState !== WebSocket.OPEN) throw new Error("The WebSocket connection is unavailable.");
+	stwWS.send(JSON.stringify({
+		method: "PATCH", resource, options: { placeholder: "", menuPosition: position }, search
+	}));
+}
+
+function _stwPositionModalMenu(dialog, position) {
+	if (!Number.isFinite(position?.x) || !Number.isFinite(position?.y)) {
+		console.error("Invalid modal menu position:", position);
+		return;
+	}
+	const view = dialog.ownerDocument.defaultView;
+	const rect = dialog.getBoundingClientRect();
+	const place = (coordinate, size, viewport) => {
+		const preferred = coordinate + 4;
+		const alternate = coordinate - size - 4;
+		const value = preferred + size <= viewport ? preferred : alternate;
+		return Math.max(0, Math.min(value, Math.max(0, viewport - size)));
+	};
+	Object.assign(dialog.style, {
+		position: "fixed", margin: "0",
+		left: `${place(position.x, rect.width, view.innerWidth)}px`,
+		top: `${place(position.y, rect.height, view.innerHeight)}px`,
+		right: "auto", bottom: "auto"
+	});
+}
+
+function _stwPrepareModalMenu(dialog) {
+	dialog.dataset.stwModalMenu = "true";
+	const outside = event => {
+		if (event.target !== dialog) return false;
+		const rect = dialog.getBoundingClientRect();
+		return event.clientX < rect.left || event.clientX > rect.right ||
+			event.clientY < rect.top || event.clientY > rect.bottom;
+	};
+	let startedOutside = false;
+	dialog.addEventListener("pointerdown", event => {
+		startedOutside = event.button === 0 && outside(event);
+	});
+	dialog.addEventListener("pointercancel", () => { startedOutside = false; });
+	dialog.addEventListener("click", event => {
+		const dismiss = event.detail > 0 && event.button === 0 && startedOutside && outside(event);
+		startedOutside = false;
+		if (dismiss) dialog.close();
+	});
+	dialog.addEventListener("keydown", event => {
+		if (event.key !== "Escape" || event.defaultPrevented) return;
+		event.preventDefault();
+		dialog.close();
+	});
 }
 
 function _stwMakeDialogDraggable(dialog) {
@@ -152,11 +276,12 @@ function _stwMakeDialogDraggable(dialog) {
 }
 
 function _newId(uuid, type = "x") {
+	if (typeof type !== "string" || !/^[a-z]$/i.test(type))
+		throw new TypeError("Identifier type must be a single letter");
 	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 	const hex = uuid.replace(/-/g, "");
 
 	let n = BigInt("0x" + hex);
-	if (n === 0n) return "0";
 	let out = "";
 	const base = 62n;
 	while (n > 0n) {
@@ -164,7 +289,7 @@ function _newId(uuid, type = "x") {
 		out = alphabet[rem] + out;
 		n = n / base;
 	}
-	return type + out;
+	return type + out.padStart(22, "0");
 }
 
 const stwTabIdKey = stwIsEmbedded ? "stwTabId:embedded" : "stwTabId";
@@ -212,16 +337,60 @@ function stwStartWebsocket() {
 		if (data.method === "AUTH") {
 			stwCanStudio = data.canStudio === true;
 			window.stwCurrentPageId = typeof data.pageId === "string" ? data.pageId : "";
-			if (stwIsEmbedded) return;
 			if (!stwCanStudio) {
-				if (_isStudioPage()) _disableStudio();
+				stwPendingStudioBlocks.clear();
+				stwPendingStudioDeletions.clear();
+				stwPendingStudioTreeChange = false;
+				if (!stwIsEmbedded && _isStudioPage()) _disableStudio();
 				return;
+			}
+			stwStudioReady ||= (async () => {
+				if (_isStudioPage()) await _stwLoadStyle("/stws/studio-style");
+				await _stwLoadScript("/stws/studio-script");
+			})().catch(error => {
+				stwCanStudio = false;
+				stwStudioReady = undefined;
+				console.error("Could not load Studio resources:", error);
+				window.alert("Could not load Studio resources.");
+			});
+			await stwStudioReady;
+			if (typeof _stwStudioElementsDeleted === "function" && stwPendingStudioDeletions.size) {
+				_stwStudioElementsDeleted([...stwPendingStudioDeletions]);
+				stwPendingStudioDeletions.clear();
+				stwPendingStudioTreeChange = false;
+			} else if (typeof _stwStudioTreeChanged === "function" && stwPendingStudioTreeChange) {
+				_stwStudioTreeChanged();
+				stwPendingStudioTreeChange = false;
+			}
+			if (typeof _stwStudioBlockChanged === "function") {
+				for (const block of stwPendingStudioBlocks.values()) _stwStudioBlockChanged(block);
+				stwPendingStudioBlocks.clear();
 			}
 			return;
 		}
 
+		if (stwStudioReady) await stwStudioReady;
+
+		if (data.method === "STW_TREE_CHANGED") {
+			if (typeof _stwStudioTreeChanged === "function") _stwStudioTreeChanged();
+			else stwPendingStudioTreeChange = true;
+			return;
+		}
+
+		if (data.method === "STW_DELETED") {
+			if (!Array.isArray(data.ids) || !data.ids.every(id => typeof id === "string")) {
+				console.error("Invalid Studio deletion event:", data);
+				return;
+			}
+			for (const id of data.ids) stwPendingStudioBlocks.delete(id);
+			if (typeof _stwStudioElementsDeleted === "function") _stwStudioElementsDeleted(data.ids);
+			else data.ids.forEach(id => stwPendingStudioDeletions.add(id));
+			return;
+		}
+
 		if (data.method === "STW_BLOCK") {
-			_stwStudioBlockChanged(data);
+			if (typeof _stwStudioBlockChanged === "function") _stwStudioBlockChanged(data);
+			else stwPendingStudioBlocks.set(data.id, data);
 			return;
 		}
 
@@ -232,10 +401,12 @@ function stwStartWebsocket() {
 					await _stwReleaseBlock(data.studioBlockToken);
 				} catch (error) {
 					console.error("Could not release the Studio block:", error);
-					window.alert(`Could not release the Studio block: ${error.message}`);
+					if (typeof _stwStudioReportError === "function") _stwStudioReportError(error);
+					else window.alert(`Could not release the Studio block: ${error.message}`);
 				}
 			}
-			window.alert("Could not open the Studio editor.");
+			if (data.visibilitySuppressed) console.warn("Studio editor content is not visible.");
+			else window.alert("Could not open the Studio editor.");
 			return;
 		}
 
@@ -273,10 +444,16 @@ function stwStartWebsocket() {
 				const topDocument = window.self !== window.top ? window.top.document : document;
 				topDocument.body.insertAdjacentHTML("afterbegin", `<dialog onclose="this.remove()">${data.body}</dialog>`);
 				const dialog = topDocument.querySelector("dialog");
+				if (dialog && data.section === "modal" && data.modalMenu === true)
+					_stwPrepareModalMenu(dialog);
 				if (data.section === "modal")
 					dialog?.showModal();
 				else
 					dialog?.show();
+				if (dialog && data.section === "modal" && data.modalMenu === true)
+					dialog.focus();
+				if (dialog && data.section === "modal" && data.menuPosition !== undefined)
+					_stwPositionModalMenu(dialog, data.menuPosition);
 				if (dialog) _stwMakeDialogDraggable(dialog);
 			} else {
 				let insertion = document.getElementById(data.section);

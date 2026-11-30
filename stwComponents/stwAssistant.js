@@ -11,6 +11,7 @@ import { handleWbolApi } from "./stwWBOLApi.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { applyPersistentChanges, captureRevision, validateChanges } from "./stwAssistantPersistence.js";
 import { canDevelopElement } from "./stwWebbaselets.js";
+import { broadcastStudioTreeChange } from "./stwStudioEvents.js";
 
 const proposalKey = "stwAssistantProposal";
 const historyKey = "stwAssistantHistory";
@@ -91,6 +92,7 @@ function apply(session) {
 	if (session.placeholders.get("@@stwlanguage") !== proposal.locale) 	throw new Error("Language changed; request a new proposal");
 		if (!session.portal.langs.includes(proposal.locale)) throw new Error("Language is no longer available");
 	applyPersistentChanges(element, proposal.locale, proposal.changes, proposal.revision);
+	broadcastStudioTreeChange();
 	session.states.delete(proposalKey);
 	const message = "Changes saved to the WBOL source and applied to the running Webbase. Reload the portal to refresh the preview.";
 	history(session).messages.push({ role: "assistant", content: message });

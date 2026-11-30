@@ -17,7 +17,7 @@ if (stwUsersUrl.searchParams.has("manageduser")) {
 }
 
 document.addEventListener("click", event => {
-	const edit = event.target.closest("#c7UserManagementRoles01 .stwTableEditRow");
+	const edit = event.target.closest("#c3mFHBX2v8swPhs2Vkrbd4D .stwTableEditRow");
 	edit?.closest("tr").querySelector(".stwTableRowActions button[hidden]")?.removeAttribute("hidden");
 });
 
@@ -31,6 +31,11 @@ async function stwUpdateManagedRoles(button) {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ roles })
 		});
+		if (response.status === 403) {
+			console.warn("Role update was denied.");
+			button.disabled = false;
+			return;
+		}
 		if (!response.ok) {
 			const result = await response.json();
 			throw new Error(result.error || "Unable to update roles.");
