@@ -268,16 +268,14 @@ class TextSymbol extends BaseSymbol {
 }
 class AnchorSymbol extends BaseSymbol {
 	url;
+	relativeUrl;
 	constructor(url, tagName = "a", runtime) {
 		super(url, tagName, runtime);
 		url = url || Field(runtime);
-		try {
-			this.url = new URL(url);
-		} catch {
-			this.url = new URL(url, `https://${runtime.Session.baseurl}`);
-		}
+		this.relativeUrl = !/^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/)/.test(url);
+		this.url = new URL(url, "https://stw.invalid");
 		this.text = url;
-		this.attrs.set("href", this.url.toString());
+		this.attrs.set("href", this.urlValue());
 	}
 	p(args, index, runtime) {
 		if (args === ".")
@@ -286,7 +284,7 @@ class AnchorSymbol extends BaseSymbol {
 		args = WBPL(args, runtime.Placeholders) || Field(runtime, ";");
 		const search = `${args};`.split(";");
 		this.url.searchParams.set(search[0] ?? "", search[1] ?? "");
-		this.attrs.set("href", this.url.toString());
+		this.attrs.set("href", this.urlValue());
 		return this;
 	}
 	q(args, index, runtime) {
@@ -300,10 +298,13 @@ class AnchorSymbol extends BaseSymbol {
 			const params = new URLSearchParams(qs);
 			for (const [k2, v2] of params.entries())
 				this.url.searchParams.set(k2, v2);
-			this.attrs.set("href", this.url.toString());
+			this.attrs.set("href", this.urlValue());
 		} catch {
 		}
 		return this;
+	}
+	urlValue() {
+		return this.relativeUrl ? `${this.url.pathname}${this.url.search}${this.url.hash}` : this.url.toString();
 	}
 	t(args, index, runtime) {
 		const symbol = WBLL.t(args, index, runtime);

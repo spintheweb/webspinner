@@ -59,6 +59,9 @@ With `DEPLOYED=false`, Node connector scripts run directly as Webspinner with it
 
 Responses are JSON, except successful webbase saves return 204. Account-role changes affect new authentications; existing sessions keep their current roles until re-authenticated. Webbase edits remain in memory until saved. Connector passwords may be supplied when creating or updating a connector, but are never returned by the connector API.
 - For TLS and reverse proxy, place this behind nginx/Traefik/Caddy.
+- Set `TRUST_PROXY=true` when a trusted reverse proxy terminates TLS and
+  overwrites `X-Forwarded-Proto`. Restrict direct access to Webspinner so
+  clients cannot supply that header themselves. The default is `false`.
 
 ## Mail connector setup
 
@@ -120,6 +123,9 @@ sudo bash deployment/release/server.sh
 The installer creates a PostgreSQL database and a `postgres` connector, and asks
 for an initial root password. Fresh installs set `ALLOW_DEV=true` and
 `ALLOW_ROOT=false`; enable root access in the installed `.env` if needed.
+Fresh native installations set `TRUST_PROXY=true` for the configured nginx
+proxy. Existing installations must set it in `.env` and restart Webspinner
+when nginx terminates TLS.
 The native Linux installer omits the `msnodesqlv8` addon, as does the standard
 Docker image. SQL Server username/password connections remain available;
 Windows integrated authentication requires a separately provisioned addon and

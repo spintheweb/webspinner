@@ -14,12 +14,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
+import { Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { newId } from "../stwComponents/stwIds.js";
-import { getCookies, runCommand, serveFile, setCookie } from "../stwComponents/stwNode.js";
+import { getCookies, runCommand, serveFile, setCookie, toRequest } from "../stwComponents/stwNode.js";
 import { WBOL } from "../stwComponents/stwWBOL.js";
 import { STWContent } from "../stwElements/stwContent.js";
 import { STWElement } from "../stwElements/stwElement.js";
@@ -2683,6 +2684,18 @@ test("runCommand captures output and exit status", async () => {
 	assert.equal(result.stderr, "");
 });
 
+test("WBLL links keep local paths on the current origin", async () => {
+	const placeholders = new Map([["@@stwlanguage", "en"], ["@@value", "a & b"], ["@@query_string", "page=2"]]);
+	const session = { placeholders, baseurl: "localhost", tz: "UTC" };
+	const render = async layout => (await new STWLayout(layout).render([], placeholders, session)).HTML;
+
+	assert.match(await render("a('/stwc/password-recovery')t('Recover')"), /href="\/stwc\/password-recovery"/);
+	assert.match(await render("a('/search?old=1#results')p('term;@@value')t('Search')"), /href="\/search\?old=1&amp;term=a\+%26\+b#results"/);
+	assert.match(await render("a('/search')q('.')t('Search')"), /href="\/search\?page=2"/);
+	assert.match(await render("A('https://example.org/path')t('External')"), /href="https:\/\/example\.org\/path"/);
+	assert.match(await render("a('//example.org/path')t('External')"), /href="https:\/\/example\.org\/path"/);
+});
+
 test("WBLL buttons carry signed server action metadata and method semantics", async () => {
 	const placeholders = new Map([["@@fid", "42"], ["@@stwlanguage", "en"]]);
 	const session = { sessionId: "layout-session", placeholders, baseurl: "localhost", tz: "UTC" };
@@ -3102,6 +3115,39 @@ test("GET action requests execute on the server and redirect with 303", async ()
 	}
 });
 
+test("trusted TLS proxy requests preserve the external origin for actions", async () => {
+	const id = `proxy-action-${Date.now()}`;
+	const content = new STWContent({ uuid: id, slug: { en: "action" } });
+	content.visibility.set("user", true);
+	STWIndex.set(id, content);
+	const session = {
+		sessionId: "proxy-search-session", portal: STWPortal.instance, roles: ["user"],
+		placeholders: new Map([["@@stwlanguage", "en"]]), sockets: new Map()
+	};
+	try {
+		const html = (await new STWLayout("b('.;stwsearch')").render([], session.placeholders, session, "", id)).HTML;
+		const token = /data-stw-action-token="([^"]+)"/.exec(html)?.[1];
+		assert.ok(token);
+		const query = new URLSearchParams({
+			stwAction: "stwsearch", stwActionToken: token, stwOrigin: id,
+			stwRedirect: "https://example.test/action", term: "widgets"
+		});
+		const incoming = {
+			url: `/action?${query}`, method: "GET",
+			headers: { host: "example.test", "x-forwarded-proto": "https" }
+		};
+		const request = toRequest(incoming, false, true);
+		assert.equal(new URL(request.url).protocol, "https:");
+		const response = await handleHttp(request, session, session.sessionId);
+		assert.equal(response.status, 303);
+		assert.equal(response.headers.get("location"), "https://example.test/action?term=widgets");
+		assert.equal(new URL(toRequest(incoming, false).url).protocol, "http:");
+		assert.throws(() => toRequest({ ...incoming, headers: { ...incoming.headers, "x-forwarded-proto": "https,http" } }, false, true), /Invalid X-Forwarded-Proto/);
+	} finally {
+		STWIndex.delete(id);
+	}
+});
+
 test("POST action requests execute and return a GET redirect", async () => {
 	const id = `logout-${Date.now()}`;
 	const content = new STWContent({ uuid: id, slug: { en: "logout" } });
@@ -3154,6 +3200,40 @@ test("POST action requests execute and return a GET redirect", async () => {
 			"@@stwloginname": "Guest",
 			"@@stwloginid": "-3"
 		});
+	} finally {
+		STWIndex.delete(id);
+	}
+});
+
+test("trusted TLS proxy accepts form actions and secures rotated cookies", async () => {
+	const id = `proxy-logout-${Date.now()}`;
+	const content = new STWContent({ uuid: id, slug: { en: "logout" } });
+	content.visibility.set("user", true);
+	STWIndex.set(id, content);
+	const session = {
+		sessionId: "proxy-logout", portal: STWPortal.instance, roles: ["user"],
+		user: "alice", name: "Alice", dev: true,
+		placeholders: new Map([["@@stwlanguage", "en"]]), sockets: new Map()
+	};
+	try {
+		const html = (await new STWLayout("b('/;stwlogoff')").render([], session.placeholders, session, "", id)).HTML;
+		const token = /data-stw-action-token="([^"]+)"/.exec(html)?.[1];
+		assert.ok(token);
+		const formData = new FormData();
+		formData.set("stwAction", "stwlogoff");
+		formData.set("stwActionToken", token);
+		formData.set("stwOrigin", id);
+		formData.set("stwRedirect", "https://example.test/");
+		const wire = new Request("https://example.test/logout", { method: "POST", body: formData });
+		const incoming = Readable.from([Buffer.from(await wire.arrayBuffer())]);
+		incoming.url = "/logout";
+		incoming.method = "POST";
+		incoming.headers = { host: "example.test", "x-forwarded-proto": "https", "content-type": wire.headers.get("content-type") };
+		const response = await handleHttp(toRequest(incoming, false, true), session, session.sessionId,
+			() => ({ sessionId: "proxy-logout-rotated" }));
+		assert.equal(response.status, 303);
+		assert.equal(response.headers.get("location"), "https://example.test/");
+		assert.match(response.headers.get("set-cookie") ?? "", /sessionId=proxy-logout-rotated;.*Secure/);
 	} finally {
 		STWIndex.delete(id);
 	}

@@ -13,6 +13,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, extname } from "node:path";
 import { spawn } from "node:child_process";
+import { Readable } from "node:stream";
 
 function isNotFoundError(error) {
 	return error?.code === "ENOENT";
@@ -79,6 +80,22 @@ function setCookie(headers, cookie) {
 	headers.append("Set-Cookie", value);
 }
 
+function toRequest(incoming, secure, trustProxy = false) {
+	const headers = new Headers();
+	for (const [name, value] of Object.entries(incoming.headers)) {
+		if (Array.isArray(value)) value.forEach((item) => headers.append(name, item));
+		else if (value !== void 0) headers.set(name, value);
+	}
+	const forwarded = trustProxy ? headers.get("x-forwarded-proto") : null;
+	if (forwarded && forwarded !== "http" && forwarded !== "https")
+		throw new TypeError("Invalid X-Forwarded-Proto header");
+	const protocol = forwarded || (secure ? "https" : "http");
+	const url = new URL(incoming.url || "/", `${protocol}://${headers.get("host") || "localhost"}`);
+	const method = incoming.method || "GET";
+	const body = method === "GET" || method === "HEAD" ? void 0 : Readable.toWeb(incoming);
+	return new Request(url, { method, headers, body, ...body ? { duplex: "half" } : {} });
+}
+
 async function serveFile(_request, requestedPath) {
 	const root = resolve("public");
 	const filePath = resolve(requestedPath);
@@ -133,5 +150,6 @@ export {
 	isNotFoundError,
 	runCommand,
 	serveFile,
-	setCookie
+	setCookie,
+	toRequest
 };

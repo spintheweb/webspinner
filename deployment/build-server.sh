@@ -577,6 +577,7 @@ cat > "$INSTALL_DIR/.env" << EOF
 # Generated during installation
 HOST=localhost
 PORT=$PORT
+TRUST_PROXY=true
 CERTFILE=$CERTFILE
 KEYFILE=$KEYFILE
 SESSION_TIMEOUT=$SESSION_TIMEOUT

@@ -37,6 +37,10 @@ npm start
 
 The server listens on port 8000 by default. Set `PORT`, `HOST`, and optionally `CERTFILE` and `KEYFILE` in the environment or `.env` file to configure the listener.
 
+Set `TRUST_PROXY=true` only behind a trusted reverse proxy that overwrites
+`X-Forwarded-Proto` and prevents clients from directly reaching Webspinner.
+This lets Webspinner use the external HTTP or HTTPS scheme; it defaults to `false`.
+
 For local development, run `npm run dev:tasks` to watch and merge styles and
 sync `../schemas/wbol.xsd` to `public/schemas/wbol.xsd`.
 

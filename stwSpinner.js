@@ -18,7 +18,7 @@ import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WebSocketServer } from "ws";
-import { getCookies } from "./stwComponents/stwNode.js";
+import { getCookies, toRequest } from "./stwComponents/stwNode.js";
 import { STWSession } from "./stwComponents/stwSession.js";
 import { STWPortal } from "./stwElements/stwPortal.js";
 import { handleHttp } from "./stwComponents/stwHttpHandler.js";
@@ -28,7 +28,7 @@ import { loadLinkedWebbaselets } from "./stwComponents/stwLinkedWebbaselets.js";
 import { getWBOLExportSources } from "./stwComponents/stwWBOLExport.js";
 
 const project = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
-import { debugLog, envGet, envSet, isDocker } from "./stwComponents/stwConfig.js";
+import { debugLog, envGet, envSet, isDocker, readBooleanSetting } from "./stwComponents/stwConfig.js";
 import { newId } from "./stwComponents/stwIds.js";
 import { negotiateLanguage, parseAcceptLanguage } from "./stwComponents/stwLocalization.js";
 const moduleRoot = dirname(fileURLToPath(import.meta.url));
@@ -84,6 +84,7 @@ await loadLinkedWebbaselets(portal, sources.definition, webbase, sources.externa
 const hostname = isDocker ? "0.0.0.0" : envGet("HOST") || "127.0.0.1";
 const port = Number.parseInt(envGet("PORT") || (envGet("CERTFILE") && envGet("KEYFILE") ? "443" : "8000"), 10);
 const secure = Boolean(envGet("CERTFILE") && envGet("KEYFILE"));
+const trustProxy = readBooleanSetting("TRUST_PROXY");
 const server = secure ? createHttpsServer({
 	cert: readFileSync(envGet("CERTFILE")),
 	key: readFileSync(envGet("KEYFILE"))
@@ -103,7 +104,7 @@ server.on("request", async (incoming, outgoing) => {
 
 server.on("upgrade", async (incoming, socket, head) => {
 	try {
-		const request = await toRequest(incoming);
+		const request = toRequest(incoming, secure, trustProxy);
 		const session = getSession(request, incoming);
 		session.setPlaceholders(request);
 		websocketServer.handleUpgrade(incoming, socket, head, (webSocket) => {
@@ -122,7 +123,7 @@ server.listen(port, hostname, () => {
 });
 
 async function dispatchHttp(incoming, outgoing) {
-	const request = await toRequest(incoming);
+	const request = toRequest(incoming, secure, trustProxy);
 	const sessionId = getCookies(request.headers).sessionId || newId();
 	const session = getSession(request, incoming, sessionId);
 	session.setPlaceholders(request);
@@ -184,20 +185,6 @@ function rotateSession(session, preserveIdentity = false) {
 	session.sockets.clear();
 	stwSessions.set(replacement.sessionId, replacement);
 	return replacement;
-}
-
-async function toRequest(incoming) {
-	const headers = new Headers();
-	for (const [name, value] of Object.entries(incoming.headers)) {
-		if (Array.isArray(value)) value.forEach((item) => headers.append(name, item));
-		else if (value !== void 0) headers.set(name, value);
-	}
-	const host = headers.get("host") || "localhost";
-	const protocol = secure ? "https" : "http";
-	const url = new URL(incoming.url || "/", `${protocol}://${host}`);
-	const method = incoming.method || "GET";
-	const body = method === "GET" || method === "HEAD" ? void 0 : Readable.toWeb(incoming);
-	return new Request(url, { method, headers, body, ...body ? { duplex: "half" } : {} });
 }
 
 function responseHeaders(response) {
