@@ -926,7 +926,8 @@ function _stwStudioPrepareEditors() {
 			const rect = dialog.getBoundingClientRect();
 			const headingHeight = editor.querySelector(":scope > h1").getBoundingClientRect().height;
 			let left = previousRect.left + 32;
-			let top = previousRect.top + 32;
+			const topOffset = parseFloat(getComputedStyle(document.documentElement).fontSize) / 2;
+			let top = previousRect.top + 32 + topOffset;
 			if (left + Math.max(rect.width, previousRect.width) > window.innerWidth ||
 				top + headingHeight > window.innerHeight) {
 				left = rect.left;
@@ -1555,7 +1556,7 @@ document.addEventListener("click", _stwHandleNavClick, true);]]></text></layout>
 
 .stwStudioPage dialog:not([data-stw-modal-menu]):focus-within {
 	outline: 3px solid var(--special);
-	outline-offset: 2px;
+	outline-offset: 0;
 	z-index: 1003;
 }
 
@@ -1614,7 +1615,6 @@ document.addEventListener("click", _stwHandleNavClick, true);]]></text></layout>
 
 .stwStudioWebbaseTree a[data-uuid] {
 	display: inline-block;
-	cursor: grab;
 }
 
 .stwStudioWebbaseTree a[data-stw-unsaved="true"] {
@@ -2057,14 +2057,15 @@ function stwStudioOptionsInit(script) {
 </script>')]]></text>
 					</layout>
 				</content>
-				<content uuid="c7kASxh0FT5MOR18eP6R0V2" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
+				<content uuid="c7kASxh0FT5MOR18eP6R0V2" origin="a1SbDf6uzrOfBICdIgscZx4" type="table">
 					<name>
 						<text xml:lang="en" slug="visibility-roles"><![CDATA[Element visibility]]></text>
 					</name>
 					<query connector="wbol" parameters="/roles/visibility"><![CDATA[$map($, function($role) { {"role": $role} })]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('rows="1000" nodata="No roles found"')
-f\t('style="float:right"')c('visibility;;')\a('disabled data-stw-role="@@role" data-stw-uuid="@uuid" aria-label="Visibility for @@role"')
+l('Role')f
+l('Visibility')\a('style="text-align:center"')c('visibility;;')\a('disabled data-stw-role="@@role" data-stw-uuid="@uuid" aria-label="Visibility for @@role"')
 t('<script name="stwStudioVisibility" onload="stwStudioVisibilityInit(this)">
 function stwStudioVisibilityInit(script) {
 	const table = script.closest("article");

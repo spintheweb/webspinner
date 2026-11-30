@@ -104,6 +104,7 @@ class STWPortal extends STWElement {
 		} catch (error) {
 			console.error(`${error.name}: ${error.message}`);
 		}
+		
 		function load(webbaselet) {
 			const loaded = STWPortal.index.get(webbaselet.uuid);
 			if (loaded)
@@ -112,7 +113,7 @@ class STWPortal extends STWElement {
 			area.parent = STWPortal.#instance;
 			if (kind) registerWebbaselet(area, kind);
 			STWPortal.index.set(area.uuid, area);
-			STWPortal.#instance.children.unshift(area);
+			STWPortal.#instance.children.push(area);
 			registerWBOLExportSource(STWPortal.#instance, area, webbaselet, undefined, true, filepath);
 		}
 	}

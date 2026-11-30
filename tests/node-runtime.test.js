@@ -89,6 +89,7 @@ import { saveWebbase } from "./stwComponents/stwWBOLSave.js";
 assert.equal(isDebugging, true);
 const portal = STWPortal.instance;
 const ids = ["w-restart", "a-common", "a-studio"];
+assert.deepEqual(portal.children.map(element => element.uuid), ["a-common", "a-studio"]);
 const expected = process.env.RESTART_PHASE === "before" ? "Before" : "After";
 for (const id of ids) assert.equal(STWIndex.get(id).name.get("en"), expected);
 if (process.env.RESTART_PHASE === "before") {

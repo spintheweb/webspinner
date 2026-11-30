@@ -1,3 +1,14 @@
+/**
+ * @fileoverview Tracks Studio connections and broadcasts element and tree changes.
+ *
+ * Sends lock and deletion events to sessions that can access the affected
+ * elements, and tree-change events to developer and SEO sessions.
+ *
+ * @author Copilot
+ * @version 1.0.0
+ * @module stwStudioEvents
+ * @license Apache-2.0
+ */
 import { WebSocket } from "ws";
 import { STWPortal } from "../stwElements/stwPortal.js";
 import { canDevelopElement } from "./stwWebbaselets.js";

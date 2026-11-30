@@ -45,6 +45,7 @@ class STWMenus extends STWContent {
 		const isModal = (ref || this).section === "modal";
 
 		this.options.forEach(option => { subrender(option, false, true); });
+		body = body.replace(/(^(<li><hr><\/li>)+|(<li><hr><\/li>){2,}|(<li><hr><\/li>$)+)/gm, "");
 		if (settings.has("vertical"))
 			return `<nav><menu><li style="width:3rem"><div><i class="fa-light fa-bars"></i></div><menu>${body}</menu></li></menu></nav>${firstRender.scripts || ""}`;
 		return `<nav><menu>${body}</menu></nav>${firstRender.scripts || ""}`;
