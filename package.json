@@ -1,35 +1,35 @@
 {
-	"name": "spintheweb",
-	"version": "0.5.0",
-	"license": "Apache-2.0",
-	"type": "module",
-	"engines": {
-		"node": ">=22.18"
-	},
-	"scripts": {
-		"start": "node stwSpinner.js",
-		"dev": "node --watch stwSpinner.js",
-		"build:client": "node tasks/minify.js",
-		"dev:tasks": "node tasks/dev.js",
-		"dockerize": "node tasks/dockerize.js",
-		"release": "node tasks/release.js",
-		"test": "node --test"
-	},
-	"dependencies": {
-		"@xmldom/xmldom": "^0.8.11",
-		"html-to-text": "^9.0.5",
-		"imapflow": "^1.0.191",
-		"jsonata": "^2.1.0",
-		"mailparser": "^3.7.4",
-		"mongodb": "^6.15.0",
-		"msnodesqlv8": "^6.2.2",
-		"mssql": "^11.0.1",
-		"mysql2": "^3.14.0",
-		"nodemailer": "^10.6.1",
-		"pg": "^8.14.1",
-		"ws": "^8.18.1"
-	},
-	"devDependencies": {
-		"esbuild": "^0.25.0"
-	}
+  "name": "spintheweb",
+  "version": "0.5.1",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node stwSpinner.js",
+    "dev": "node --watch stwSpinner.js",
+    "build:client": "node tasks/minify.js",
+    "dev:tasks": "node tasks/dev.js",
+    "dockerize": "node tasks/dockerize.js",
+    "release": "node tasks/release.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "^0.8.11",
+    "html-to-text": "^9.0.5",
+    "imapflow": "^1.0.191",
+    "jsonata": "^2.1.0",
+    "mailparser": "^3.7.4",
+    "mongodb": "^6.15.0",
+    "msnodesqlv8": "^6.2.2",
+    "mssql": "^11.0.1",
+    "mysql2": "^3.14.0",
+    "nodemailer": "^10.6.1",
+    "pg": "^8.14.1",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
 }
