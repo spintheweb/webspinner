@@ -120,6 +120,10 @@ sudo bash deployment/release/server.sh
 The installer creates a PostgreSQL database and a `postgres` connector, and asks
 for an initial root password. Fresh installs set `ALLOW_DEV=true` and
 `ALLOW_ROOT=false`; enable root access in the installed `.env` if needed.
+The native Linux installer omits the `msnodesqlv8` addon, as does the standard
+Docker image. SQL Server username/password connections remain available;
+Windows integrated authentication requires a separately provisioned addon and
+compatible driver.
 The installer refuses to reuse an existing `webspinner` database or role.
 The installer includes example user accounts whose password is `password`.
 Change their passwords or remove the accounts before exposing the server; the

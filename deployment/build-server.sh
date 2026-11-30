@@ -444,6 +444,7 @@ fi
 # Clean up temp directory
 rm -rf "$TEMP_EXTRACT"
 cd "$INSTALL_DIR"
+npm uninstall msnodesqlv8 --package-lock-only --ignore-scripts --offline --no-audit --no-fund
 npm ci --omit=dev
 cd - >/dev/null
 
