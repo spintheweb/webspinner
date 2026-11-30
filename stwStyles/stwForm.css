@@ -35,8 +35,11 @@
 }
 
 .stwForm button {
-	margin: var(--padding) var(--padding) 0 0;
+	margin: var(--padding-reduced) var(--padding-reduced);
 	padding: var(--padding);
+}
+.stwForm button[value="stwdelete"] {
+	background-color: var(--error) !important;
 }
 
 .stwForm label:has(> input[type="text"]),

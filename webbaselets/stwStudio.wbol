@@ -659,6 +659,191 @@ new MutationObserver(() => {
 	for (const [uuid, remote] of stwStudioPendingFocus) _stwStudioFocusEditor(uuid, remote);
 }).observe(document.body, { childList: true, subtree: true });
 
+let stwStudioWBLLMode;
+const stwStudioWBLLSymbols = [
+	["a", "Link"], ["A", "External link"], ["b", "Button"], ["c", "Checkbox"],
+	["d", "Select with blank"], ["D", "Select"], ["e", "Input"], ["f", "Field"],
+	["h", "Hidden input"], ["i", "Image"], ["j", "JavaScript"], ["k", "Placeholder"],
+	["l", "Label"], ["L", "Label"], ["m", "Multiline input"], ["n", "Choice"],
+	["o", "Content"], ["O", "Embed"], ["p", "Parameter"], ["q", "Query"],
+	["r", "Radio"], ["s", "Multiple select with blank"], ["S", "Multiple select"],
+	["t", "Text"], ["u", "File input"], ["v", "Value"], ["w", "Password input"],
+	["x", "X axis"], ["y", "Y axis"], ["z", "Z axis"],
+	["\\a", "Attributes"], ["\\A", "Line attributes"], ["\\s", "Settings"],
+	["\\r", "Carriage return"], ["\\n", "New line"], ["\\t", "Tab"],
+	["<", "Previous field"], [">", "Next field"]
+];
+
+function _stwStudioWBLLMode() {
+	if (stwStudioWBLLMode) return stwStudioWBLLMode;
+	const TextMode = ace.require("ace/mode/text").Mode;
+	const TextHighlightRules = ace.require("ace/mode/text_highlight_rules").TextHighlightRules;
+	class WBLLHighlightRules extends TextHighlightRules {
+		constructor() {
+			super();
+			const argument = [
+				{ token: "constant.language", regex: "@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]" },
+				{ token: "string", regex: "\\\\@" },
+				{ token: "string", regex: "'\\)", next: "start" },
+				{ token: "string", regex: "." }
+			];
+			this.$rules = {
+				start: [
+					{ token: "comment", regex: "//.*$" },
+					{ token: "comment", regex: "/\\*", next: "comment" },
+					{ token: ["keyword", "string"], regex: "(j)(\\(')", next: "scriptArgument" },
+					{ token: ["keyword", "string"], regex: "(\\\\[aAsnt]|[aAcefhilLmoOpquwxyzbdDnrsStvk])(\\(')", next: "argument" },
+					{ token: "keyword", regex: "\\\\[aAsrnt]|[aAcefhilLmoOpquwxyzjbdDnrsStvk]|[<>]+" },
+					{ token: "text", regex: "\\s+" },
+					{ token: "invalid", regex: "." }
+				],
+				comment: [
+					{ token: "comment", regex: "\\*/", next: "start" },
+					{ token: "comment", regex: "." }
+				],
+				argument,
+				scriptArgument: [
+					{ token: "string", regex: "\\\\'(?=\\))" },
+					...argument.map(rule => ({ ...rule }))
+				]
+			};
+			this.normalizeRules();
+		}
+	}
+	class WBLLMode extends TextMode {
+		constructor() {
+			super();
+			this.HighlightRules = WBLLHighlightRules;
+			this.$id = "ace/mode/wbll";
+		}
+	}
+	stwStudioWBLLMode = new WBLLMode();
+	return stwStudioWBLLMode;
+}
+
+function _stwStudioAceCompletionParent(editor, parent) {
+	if (!editor.completer) return;
+	editor.completer.parentNode = parent;
+	if (editor.completer.popup?.container) parent.append(editor.completer.popup.container);
+}
+
+function _stwStudioSetupWBLL(textarea, editor) {
+	if (textarea.name !== "layout") return;
+	const type = textarea.form?.querySelector('select[name="type"]');
+	if (!type) return;
+	const completer = {
+		getCompletions(current, session, position, prefix, callback) {
+			const previous = position.row ? session.getState(position.row - 1) : "start";
+			const state = session.getMode().getTokenizer()
+				.getLineTokens(session.getLine(position.row).slice(0, position.column), previous).state;
+			if (state !== "start") return callback(null, []);
+			const before = session.getLine(position.row).slice(0, position.column);
+			const escaped = !prefix && before.endsWith("\\");
+			const head = prefix.slice(0, -1);
+			const last = prefix.slice(-1);
+			const candidates = stwStudioWBLLSymbols.filter(([symbol]) =>
+				escaped ? symbol.startsWith("\\") : !last || symbol.startsWith(last));
+			callback(null, candidates.map(([symbol, description]) => ({
+				caption: head + (escaped ? symbol.slice(1) : symbol),
+				value: head + (escaped ? symbol.slice(1) : symbol),
+				meta: description,
+				score: 1
+			})));
+		}
+	};
+	let languageToolsLoaded = false;
+	const update = () => {
+		const wbll = !["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"].includes(type.value);
+		editor.session.setMode(wbll ? _stwStudioWBLLMode() : "ace/mode/javascript");
+		if (!wbll) {
+			if (languageToolsLoaded) editor.setOption("enableBasicAutocompletion", false);
+			return;
+		}
+		_stwLoadScript("https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.3/ext-language_tools.min.js").then(() => {
+			languageToolsLoaded = true;
+			if (!textarea.isConnected || editor.session.getMode().$id !== "ace/mode/wbll") return;
+			ace.require("ace/ext/language_tools");
+			editor.setOption("enableBasicAutocompletion", true);
+			editor.completers = [completer];
+			editor.completer ||= new (ace.require("ace/autocomplete").Autocomplete)();
+			_stwStudioAceCompletionParent(editor, editor.container.closest(".stwStudioAceFullscreen") || document.body);
+		}).catch(error => {
+			console.error("Could not load WBLL completion:", error);
+			window.alert(`Could not load WBLL completion: ${error.message}`);
+		});
+	};
+	type.addEventListener("change", update);
+	update();
+}
+
+function _stwStudioPrepareAceEditors() {
+	if (!_isStudioPage()) return;
+	for (const textarea of document.querySelectorAll("dialog textarea:not([data-stw-editor])")) {
+		if (textarea.closest(".stwCodeeditor, .stwWysiwyg")) continue;
+		textarea.dataset.stwEditor = "text";
+		_stwInitializeEditor(textarea);
+	}
+	for (const host of document.querySelectorAll("dialog:not(.stwStudioAceFullscreen) .stwCodeeditor")) {
+		if (host.dataset.stwStudioExpand) continue;
+		const textarea = host.previousElementSibling;
+		if (!(textarea instanceof HTMLTextAreaElement)) continue;
+		host.dataset.stwStudioExpand = "true";
+		host.title = "Press Alt+F2 to expand or restore the editor";
+		const editor = window.ace.edit(host);
+		_stwStudioSetupWBLL(textarea, editor);
+		let fullscreen;
+		editor.commands.addCommand({
+			name: "stwStudioToggleEditorSize",
+			bindKey: { win: "Alt-F2", mac: "Alt-F2" },
+			readOnly: true,
+			exec: () => {
+				if (fullscreen) {
+					if (fullscreen.open) fullscreen.close();
+					return;
+				}
+				const owner = host.closest("dialog");
+				fullscreen = document.createElement("dialog");
+				fullscreen.className = "stwStudioAceFullscreen";
+				fullscreen.setAttribute("aria-label", "Expanded editor; press Alt+F2 to restore");
+				fullscreen.append(host);
+				document.body.append(fullscreen);
+				_stwStudioAceCompletionParent(editor, fullscreen);
+				const observer = new MutationObserver(() => {
+					if ((!owner.isConnected || !owner.open) && fullscreen?.open) fullscreen.close();
+				});
+				const cleanup = () => {
+					observer.disconnect();
+					if (textarea.isConnected) textarea.after(host);
+					_stwStudioAceCompletionParent(editor, document.body);
+					fullscreen.remove();
+					fullscreen = undefined;
+					if (textarea.isConnected && owner.open) {
+						editor.resize();
+						editor.focus();
+					}
+				};
+				fullscreen.addEventListener("close", cleanup, { once: true });
+				observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+				try {
+					fullscreen.showModal();
+					editor.resize();
+					editor.focus();
+				} catch (error) {
+					cleanup();
+					console.error("Could not expand editor:", error);
+					window.alert(`Could not expand editor: ${error.message}`);
+				}
+			}
+		});
+	}
+}
+
+new MutationObserver(records => {
+	if (records.some(record => [...record.addedNodes].some(node =>
+		node.nodeType === 1 && (node.matches(".stwCodeeditor") || node.querySelector(".stwCodeeditor")))))
+		_stwStudioPrepareAceEditors();
+}).observe(document.body, { childList: true, subtree: true });
+
 document.addEventListener("pointerdown", event => {
 	if (!_isStudioPage()) return;
 	const dialog = event.target.closest("dialog");
@@ -948,6 +1133,7 @@ function _stwStudioPrepareEditors() {
 }
 
 function _stwStudioApplyBlockStates() {
+	_stwStudioPrepareAceEditors();
 	if (stwStudioTreeRefreshPending) _stwRefreshStudioTree();
 	const tree = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
 	if (stwStudioPendingPreviewPath && _stwStudioFrame()) {
@@ -1327,6 +1513,32 @@ if (_isStudioPreview()) {
 	});
 }
 
+function _stwStudioPrepareActivities(allowAI) {
+	if (allowAI !== "true") return;
+	const activities = document.getElementById("c0noSBwtDMLHBsBzHQTRC5W");
+	const explorer = activities?.querySelector('dt[data-ref="c0ovmInBnNHda84cEVIm735"]');
+	const right = document.getElementById("rightPanel");
+	if (!explorer || !right || activities.querySelector(".stwStudioAssistantToggle")) return;
+	const item = document.createElement("dt");
+	item.className = "stwStudioAssistantToggle";
+	const button = document.createElement("button");
+	button.type = "button";
+	button.title = "Show or hide AI Assistant";
+	button.setAttribute("aria-label", "Show or hide AI Assistant");
+	button.setAttribute("aria-controls", "c2qbIP9n0eN3sladhfm26yB");
+	button.setAttribute("aria-pressed", String(!right.classList.contains("stwStudioAssistantHidden")));
+	const icon = document.createElement("i");
+	icon.className = "fa-light fa-2x fa-sparkles";
+	icon.setAttribute("aria-hidden", "true");
+	button.append(icon);
+	button.addEventListener("click", () => {
+		const hidden = right.classList.toggle("stwStudioAssistantHidden");
+		button.setAttribute("aria-pressed", String(!hidden));
+	});
+	item.append(button);
+	explorer.after(item);
+}
+
 function _stwSetupSplitters() {
 	const frame = document.getElementById("frame");
 	const left = document.getElementById("leftPanel");
@@ -1350,7 +1562,8 @@ function _stwSetupSplitters() {
 		const leftMinimum = leftCollapsed ? Math.min(maximum, Math.ceil(collapsedRail.getBoundingClientRect().width)) : minimum;
 		const leftBarWidth = leftCollapsed ? 0 : 1;
 		const leftRequested = left.childElementCount > 0 && !left.hidden && window.getComputedStyle(left).display !== "none";
-		const rightRequested = right.childElementCount > 0 && !right.hidden && window.getComputedStyle(right).display !== "none";
+		const rightRequested = [...right.children].some(child => window.getComputedStyle(child).display !== "none") &&
+			!right.hidden && window.getComputedStyle(right).display !== "none";
 		const hideRight = leftRequested && rightRequested && frame.clientWidth < leftMinimum + minimum + leftBarWidth + 1;
 		const hideLeft = leftRequested && frame.clientWidth < leftMinimum + leftBarWidth;
 		const hideOnlyRight = !leftRequested && rightRequested && frame.clientWidth < minimum + 1;
@@ -1502,9 +1715,60 @@ document.addEventListener("click", _stwHandleNavClick, true);]]></text></layout>
 	resize: none;
 }
 
+.stwStudioPage dialog .stwCodeeditor {
+	box-sizing: border-box;
+	border: thin solid;
+	border-radius: 3px;
+}
+
+.stwStudioPage dialog:not(.stwStudioAceFullscreen) .stwCodeeditor {
+	height: 5rem;
+	min-height: 5rem;
+	margin: var(--padding) 0 0;
+}
+
+dialog.stwStudioAceFullscreen[open] {
+	box-sizing: border-box;
+	inset: 0;
+	width: 100vw;
+	height: 100vh;
+	height: 100dvh;
+	min-width: 0;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: 0.5rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+}
+
+dialog.stwStudioAceFullscreen > .stwCodeeditor {
+	flex: 1;
+	min-height: 0;
+}
+
 .stwStudioPage .stwStudioMenuIcon {
 	cursor: pointer;
 	margin-left: 0.4rem;
+}
+
+.stwStudioPage .stwStudioAssistantToggle > button {
+	display: block;
+	width: 100%;
+	padding: var(--padding-reduced) calc(2 * var(--padding));
+	border: 0;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+}
+
+.stwStudioPage .stwStudioAssistantToggle > button:hover {
+	background: var(--special-hover);
+}
+
+.stwStudioPage .stwStudioAssistantToggle > button[aria-pressed="true"] {
+	color: var(--special);
 }
 
 .stwStudioPage .stwStudioTreeMenu nav > menu {
@@ -1588,6 +1852,10 @@ document.addEventListener("click", _stwHandleNavClick, true);]]></text></layout>
 
 .stwStudioPage #frame > #rightPanel {
 	grid-column: 5;
+}
+
+.stwStudioPage #rightPanel.stwStudioAssistantHidden > #c2qbIP9n0eN3sladhfm26yB {
+	display: none;
 }
 
 .stwStudioPage #frame.stwStudioAutoHideLeft > #leftPanel,
@@ -1862,9 +2130,9 @@ document.addEventListener("click", _stwHandleNavClick, true);]]></text></layout>
 h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')\tl('Slug')e(';slug;@@slug')\n
 l('Type')D('type;@@type;wbol;/content-types') \tl('Section')e(';section;@@section')\tl('Sequence')e(';sequence;@@sequence')\n
 l('Connector')d('connector;@@connector;wbol;/connectors/names')\tl('Parameters')e(';params;@@params')\n
-l('Command')m(';query;@@query')\n
-l('Layout')m(';layout;@@layout')\n
-b(';stwupdate;wbol;/@@uuid')t('Save')b(';stwdelete;wbol;/@@uuid')t('Delete')]]></text>
+l('Command')m('javascript;query;@@query')\n
+l('Layout')m('javascript;layout;@@layout')\n('style="display:flex;flex-basis:100%;justify-content:space-between;" ')
+b(';stwupdate;wbol;/@@uuid')t('Save')\t('style="text-align:right"')b(';stwdelete;wbol;/@@uuid')t('Delete')]]></text>
 					</layout>
 				</content>
 				<content uuid="c5p40ZViRTkdkK17cIEfZkm" origin="a1SbDf6uzrOfBICdIgscZx4" type="table">
@@ -2285,7 +2553,7 @@ fapf\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@
 						<text xml:lang="en" slug="activities"><![CDATA[activities]]></text>
 					</name>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('mode="vertical"')]]></text>
+						<text xml:lang="en"><![CDATA[\s('mode="vertical"')j('_stwStudioPrepareActivities("@@stwallow_ai")')]]></text>
 					</layout>
 					<options>
 						<option ref="c0eBz1gqITmDJFQJBPWWqsk">
