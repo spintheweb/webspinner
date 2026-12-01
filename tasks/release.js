@@ -215,7 +215,7 @@ async function publishDockerImage() {
 	for (const t of tags)
 		buildTagsArgs.push("-t", `${repo}:${t}`);
 	if (dockerUseBuildx) {
-		const args = ["buildx", "build", "--platform", "linux/amd64,linux/arm64", ...buildTagsArgs, "--push", "."];
+		const args = ["buildx", "build", "--platform", "linux/amd64,linux/arm64", "-f", "deployment/Dockerfile", ...buildTagsArgs, "--push", "."];
 		if (!dryRun) {
 			const r = await run("docker", args);
 			if (r.code !== 0)
