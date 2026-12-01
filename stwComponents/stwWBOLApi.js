@@ -310,7 +310,7 @@ async function handleWbolApi(request, session) {
 			!(element.isVisible(session, "developer") & 1))) {
 			return jsonResponse({ error: "Forbidden" }, 403);
 		}
-		return handlePortalRolesRoute(request);
+		return handlePortalRolesRoute(request, element, session);
 	}
 	const hasDeveloperRole = session.roles.includes("developer");
 	const hasSeoRole = session.roles.includes("seo");
@@ -735,6 +735,7 @@ function serializeSeoElement(element, session) {
 		icon: element.icon,
 		blocked: element.blocked,
 		blockOwned: ownsBlock(element, session),
+		locked: isProtectedWebbaselet(element) || !ownsBlock(element, session),
 		...(isProtectedWebbaselet(element) ? { readonly: "true" } : {}),
 		name: localizedValue(element, "name", session),
 		slug: localizedValue(element, "slug", session),
@@ -745,6 +746,7 @@ function serializeSeoElement(element, session) {
 function serializeLocalizedElement(element, session) {
 	const result = serializeSTWElement(element);
 	result.blockOwned = ownsBlock(element, session);
+	result.locked = isProtectedWebbaselet(element) || !result.blockOwned;
 	if (isProtectedWebbaselet(element)) result.readonly = "true";
 	for (const field of ["name", "slug", "description"]) {
 		result[field] = localizedValue(element, field, session);
@@ -1074,7 +1076,7 @@ async function handlePortalConnectorsRoute(request, portal, session) {
 	}
 }
 
-async function handlePortalRolesRoute(request) {
+async function handlePortalRolesRoute(request, portal, session) {
 	const method = request.method.toUpperCase();
 	if (method !== "GET" && method !== "POST") return methodNotAllowed("GET, POST");
 	try {
@@ -1082,8 +1084,9 @@ async function handlePortalRolesRoute(request) {
 		const body = await readJson(request);
 		if (!isRecord(body)) throw new TypeError("Expected a role object");
 		const role = requireNonEmptyString(body.role, "role");
-		if (await STWSecurity.isKnownRole(role)) throw new AdminApiError(409, "Role already exists");
-		await STWSecurity.createRole(role);
+		if (blockedByOther(portal, session)) return jsonResponse({ error: "Element is blocked by another session" }, 409);
+		await STWSecurity.createRole(role, portal);
+		broadcastStudioTreeChange();
 		return jsonResponse({ role }, 201);
 	} catch (error) {
 		return apiErrorResponse(error, "WBOL portal role creation failed:");
@@ -1303,7 +1306,7 @@ async function handleWbolAdminApi(request, session, segments) {
 		if (resource === "roles") {
 			if (action !== void 0) return jsonResponse({ error: "Not found" }, 404);
 			if (visibilityRoles) return jsonResponse(await STWSecurity.listRoles());
-			return await rolesRoute(request, method, id);
+			return await rolesRoute(request, method, id, session);
 		}
 		if (resource === "connectors" && rawId === "reconnect" && action === void 0) {
 			return await reconnectConnectorsRoute(method);
@@ -1312,6 +1315,7 @@ async function handleWbolAdminApi(request, session, segments) {
 			const configurations = await STWConnectors.getConfigurations();
 			const choices = [
 				{ id: "json", name: "json" },
+				{ id: "node", name: "node" },
 				{ id: "wbol", name: "wbol" },
 				...configurations.map(({ id, name }) => ({ id, name }))
 			];
@@ -1430,15 +1434,19 @@ async function userRoleRoute(request, method, id, role) {
 	await STWSecurity.updateUser(id, { roles: [...roles] });
 	return jsonResponse({ user: id, role, enabled: body.enabled });
 }
-async function rolesRoute(request, method, id) {
+async function rolesRoute(request, method, id, session) {
+	const portal = session.portal instanceof STWPortal ? session.portal : STWPortal.instance;
 	if (method === "GET" && !id) {
-		return jsonResponse(await STWSecurity.listCustomRoles());
+		return jsonResponse(await STWSecurity.listCustomRoles(portal));
 	}
+	if (["POST", "PATCH", "DELETE"].includes(method) && blockedByOther(portal, session))
+		throw new AdminApiError(409, "Webbase is blocked by another session");
 	if (method === "POST" && !id) {
 		const body = await readAdminJson(request);
 		if (!isRecord(body)) throw new AdminApiError(400, "Expected a JSON object");
 		const role = requireNonEmptyString(body.role, "role");
-		await STWSecurity.createRole(role);
+		await STWSecurity.createRole(role, portal);
+		broadcastStudioTreeChange();
 		return jsonResponse({ role }, 201);
 	}
 	if (method === "PATCH" && id) {
@@ -1446,14 +1454,14 @@ async function rolesRoute(request, method, id) {
 		if (!isRecord(body)) throw new AdminApiError(400, "Expected a JSON object");
 		const newRole = requireNonEmptyString(body.role, "role");
 		assertRoleNotUsedByProtectedWebbaselet(id);
-		await STWSecurity.renameRole(id, newRole);
+		await STWSecurity.renameRole(id, newRole, portal);
 		renameVisibilityRole(id, newRole);
 		broadcastStudioTreeChange();
 		return jsonResponse({ role: newRole });
 	}
 	if (method === "DELETE" && id) {
 		assertRoleNotUsedByProtectedWebbaselet(id);
-		await STWSecurity.deleteRole(id);
+		await STWSecurity.deleteRole(id, portal);
 		for (const element of STWIndex.values()) {
 			if (!(element instanceof STWElement)) continue;
 			element.visibility.delete(id);

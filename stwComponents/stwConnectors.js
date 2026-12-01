@@ -25,7 +25,7 @@ import { isNotFoundError, runCommand } from "./stwNode.js";
 import { executeImapQuery, executeSmtpAction } from "./stwMailConnector.js";
 import { isDeployed } from "./stwWebbaselets.js";
 
-const reservedConnectorIds = new Set(["json", "wbol", "assistant", "names", "reconnect"]);
+const reservedConnectorIds = new Set(["json", "node", "wbol", "assistant", "names", "reconnect"]);
 
 function connectorErrorMessage(error) {
 	if (error instanceof AggregateError && !error.message && error.errors.length)
@@ -271,6 +271,7 @@ class STWConnectors {
 		}
 	}
 	static async getType(connector) {
+		if (connector === "node") return "node";
 		await this.initialize();
 		const configuration = this.connectors.get(connector);
 		if (isDatabaseConnection(configuration)) return configuration.type;
@@ -288,6 +289,9 @@ class STWConnectors {
 		}
 		if (connector === "assistant") {
 			return await executeAssistantConnector(session, command, method, fields);
+		}
+		if (connector === "node") {
+			return await executeNodeConnector({ id: "node", host: envGet("NODE_LAUNCHER") }, WBPL(command, session.placeholders));
 		}
 		await this.initialize();
 		const configuration = this.connectors.get(connector);
@@ -373,6 +377,10 @@ class STWConnectors {
 		let records = { affectedRows: 0, fields: [], rows: [{}] };
 		let connectorType;
 		try {
+			if (content.connector === "node") {
+				connectorType = "node";
+				return await executeNodeConnector({ id: "node", host: envGet("NODE_LAUNCHER") }, WBPL(content.query, session.placeholders));
+			}
 			if (content.connector === "wbol") {
 				return await executeWbolConnector(session, content.params, "GET", {}, content.query);
 			}
@@ -432,7 +440,7 @@ async function executeNodeConnector(configuration, script) {
 	let output;
 	if (isDeployed()) {
 		if (typeof configuration.host !== "string" || !isAbsolute(configuration.host)) {
-			throw new TypeError(`Node connector "${configuration.id}" requires an absolute launcher path in host`);
+			throw new TypeError(`Node connector "${configuration.id}" requires an absolute launcher path in ${configuration.id === "node" ? "NODE_LAUNCHER" : "host"}`);
 		}
 		const env = {};
 		for (const name of ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP"]) {

@@ -30,6 +30,15 @@ import { initializeWBOLExport, registerWBOLExportSource, exportWBOL } from "../s
 import { initializeWebbaseSave } from "../stwComponents/stwWBOLSave.js";
 import { readFileSync } from "node:fs";
 
+// Accepts an array or a space- or comma-separated list, as submitted by forms.
+function parseLanguages(value) {
+	const langs = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : value;
+	if (!Array.isArray(langs) || !langs.length ||
+		langs.some((lang) => typeof lang !== "string" || !/^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$/.test(lang)))
+		throw new TypeError("langs must list at least one language tag, such as \"en it\"");
+	return [...new Set(langs)];
+}
+
 class STWPortal extends STWElement {
 	icon = "globe";
 	static #instance;
@@ -175,8 +184,9 @@ class STWPortal extends STWElement {
 		});
 	}
 	update(session, data) {
+		const langs = data.langs === undefined ? this.langs : parseLanguages(data.langs);
 		super.update(session, data);
-		this.langs = data.langs || this.langs;
+		this.langs = langs;
 		if (data.connectors) this.connectors = new Map(Object.entries(data.connectors));
 		this.mainpage = data.mainpage || this.mainpage;
 		this.version = data.version || this.version;

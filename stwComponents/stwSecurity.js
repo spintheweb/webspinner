@@ -6,8 +6,8 @@
  * `.data/users.json`). Passwords are never stored in plaintext: each value has
  * the format `saltHex:hashHex`, where the hash is a 256-bit PBKDF2-SHA-256
  * derivation using 100,000 iterations and a new random 128-bit salt. Roles are
- * stored separately in the JSON file configured by ROLES (or
- * `.data/roles.json`), in addition to the mandatory built-in roles.
+ * declared in the webbase's top-level visibility registry, in addition to the
+ * mandatory built-in roles. Registry changes are persisted by saving the webbase.
  *
  * Authentication assigns a session's user, name, roles, and development mode.
  * The ALLOW_DEV and ALLOW_ROOT settings may remove the corresponding roles from
@@ -22,7 +22,7 @@
 import { envGet, envPath } from "./stwConfig.js";
 import { dirname } from "node:path";
 import { readFileSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { parseEnv } from "node:util";
 import { isNotFoundError } from "./stwNode.js";
 import { STWElement } from "../stwElements/stwElement.js";
@@ -275,13 +275,12 @@ const STWSecurity = new class {
 	}
 
 	/**
-	 * Lists mandatory, configured, assigned, and element-visibility roles.
+	 * Lists mandatory, assigned, and element-visibility roles.
 	 *
 	 * @returns {Promise<string[]>} Sorted unique role names.
 	 */
 	async listRoles() {
 		const roles = new Set(mandatoryRoles);
-		for (const role of await this.readRoles()) roles.add(role);
 		for (const user of await this.readUsers()) {
 			for (const role of user.roles.split(",").map((entry) => entry.trim()).filter(Boolean)) roles.add(role);
 		}
@@ -298,65 +297,65 @@ const STWSecurity = new class {
 	 *
 	 * @returns {Promise<string[]>} Sorted custom role names.
 	 */
-	async listCustomRoles() {
-		return (await this.listRoles()).filter((role) => !mandatoryRoles.includes(role));
+	async listCustomRoles(portal) {
+		return [...portal.visibility.keys()].filter((role) => !mandatoryRoles.includes(role)).sort();
 	}
 
 	/**
-	 * Adds a custom role to the roles file.
+	 * Adds a custom role to the webbase registry without granting portal access.
 	 *
 	 * @param {string} role Role name beginning with a letter and containing only
 	 * letters, digits, underscores, or hyphens.
 	 * @returns {Promise<void>}
 	 */
-	async createRole(role) {
+	async createRole(role, portal) {
 		this.validateRole(role);
-		const roles = await this.readRoles();
-		if ((await this.listRoles()).includes(role)) throw new Error("Role already exists");
-		roles.push(role);
-		await this.writeRoles(roles);
+		if (mandatoryRoles.includes(role) || portal.visibility.has(role)) throw new Error("Role already exists");
+		portal.visibility.set(role, false);
+		portal.modified = Date.now();
 	}
 
 	/**
-	 * Renames a custom role and updates every user's assigned roles atomically
-	 * as far as the two backing files allow.
+	 * Renames a registered custom role after updating user assignments.
 	 *
 	 * @param {string} role Existing role name.
 	 * @param {string} newRole Replacement role name.
 	 * @returns {Promise<void>}
 	 */
-	async renameRole(role, newRole) {
+	async renameRole(role, newRole, portal) {
 		this.validateRole(newRole);
 		if (mandatoryRoles.includes(role)) throw new Error("Mandatory roles cannot be renamed");
-		if (!(await this.listRoles()).includes(role)) throw new Error("Role not found");
-		if ((await this.listRoles()).includes(newRole)) throw new Error("Role already exists");
-		const roles = await this.readRoles();
-		const index = roles.indexOf(role);
-		if (index >= 0) roles[index] = newRole;
+		if (!portal.visibility.has(role)) throw new Error("Role not found");
+		if (mandatoryRoles.includes(newRole) || portal.visibility.has(newRole)) throw new Error("Role already exists");
 		const users = await this.readUsers();
 		for (const user of users) {
 			user.roles = user.roles.split(",").map((entry) => entry.trim() === role ? newRole : entry.trim()).filter(
 				Boolean
 			).join(",");
 		}
-		await this.writeRoleUserState(roles, users);
+		await this.writeUsers(users);
+		const visible = portal.visibility.get(role);
+		portal.visibility.delete(role);
+		portal.visibility.set(newRole, visible);
+		portal.modified = Date.now();
 	}
 
 	/**
-	 * Deletes a custom role and removes it from all user records.
+	 * Deletes a registered custom role after removing its user assignments.
 	 *
 	 * @param {string} role Role name.
 	 * @returns {Promise<void>}
 	 */
-	async deleteRole(role) {
+	async deleteRole(role, portal) {
 		if (mandatoryRoles.includes(role)) throw new Error("Mandatory roles cannot be deleted");
-		if (!(await this.listRoles()).includes(role)) throw new Error("Role not found");
-		const roles = (await this.readRoles()).filter((entry) => entry !== role);
+		if (!portal.visibility.has(role)) throw new Error("Role not found");
 		const users = await this.readUsers();
 		for (const user of users) {
 			user.roles = user.roles.split(",").map((entry) => entry.trim()).filter((entry) => entry && entry !== role).join(",");
 		}
-		await this.writeRoleUserState(roles, users);
+		await this.writeUsers(users);
+		portal.visibility.delete(role);
+		portal.modified = Date.now();
 	}
 
 	/**
@@ -399,79 +398,6 @@ const STWSecurity = new class {
 		await writeFile(path, JSON.stringify(users, null, 2));
 	}
 
-	/**
-	 * Reads explicitly configured custom roles. A missing file is treated as no
-	 * custom roles.
-	 *
-	 * @returns {Promise<string[]>} Custom role names.
-	 */
-	async readRoles() {
-		const path = envGet("ROLES") || "./.data/roles.json";
-		try {
-			const roles = JSON.parse(await readFile(path, "utf8"));
-			if (!Array.isArray(roles) || !roles.every((role) => typeof role === "string")) {
-				throw new TypeError("Roles file must contain an array of role names");
-			}
-			return roles;
-		} catch (error) {
-			if (isNotFoundError(error)) return [];
-			throw error;
-		}
-	}
-
-	/**
-	 * Persists explicitly configured custom roles.
-	 *
-	 * @param {string[]} roles Custom role names to write.
-	 * @returns {Promise<void>}
-	 */
-	async writeRoles(roles) {
-		const path = envGet("ROLES") || "./.data/roles.json";
-		await mkdir(dirname(path), { recursive: true });
-		await writeFile(path, JSON.stringify(roles, null, 2));
-	}
-
-	/**
-	 * Writes roles and users together, restoring their previous contents if one
-	 * of the writes fails.
-	 *
-	 * @param {string[]} roles Custom role names.
-	 * @param {Array<object>} users User records.
-	 * @returns {Promise<void>}
-	 */
-	async writeRoleUserState(roles, users) {
-		const rolesPath = envGet("ROLES") || "./.data/roles.json";
-		const usersPath = envGet("USERS") || "./.data/users.json";
-		if (rolesPath === usersPath) throw new TypeError("ROLES and USERS must use different files");
-		const previousRoles = await this.readOptionalFile(rolesPath);
-		const previousUsers = await this.readOptionalFile(usersPath);
-		try {
-			await this.writeRoles(roles);
-			await this.writeUsers(users);
-		} catch (error) {
-			const restoreErrors = [];
-			for (const [path, contents] of [[rolesPath, previousRoles], [usersPath, previousUsers]]) {
-				try {
-					if (contents === null) {
-						await rm(path);
-					} else {
-						await writeFile(path, contents);
-					}
-				} catch (restoreError) {
-					if (!(contents === null && isNotFoundError(restoreError))) {
-						restoreErrors.push(restoreError);
-					}
-				}
-			}
-			if (restoreErrors.length > 0) {
-				throw new AggregateError(
-					[error, ...restoreErrors],
-					"Role update failed and its previous state could not be fully restored"
-				);
-			}
-			throw error;
-		}
-	}
 	async readOptionalFile(path) {
 		try {
 			return await readFile(path, "utf8");

@@ -28,6 +28,9 @@ const stwStudioRemoteFocus = new Map();
 const stwStudioFocusChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("stw-studio-editor-focus") : null;
 const stwStudioBlockStates = new Map();
 let stwStudioTreeRefreshPending = false;
+const stwStudioVisibilityRoles = new Set();
+let stwStudioVisibilityTree;
+let stwStudioVisibilityGeneration = 0;
 let stwStudioMoveSource;
 let stwStudioPendingPreviewPath;
 let stwStudioSavingWebbase = false;
@@ -54,6 +57,31 @@ function _stwStudioReportError(error) {
 		return;
 	}
 	window.alert(error instanceof Error ? error.message : String(error));
+}
+
+// Sends a JSON request to the WBOL API. Returns the parsed response, or null when there is none.
+async function _stwStudioFetch(url, method = "GET", body) {
+	const response = _stwStudioCheckResponse(await fetch(url, body === undefined ? { method } :
+		{ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+	if (response.ok) return response.status === 204 ? null : response.json();
+	const text = await response.text();
+	let message;
+	try {
+		message = JSON.parse(text)?.error;
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
+	}
+	throw new Error(typeof message === "string" && message ? message : text || `Request failed (${response.status}).`);
+}
+
+function _stwStudioConnected() {
+	return stwWS?.readyState === WebSocket.OPEN;
+}
+
+// Asks Webspinner to render a content over the WebSocket.
+function _stwStudioSend(resource, search = "", options = {}) {
+	if (!_stwStudioConnected()) throw new Error("The Studio connection is unavailable.");
+	stwWS.send(JSON.stringify({ method: "PATCH", resource, search, options: { placeholder: "", ...options } }));
 }
 
 function _isStudioPreview() {
@@ -140,19 +168,23 @@ function _stwStudioIconKey(event) {
 	event.currentTarget.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 }
 
+function _stwStudioOpenSettingsDialog(event) {
+	event.preventDefault();
+	event.stopPropagation();
+	const url = new URL(event.currentTarget.href);
+	try {
+		_stwStudioSend(url.pathname, url.search);
+	} catch (error) {
+		_stwStudioReportError(error);
+	}
+}
+
 async function _stwStudioSaveWebbase(event) {
 	event.stopPropagation();
 	if (stwStudioSavingWebbase) return;
 	stwStudioSavingWebbase = true;
 	try {
-		const response = await fetch("/wbol/save", {
-			method: "POST", headers: { "Content-Type": "application/json" }, body: "{}"
-		});
-		_stwStudioCheckResponse(response);
-		if (!response.ok) {
-			const result = await response.json();
-			throw new Error(result.error || `Could not save the webbase (${response.status}).`);
-		}
+		await _stwStudioFetch("/wbol/save", "POST", {});
 		window.alert("Webbase saved.");
 	} catch (error) {
 		console.error("Could not save the webbase:", error);
@@ -181,7 +213,7 @@ function _stwStudioPreviewElement(anchor) {
 		_stwStudioNavigate(anchor.dataset.stwPreviewPath, true, focusId);
 		return;
 	}
-	if (!stwWS || stwWS.readyState !== WebSocket.OPEN) {
+	if (!_stwStudioConnected()) {
 		window.alert("The Studio connection is unavailable.");
 		return;
 	}
@@ -234,12 +266,6 @@ function _stwStudioImageError(image) {
 	if (status) status.textContent = "Could not load image.";
 }
 
-async function _stwStudioFileResponse(response) {
-	const result = await response.json();
-	if (!response.ok) throw new Error(result.error || `File operation failed (${response.status})`);
-	return result;
-}
-
 function _stwStudioFileSaveEnabled(save, enabled) {
 	save.setAttribute("aria-disabled", String(!enabled));
 	save.setAttribute("tabindex", enabled ? "0" : "-1");
@@ -259,7 +285,7 @@ async function _stwStudioFileEditor() {
 	try {
 		if (!selected.stwFileDraft) {
 			const endpoint = "/wbol/studio-files?file=" + encodeURIComponent(selected.dataset.stwFile);
-			const result = await _stwStudioFileResponse(await fetch(endpoint));
+			const result = await _stwStudioFetch(endpoint);
 			selected.stwFileDraft ||= result;
 		}
 		if (!text.isConnected) return;
@@ -288,11 +314,7 @@ async function _stwStudioSaveFile() {
 	status.textContent = "Saving file…";
 	try {
 		const endpoint = "/wbol/studio-files?file=" + encodeURIComponent(selected.dataset.stwFile);
-		const result = await _stwStudioFileResponse(await fetch(endpoint, {
-			method: "PUT",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ contents, revision: draft.revision })
-		}));
+		const result = await _stwStudioFetch(endpoint, "PUT", { contents, revision: draft.revision });
 		draft.revision = result.revision;
 		draft.status = draft.contents === contents ? "Saved." : "Saved; newer edits are not saved.";
 	} catch (error) {
@@ -342,7 +364,7 @@ async function _stwStudioRevealPage() {
 			structure.click();
 		let tree = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
 		if (!tree) {
-			if (!stwWS || stwWS.readyState !== WebSocket.OPEN)
+			if (!_stwStudioConnected())
 				throw new Error("The Studio connection is unavailable.");
 			tree = await new Promise((resolve, reject) => {
 				const observer = new MutationObserver(() => {
@@ -458,19 +480,14 @@ function _stwStudioSearchKey(event, input) {
 function _stwStudioShowSearchResults(article, ids, language) {
 	const list = article.querySelector('[data-stw-search-results], #c6azZKX5H52nsRwuWuGqYCW');
 	if (!list) throw new Error("The search results list is not available.");
-	if (!stwWS || stwWS.readyState !== WebSocket.OPEN)
-		throw new Error("The Studio connection is unavailable.");
 	const encoded = btoa(encodeURIComponent(JSON.stringify(ids)))
 		.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 	const uuid = crypto.randomUUID ? crypto.randomUUID() :
 		Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2);
+	const id = _newId(uuid, "c");
+	_stwStudioSend("c6azZKX5H52nsRwuWuGqYCW", { stwSearchIds: encoded, stwSearchLocale: language }, { placeholder: id });
 	list.dataset.stwSearchResults = "";
-	list.id = _newId(uuid, "c");
-	stwWS.send(JSON.stringify({
-		method: "PATCH", resource: "c6azZKX5H52nsRwuWuGqYCW",
-		options: { placeholder: list.id },
-		search: { stwSearchIds: encoded, stwSearchLocale: language }
-	}));
+	list.id = id;
 }
 
 async function _stwStudioSearch(control) {
@@ -502,9 +519,7 @@ async function _stwStudioSearch(control) {
 	}
 	status.textContent = "Searching...";
 	try {
-		const response = await fetch("/wbol");
-		if (!response.ok) throw new Error(`Search request failed (${response.status}): ${await response.text()}`);
-		const tree = await response.json();
+		const tree = await _stwStudioFetch("/wbol");
 		const entries = [];
 		const visit = node => {
 			entries.push(node);
@@ -545,7 +560,7 @@ async function _stwStudioCreate(type) {
 			console.warn("Studio access is unavailable.");
 			return;
 		}
-		if (!stwWS || stwWS.readyState !== WebSocket.OPEN)
+		if (!_stwStudioConnected())
 			throw new Error("The Studio editor connection is unavailable.");
 		const tree = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
 		let node = tree?.querySelector("div.stwSelected")?.closest("li");
@@ -567,14 +582,7 @@ async function _stwStudioCreate(type) {
 			...(type === "Content" ? { subtype: "Text" } : {}),
 			slug: { en: `new${type.toLowerCase()}` }
 		};
-		const response = await fetch("/wbol", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ parentId: parent, element })
-		});
-		_stwStudioCheckResponse(response);
-		if (!response.ok) throw new Error(`Could not create ${type.toLowerCase()} (${response.status}): ${await response.text()}`);
-		const created = await response.json();
+		const created = await _stwStudioFetch("/wbol", "POST", { parentId: parent, element });
 		if (typeof created.uuid !== "string" || !created.uuid)
 			throw new Error("The element was created, but the server did not return its identifier.");
 		_stwRefreshStudioTree();
@@ -855,7 +863,7 @@ async function _stwSendEditorRequest(resource, uuid) {
 		console.warn("Studio access is unavailable.");
 		return;
 	}
-	if (!stwWS || stwWS.readyState !== WebSocket.OPEN) {
+	if (!_stwStudioConnected()) {
 		window.alert("The Studio editor connection is unavailable.");
 		return;
 	}
@@ -885,13 +893,7 @@ async function _stwSendEditorRequest(resource, uuid) {
 			stwStudioRemoteFocus.delete(block.focusId);
 			_stwStudioReceiveFocus(block.focusId);
 		}
-		if (!stwWS || stwWS.readyState !== WebSocket.OPEN) throw new Error("The Studio editor connection is unavailable.");
-		stwWS.send(JSON.stringify({
-			method: "PATCH",
-			resource,
-			options: { placeholder: "", recurse: false, studioBlockToken: token || "" },
-			search: { uuid, stwBlockToken: token || "" }
-		}));
+		_stwStudioSend(resource, { uuid, stwBlockToken: token }, { recurse: false, studioBlockToken: token });
 	} catch (error) {
 		if (token) {
 			try {
@@ -971,8 +973,13 @@ function _stwStudioMoveStatus(message) {
 
 function _stwStudioCancelMove() {
 	stwStudioMoveSource = undefined;
-	document.querySelectorAll(".stwStudioMoveSource, .stwStudioDropBefore, .stwStudioDropAfter, .stwStudioDropInside, .stwStudioDropOption")
-		.forEach(node => node.classList.remove("stwStudioMoveSource", "stwStudioDropBefore", "stwStudioDropAfter", "stwStudioDropInside", "stwStudioDropOption"));
+	for (const anchor of document.querySelectorAll(
+		"#c4dbQEFRScZngYaMWKoW8em .stwStudioMoveSource, #c4dbQEFRScZngYaMWKoW8em [data-stw-drop-placement]")) {
+		anchor.classList.remove("stwStudioMoveSource");
+		_stwStudioClearDrop(anchor);
+	}
+	for (const target of document.querySelectorAll(".stwStudioOptions [data-stw-drop-placement]"))
+		_stwStudioClearDrop(target);
 }
 
 function _stwStudioPickMove(anchor) {
@@ -1012,20 +1019,13 @@ function _stwStudioMoveDestination(anchor, placement) {
 
 async function _stwStudioMove(anchor, placement) {
 	const destination = _stwStudioMoveDestination(anchor, placement);
-	if (!destination) {
-		_stwStudioMoveStatus("That destination is not available.");
-		return;
-	}
+	if (!destination) return;
 	const { option, ...body } = destination;
 	if (option && !window.confirm("Add a reference to this element as an option? The original element will stay in place.")) return;
 	const uuid = stwStudioMoveSource.uuid;
 	_stwStudioCancelMove();
 	try {
-		const response = await fetch(`/wbol/${encodeURIComponent(uuid)}/move`, {
-			method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
-		});
-		_stwStudioCheckResponse(response);
-		if (!response.ok) throw new Error(`Could not ${option ? "add option" : "move element"} (${response.status}): ${await response.text()}`);
+		await _stwStudioFetch(`/wbol/${encodeURIComponent(uuid)}/move`, "POST", body);
 		_stwStudioMoveStatus(option ? "Option reference added." : "Element moved.");
 		_stwStudioTreeChanged();
 	} catch (error) {
@@ -1035,56 +1035,94 @@ async function _stwStudioMove(anchor, placement) {
 	}
 }
 
-function _stwStudioDragStart(event, anchor) {
-	if (!_stwStudioPickMove(anchor)) {
-		event.preventDefault();
-		return;
-	}
-	event.dataTransfer.effectAllowed = "linkMove";
-	event.dataTransfer.setData("text/plain", anchor.dataset.uuid);
-}
+const stwStudioDropClasses = {
+	before: "stwStudioDropBefore", after: "stwStudioDropAfter", inside: "stwStudioDropInside", option: "stwStudioDropOption"
+};
 
-function _stwStudioDragOver(event, anchor) {
-	const rect = anchor.getBoundingClientRect();
-	const fraction = (event.clientY - rect.top) / rect.height;
-	const placement = fraction < 0.25 ? "before" : fraction > 0.75 ? "after" : "inside";
-	const destination = _stwStudioMoveDestination(anchor, placement);
-	document.querySelectorAll(".stwStudioDropBefore, .stwStudioDropAfter, .stwStudioDropInside, .stwStudioDropOption")
-		.forEach(node => node.classList.remove("stwStudioDropBefore", "stwStudioDropAfter", "stwStudioDropInside", "stwStudioDropOption"));
-	delete anchor.dataset.stwDropPlacement;
-	if (!destination) return;
-	event.preventDefault();
-	event.dataTransfer.dropEffect = destination.option ? "link" : "move";
-	anchor.classList.add(destination.option ? "stwStudioDropOption" :
-		placement === "before" ? "stwStudioDropBefore" : placement === "after" ? "stwStudioDropAfter" : "stwStudioDropInside");
-	anchor.dataset.stwDropPlacement = placement;
-}
-
-function _stwStudioDrop(event, anchor) {
-	event.preventDefault();
-	const placement = anchor.dataset.stwDropPlacement;
-	delete anchor.dataset.stwDropPlacement;
-	if (placement) _stwStudioMove(anchor, placement);
-}
-
-function _stwStudioDragLeave(anchor) {
-	anchor.classList.remove("stwStudioDropBefore", "stwStudioDropAfter", "stwStudioDropInside", "stwStudioDropOption");
+function _stwStudioClearDrop(anchor) {
+	anchor.classList.remove(...Object.values(stwStudioDropClasses));
 	delete anchor.dataset.stwDropPlacement;
 }
 
-function _stwStudioMoveKey(event, anchor) {
-	if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "m") {
+// Adds drag-and-drop and keyboard moving to the anchors matching selector below root. Handlers:
+// pick(anchor, keyboard) starts a move and returns whether it started; target(anchor, placement)
+// returns the destination ({ option: true } for an option reference) or a falsy value;
+// move(anchor, placement) performs it; cancel() ends it; moving() tells whether one is under way;
+// status(message) reports it; the optional placement(anchor, placement) adjusts the pointer placement.
+function _stwStudioEnableMove(root, selector, handlers) {
+	const find = event => event.target instanceof Element ? event.target.closest(selector) : null;
+	const move = (anchor, placement) => {
+		if (handlers.target(anchor, placement)) handlers.move(anchor, placement);
+		else handlers.status("That destination is not available.");
+	};
+	root.addEventListener("dragstart", event => {
+		const anchor = find(event);
+		if (!anchor) return;
+		if (!handlers.pick(anchor, false)) {
+			event.preventDefault();
+			return;
+		}
+		event.dataTransfer.effectAllowed = "linkMove";
+		event.dataTransfer.setData("text/plain", anchor.textContent);
+	});
+	root.addEventListener("dragover", event => {
+		for (const marked of root.querySelectorAll("[data-stw-drop-placement]")) {
+			if (marked.matches(selector)) _stwStudioClearDrop(marked);
+		}
+		const anchor = find(event);
+		if (!anchor) return;
+		const rect = anchor.getBoundingClientRect();
+		const fraction = (event.clientY - rect.top) / rect.height;
+		let placement = fraction < 0.25 ? "before" : fraction > 0.75 ? "after" : "inside";
+		if (handlers.placement) placement = handlers.placement(anchor, placement);
+		const target = handlers.target(anchor, placement);
+		if (!target) return;
 		event.preventDefault();
-		_stwStudioPickMove(anchor);
-	} else if (stwStudioMoveSource && event.key === "Escape") {
+		event.dataTransfer.dropEffect = target.option ? "link" : "move";
+		anchor.classList.add(stwStudioDropClasses[target.dropClass || (target.option ? "option" : placement)]);
+		anchor.dataset.stwDropPlacement = placement;
+	});
+	root.addEventListener("dragleave", event => {
+		const anchor = find(event);
+		if (anchor && !anchor.contains(event.relatedTarget)) _stwStudioClearDrop(anchor);
+	});
+	root.addEventListener("drop", event => {
+		const anchor = find(event);
+		if (!anchor) return;
 		event.preventDefault();
-		_stwStudioCancelMove();
-		_stwStudioMoveStatus("Move cancelled.");
-	} else if (stwStudioMoveSource && event.altKey && ["ArrowUp", "ArrowDown", "ArrowRight"].includes(event.key)) {
-		event.preventDefault();
-		_stwStudioMove(anchor, event.key === "ArrowUp" ? "before" : event.key === "ArrowDown" ? "after" : "inside");
-	}
+		const placement = anchor.dataset.stwDropPlacement;
+		_stwStudioClearDrop(anchor);
+		if (placement) move(anchor, placement);
+	});
+	root.addEventListener("dragend", event => {
+		if (find(event)) handlers.cancel();
+	});
+	root.addEventListener("keydown", event => {
+		const anchor = find(event);
+		if (!anchor) return;
+		if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "m") {
+			event.preventDefault();
+			handlers.pick(anchor, true);
+		} else if (handlers.moving() && event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			handlers.cancel();
+			handlers.status("Move cancelled.");
+		} else if (handlers.moving() && event.altKey && ["ArrowUp", "ArrowDown", "ArrowRight"].includes(event.key)) {
+			event.preventDefault();
+			move(anchor, { ArrowUp: "before", ArrowDown: "after", ArrowRight: "inside" }[event.key]);
+		}
+	});
 }
+
+_stwStudioEnableMove(document, "#c4dbQEFRScZngYaMWKoW8em a[data-uuid]", {
+	pick: _stwStudioPickMove,
+	target: _stwStudioMoveDestination,
+	move: _stwStudioMove,
+	cancel: _stwStudioCancelMove,
+	moving: () => Boolean(stwStudioMoveSource),
+	status: _stwStudioMoveStatus
+});
 
 const stwStudioOptionEditors = new Map();
 
@@ -1102,16 +1140,9 @@ async function _stwStudioOptionsInit() {
 		const endpoint = "/wbol/" + encodeURIComponent(details.stwUuid) + "/options";
 		const status = article.querySelector("[data-option-status]");
 		const changed = () => { status.textContent = "Unsaved option changes."; };
-		const getJson = async url => {
-			const response = await fetch(url);
-			_stwStudioCheckResponse(response);
-			if (!response.ok) throw new Error(await response.text() || "Could not load options");
-			return response.json();
-		};
 		try {
-			const [options, webbase, roles, session] = await Promise.all([
-				getJson(endpoint), getJson("/wbol"), getJson("/wbol/roles/visibility"), getJson("/wbol/session")
-			]);
+			const [options, webbase, roles, session] = await Promise.all(
+				[endpoint, "/wbol", "/wbol/roles/visibility", "/wbol/session"].map(url => _stwStudioFetch(url)));
 			if (!tree.isConnected) continue;
 			const references = [];
 			const paths = new Map();
@@ -1148,7 +1179,7 @@ async function _stwStudioOptionsInit() {
 			const header = article.querySelector(":scope > header");
 			header.dataset.optionPath = "";
 			header.tabIndex = 0;
-			header.title = "Drop here to move an option to the top level.";
+			header.title = "Drop an option or Webbase element here to add it at the top level.";
 			const actions = document.createElement("span");
 			actions.className = "stwStudioEditorActions";
 			actions.append(save, add);
@@ -1178,24 +1209,34 @@ async function _stwStudioOptionsInit() {
 			};
 			const cancelMove = () => {
 				source = undefined;
-				article.querySelectorAll("[data-option-path]").forEach(anchor => {
-					anchor.classList.remove("stwStudioMoveSource", "stwStudioDropBefore", "stwStudioDropAfter", "stwStudioDropInside");
-					delete anchor.dataset.stwDropPlacement;
-				});
+				for (const anchor of article.querySelectorAll("[data-option-path]")) {
+					anchor.classList.remove("stwStudioMoveSource");
+					_stwStudioClearDrop(anchor);
+				}
 			};
 			const destination = (path, placement) => {
-				if (source === undefined || path === source || path.startsWith(source + ".")) return null;
+				if (readonly || saving) return null;
+				const reference = stwStudioMoveSource;
+				if (reference) {
+					if (reference.uuid === details.stwUuid) return null;
+				} else if (source === undefined || path === source || path.startsWith(source + ".")) return null;
 				if (!path && placement !== "inside" || path && placement === "inside" && !menus) return null;
 				const items = placement === "inside" ? path ? (locate(path).options || []) : options : siblings(path);
 				const target = path ? locate(path) : undefined;
-				return { items, target };
+				return { items, target, ...(reference ? { option: true, dropClass: placement === "inside" ? "option" : placement } : {}) };
 			};
 			const move = (path, placement) => {
 				const target = destination(path, placement);
 				if (!target || saving) return;
-				const item = locate(source);
-				const from = siblings(source);
-				from.splice(from.indexOf(item), 1);
+				let item;
+				if (stwStudioMoveSource) {
+					item = { name: {}, ref: stwStudioMoveSource.uuid, parameters: "" };
+					_stwStudioCancelMove();
+				} else {
+					item = locate(source);
+					const from = siblings(source);
+					from.splice(from.indexOf(item), 1);
+				}
 				if (placement === "inside") {
 					if (target.target) target.target.options = target.items;
 					target.items.push(item);
@@ -1209,7 +1250,7 @@ async function _stwStudioOptionsInit() {
 			const open = (path, parent) => {
 				if (saving) return;
 				if ([...stwStudioOptionEditors.values()].some(context => context.owner === article)) return;
-				if (!stwWS || stwWS.readyState !== WebSocket.OPEN) {
+				if (!_stwStudioConnected()) {
 					window.alert("The Studio editor connection is unavailable.");
 					return;
 				}
@@ -1236,10 +1277,7 @@ async function _stwStudioOptionsInit() {
 					}
 				};
 				stwStudioOptionEditors.set(token, context);
-				stwWS.send(JSON.stringify({
-					method: "PATCH", resource: "/stws/edit/option",
-					options: { placeholder: "" }, search: { stwOptionEditor: token }
-				}));
+				_stwStudioSend("/stws/edit/option", { stwOptionEditor: token });
 			};
 			const render = () => {
 				const draw = (items, parent, depth) => {
@@ -1296,58 +1334,23 @@ async function _stwStudioOptionsInit() {
 				event.preventDefault();
 				if (anchor.dataset.optionPath) open(anchor.dataset.optionPath, null);
 			}, true);
-			tree.addEventListener("dragstart", event => {
-				const anchor = event.target.closest("[data-option-path]");
-				if (!anchor || !anchor.dataset.optionPath || readonly || saving) { event.preventDefault(); return; }
-				source = anchor.dataset.optionPath;
-				anchor.classList.add("stwStudioMoveSource");
-				event.dataTransfer.effectAllowed = "move";
-				event.dataTransfer.setData("text/plain", source);
-			});
-			article.addEventListener("dragover", event => {
-				const anchor = event.target.closest("[data-option-path]");
-				article.querySelectorAll("[data-stw-drop-placement]").forEach(_stwStudioDragLeave);
-				if (!anchor) return;
-				const rect = anchor.getBoundingClientRect();
-				const fraction = (event.clientY - rect.top) / rect.height;
-				const placement = !anchor.dataset.optionPath ? "inside" :
-					fraction < 0.25 ? "before" : fraction > 0.75 ? "after" : menus ? "inside" : "after";
-				if (!destination(anchor.dataset.optionPath, placement)) return;
-				event.preventDefault();
-				event.dataTransfer.dropEffect = "move";
-				anchor.dataset.stwDropPlacement = placement;
-				anchor.classList.add(placement === "before" ? "stwStudioDropBefore" : placement === "after" ? "stwStudioDropAfter" : "stwStudioDropInside");
-			});
-			article.addEventListener("dragleave", event => {
-				const anchor = event.target.closest("[data-option-path]");
-				if (anchor && !anchor.contains(event.relatedTarget)) _stwStudioDragLeave(anchor);
-			});
-			article.addEventListener("drop", event => {
-				const anchor = event.target.closest("[data-option-path]");
-				event.preventDefault();
-				if (anchor?.dataset.stwDropPlacement) move(anchor.dataset.optionPath, anchor.dataset.stwDropPlacement);
-			});
-			tree.addEventListener("dragend", cancelMove);
-			article.addEventListener("keydown", event => {
-				const anchor = event.target.closest("[data-option-path]");
-				if (!anchor || readonly || saving) return;
-				if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "m" && anchor.dataset.optionPath) {
-					event.preventDefault();
+			_stwStudioEnableMove(article, "[data-option-path]", {
+				pick(anchor, keyboard) {
+					if (!anchor.dataset.optionPath || readonly || saving) return false;
+					_stwStudioCancelMove();
 					cancelMove();
 					source = anchor.dataset.optionPath;
 					anchor.classList.add("stwStudioMoveSource");
-					status.textContent = "Option selected. Alt+Up/Down places before/after; Alt+Right moves inside. Escape cancels.";
-				} else if (event.key === "Escape" && source !== undefined) {
-					event.preventDefault();
-					event.stopPropagation();
-					cancelMove();
-					status.textContent = "Move cancelled.";
-				} else if (source !== undefined && event.altKey && ["ArrowUp", "ArrowDown", "ArrowRight"].includes(event.key)) {
-					event.preventDefault();
-					const placement = event.key === "ArrowUp" ? "before" : event.key === "ArrowDown" ? "after" : "inside";
-					if (destination(anchor.dataset.optionPath, placement)) move(anchor.dataset.optionPath, placement);
-					else status.textContent = "That destination is not available.";
-				}
+					if (keyboard) status.textContent = "Option selected. Alt+Up/Down places before/after; Alt+Right moves inside. Escape cancels.";
+					return true;
+				},
+				placement: (anchor, placement) => !anchor.dataset.optionPath ? "inside" :
+					placement === "inside" && !menus ? "after" : placement,
+				target: (anchor, placement) => destination(anchor.dataset.optionPath, placement),
+				move: (anchor, placement) => move(anchor.dataset.optionPath, placement),
+				cancel: () => { cancelMove(); _stwStudioCancelMove(); },
+				moving: () => source !== undefined || Boolean(stwStudioMoveSource),
+				status: message => { status.textContent = message; }
 			});
 			setActionsDisabled(readonly);
 			add.onclick = event => {
@@ -1364,12 +1367,7 @@ async function _stwStudioOptionsInit() {
 				setActionsDisabled(true);
 				render();
 				try {
-					const response = await fetch(endpoint, {
-						method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(options)
-					});
-					_stwStudioCheckResponse(response);
-					if (!response.ok) throw new Error(await response.text() || "Could not save options");
-					options.splice(0, options.length, ...await response.json());
+					options.splice(0, options.length, ...await _stwStudioFetch(endpoint, "PUT", options));
 					status.textContent = "Options saved.";
 				} catch (error) {
 					_stwStudioReportError(error);
@@ -1548,10 +1546,7 @@ async function _stwStudioVisibilityInit() {
 			status.textContent = dirty ? "Unsaved visibility changes." : "";
 		};
 		try {
-			const response = await fetch(endpoint);
-			_stwStudioCheckResponse(response);
-			if (!response.ok) throw new Error(await response.text() || "Could not load visibility");
-			visibility = await response.json();
+			visibility = await _stwStudioFetch(endpoint);
 			if (!table.isConnected) continue;
 			setStates();
 			update();
@@ -1565,14 +1560,7 @@ async function _stwStudioVisibilityInit() {
 				update();
 				let saved = false;
 				try {
-					const response = await fetch(endpoint, {
-						method: "PATCH",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify(patch)
-					});
-					_stwStudioCheckResponse(response);
-					if (!response.ok) throw new Error(await response.text() || "Could not save visibility");
-					visibility = await response.json();
+					visibility = await _stwStudioFetch(endpoint, "PATCH", patch);
 					setStates();
 					saved = true;
 				} catch (error) {
@@ -1625,6 +1613,7 @@ function _stwStudioApplyBlockStates() {
 	_stwStudioPrepareEditorHeaders();
 	_stwStudioPrepareAceEditors();
 	if (stwStudioTreeRefreshPending) _stwRefreshStudioTree();
+	_stwStudioUpdateTreeVisibility();
 	const tree = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
 	if (stwStudioPendingPreviewPath && _stwStudioFrame()) {
 		const { path, focusId } = stwStudioPendingPreviewPath;
@@ -1649,32 +1638,71 @@ function _stwStudioApplyBlockStates() {
 	}
 }
 
+function _stwStudioVisibilityRolesInit() {
+	for (const box of document.querySelectorAll("input[data-stw-preview-role]"))
+		box.checked = stwStudioVisibilityRoles.has(box.dataset.stwPreviewRole);
+}
+
+function _stwStudioPreviewRolesChanged(box) {
+	if (box.checked) stwStudioVisibilityRoles.add(box.dataset.stwPreviewRole);
+	else stwStudioVisibilityRoles.delete(box.dataset.stwPreviewRole);
+	stwStudioVisibilityTree = undefined;
+	_stwStudioUpdateTreeVisibility();
+}
+
+async function _stwStudioUpdateTreeVisibility() {
+	const tree = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
+	if (!tree || tree === stwStudioVisibilityTree) return;
+	stwStudioVisibilityTree = tree;
+	const generation = ++stwStudioVisibilityGeneration;
+	try {
+		const params = new URLSearchParams();
+		for (const role of stwStudioVisibilityRoles) params.append("roles", role);
+		const root = await _stwStudioFetch("/wbol?" + params);
+		if (generation !== stwStudioVisibilityGeneration || !tree.isConnected) return;
+		const states = new Map();
+		const visit = node => {
+			if (!Number.isInteger(node.visibility) || node.visibility < 0 || node.visibility > 3)
+				throw new Error("Invalid visibility state in the webbase tree.");
+			states.set(node.uuid, node.visibility);
+			for (const child of node.children || []) visit(child);
+		};
+		visit(root);
+		const icons = [
+			["fa-light fa-fw fa-eye-slash", "Hidden"],
+			["fa-light fa-fw fa-eye", "Visible"],
+			["fa-thin fa-fw fa-eye-slash", "Hidden by inheritance"],
+			["fa-thin fa-fw fa-eye", "Visible by inheritance"]
+		];
+		for (const anchor of tree.querySelectorAll("a[data-uuid]")) {
+			const badge = anchor.closest("li")?.firstElementChild?.querySelector("[data-stw-visibility]");
+			if (!badge || !states.has(anchor.dataset.uuid)) continue;
+			const [className, label] = icons[states.get(anchor.dataset.uuid)];
+			badge.className = className;
+			badge.setAttribute("aria-label", label);
+			badge.title = label;
+		}
+	} catch (error) {
+		if (generation !== stwStudioVisibilityGeneration) return;
+		stwStudioVisibilityTree = undefined;
+		_stwStudioReportError(error);
+	}
+}
+
 function _stwRefreshStudioTree() {
 	if (!document.getElementById("c4dbQEFRScZngYaMWKoW8em")) return;
-	if (!stwWS || stwWS.readyState !== WebSocket.OPEN) {
+	if (!_stwStudioConnected()) {
 		window.alert("The Studio tree could not be refreshed because the connection is unavailable.");
 		return;
 	}
 	stwStudioTreeRefreshPending = false;
-	stwWS.send(JSON.stringify({
-		method: "PATCH", resource: "c4dbQEFRScZngYaMWKoW8em",
-		options: { placeholder: "" }, search: window.location.search
-	}));
+	_stwStudioSend("c4dbQEFRScZngYaMWKoW8em", window.location.search);
 }
 
 function _stwStudioSelectTreeAnchor(anchor) {
 	const tree = anchor.closest("article");
 	tree.querySelector("div.stwSelected")?.classList.remove("stwSelected");
 	anchor.closest("li").firstElementChild.classList.add("stwSelected");
-}
-
-async function _stwStudioTransferResponse(response) {
-	_stwStudioCheckResponse(response);
-	if (!response.ok) {
-		const result = await response.json();
-		throw new Error(result.error || `Request failed (${response.status}).`);
-	}
-	return response.status === 204 ? null : response.json();
 }
 
 function _stwStudioWarnSlugConflicts(result) {
@@ -1685,7 +1713,7 @@ function _stwStudioWarnSlugConflicts(result) {
 
 async function _stwStudioExport(anchor) {
 	if (!window.confirm("The exported file may refer to elements outside this subtree, including by slug. These references will be preserved and may require changes in the destination. Continue?")) return;
-	const result = await _stwStudioTransferResponse(await fetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/export`));
+	const result = await _stwStudioFetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/export`);
 	const name = (result.name || "element").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "") || "element";
 	const url = URL.createObjectURL(new Blob([result.wbol], { type: "application/xml;charset=utf-8" }));
 	try {
@@ -1708,9 +1736,7 @@ function _stwStudioImport(anchor) {
 		try {
 			if (file.size > 2 * 1024 * 1024) throw new Error("The WBOL file is too large.");
 			const wbol = await file.text();
-			const result = await _stwStudioTransferResponse(await fetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/import`, {
-				method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ wbol })
-			}));
+			const result = await _stwStudioFetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/import`, "POST", { wbol });
 			_stwStudioWarnSlugConflicts(result);
 		} catch (error) {
 			console.error("Studio import failed:", error);
@@ -1724,12 +1750,8 @@ async function _stwStudioPaste(anchor) {
 	if (!stwStudioClipboard) return;
 	const { uuid, mode } = stwStudioClipboard;
 	if (mode === "cut" && !window.confirm("Moving may create ambiguous paths if a sibling has the same slug. Continue?")) return;
-	const response = await fetch(`/wbol/${encodeURIComponent(uuid)}/${mode === "cut" ? "move" : "copy"}`, {
-		method: "POST", headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ parentId: anchor.dataset.uuid })
-	});
-	const result = await _stwStudioTransferResponse(response);
-	_stwStudioWarnSlugConflicts(result);
+	_stwStudioWarnSlugConflicts(await _stwStudioFetch(
+		`/wbol/${encodeURIComponent(uuid)}/${mode === "cut" ? "move" : "copy"}`, "POST", { parentId: anchor.dataset.uuid }));
 	if (mode === "cut") stwStudioClipboard = undefined;
 }
 
@@ -1738,9 +1760,7 @@ async function _stwStudioTreeAction(action, anchor) {
 		if (action === "portal") _stwStudioPreviewElement(anchor);
 		else if (action === "approve") {
 			if (!window.confirm("Allow all developers to modify this linked webbaselet?")) return;
-			await _stwStudioTransferResponse(await fetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/approve-development`, {
-				method: "POST", headers: { "Content-Type": "application/json" }
-			}));
+			await _stwStudioFetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/approve-development`, "POST", {});
 		}
 		else if (action === "export") await _stwStudioExport(anchor);
 		else if (action === "import") _stwStudioImport(anchor);
@@ -1751,7 +1771,7 @@ async function _stwStudioTreeAction(action, anchor) {
 		} else if (action === "paste") await _stwStudioPaste(anchor);
 		else if (action === "delete") {
 			if (!window.confirm("Delete this element and all its descendants?")) return;
-			await _stwStudioTransferResponse(await fetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}`, { method: "DELETE" }));
+			await _stwStudioFetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}`, "DELETE");
 		} else {
 			_stwStudioSelectTreeAnchor(anchor);
 			await _stwStudioCreate(action);
@@ -1781,8 +1801,8 @@ function _stwStudioTreeMenuClick(event) {
 async function _stwStudioOpenTreeMenu(anchor, position) {
 	const generation = ++stwStudioTreeMenuGeneration;
 	try {
-		if (!stwWS || stwWS.readyState !== WebSocket.OPEN) throw new Error("The Studio connection is unavailable.");
-		const session = await _stwStudioTransferResponse(await fetch("/wbol/session"));
+		if (!_stwStudioConnected()) throw new Error("The Studio connection is unavailable.");
+		const session = await _stwStudioFetch("/wbol/session");
 		if (generation !== stwStudioTreeMenuGeneration) return;
 		if (!anchor.isConnected) throw new Error("The selected element is no longer available.");
 		_stwStudioSelectTreeAnchor(anchor);
@@ -1880,7 +1900,7 @@ document.addEventListener("keydown", async event => {
 	if (!anchor) return;
 	event.preventDefault();
 	try {
-		const session = await _stwStudioTransferResponse(await fetch("/wbol/session"));
+		const session = await _stwStudioFetch("/wbol/session");
 		if (!anchor.isConnected) throw new Error("The selected element is no longer available.");
 		if (!_stwStudioTreeActionsEnabled(anchor, session.roles)[action]) return;
 		_stwStudioSelectTreeAnchor(anchor);
@@ -2201,20 +2221,22 @@ document.addEventListener("click", _stwHandleNavClick, true);]]></text></layout>
 	opacity: 0.35;
 }
 
-.stwStudioPage textarea {
-	resize: none;
-}
+.stwStudioPage {
+	& textarea {
+		resize: none;
+	}
 
-.stwStudioPage dialog .stwCodeeditor {
-	box-sizing: border-box;
-	border: thin solid;
-	border-radius: 3px;
-}
+	& dialog .stwCodeeditor {
+		box-sizing: border-box;
+		border: thin solid;
+		border-radius: 3px;
+	}
 
-.stwStudioPage dialog:not(.stwStudioAceFullscreen) .stwCodeeditor {
-	height: 5rem;
-	min-height: 5rem;
-	margin: var(--padding) 0 0;
+	& dialog:not(.stwStudioAceFullscreen) .stwCodeeditor {
+		height: 5rem;
+		min-height: 5rem;
+		margin: var(--padding) 0 0;
+	}
 }
 
 dialog.stwStudioAceFullscreen[open] {
@@ -2238,137 +2260,134 @@ dialog.stwStudioAceFullscreen > .stwCodeeditor {
 	min-height: 0;
 }
 
-.stwStudioPage .stwStudioMenuIcon {
-	cursor: pointer;
-	margin-left: 0.4rem;
-}
+.stwStudioPage {
+	.stwStudioMenuIcon {
+		cursor: pointer;
+		margin-left: 0.4rem;
+	}
 
-.stwStudioPage .stwStudioAssistantToggle > button {
-	display: block;
-	width: 100%;
-	padding: var(--padding-reduced) calc(2 * var(--padding));
-	border: 0;
-	background: transparent;
-	color: inherit;
-	cursor: pointer;
-}
+	.stwStudioAssistantToggle > button {
+		display: block;
+		width: 100%;
+		padding: var(--padding-reduced) calc(2 * var(--padding));
+		border: 0;
+		background: transparent;
+		color: inherit;
+		cursor: pointer;
+	}
 
-.stwStudioPage .stwStudioAssistantToggle > button:hover {
-	background: var(--special-hover);
-}
+	.stwStudioAssistantToggle > button:hover {
+		background: var(--special-hover);
+	}
 
-.stwStudioPage .stwStudioAssistantToggle > button[aria-pressed="true"] {
-	color: var(--special);
-}
+	.stwStudioAssistantToggle > button[aria-pressed="true"] {
+		color: var(--special);
+	}
 
-.stwStudioPage .stwStudioTreeMenu nav > menu {
-	flex-direction: column;
-}
+	.stwStudioTreeMenu nav > menu {
+		flex-direction: column;
+	}
 
-.stwStudioPage .stwStudioTreeMenu a {
-	display: grid;
-	grid-template-columns: 1.5rem minmax(0, 1fr) auto;
-	align-items: center;
-	column-gap: 0.4rem;
-}
+	.stwStudioTreeMenu a {
+		display: grid;
+		grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+		align-items: center;
+		column-gap: 0.4rem;
+	}
 
-.stwStudioPage .stwStudioTreeShortcut {
-	opacity: 0.65;
-	white-space: nowrap;
-}
+	.stwStudioTreeShortcut {
+		opacity: 0.65;
+		white-space: nowrap;
+	}
 
-.stwStudioPage .stwStudioTreeMenu a[aria-disabled="true"] {
-	opacity: 0.5;
-	cursor: default;
-}
+	& dialog[data-stw-editor] {
+		width: min(36rem, calc(100vw - 2rem));
+		min-width: 0;
+		height: min(34.5rem, calc(100vh - 2rem));
+	}
 
-.stwStudioPage dialog[data-stw-editor] {
-	width: min(36rem, calc(100vw - 2rem));
-	min-width: 0;
-	height: min(34.5rem, calc(100vh - 2rem));
-}
+	& dialog[data-stw-editor] > article {
+		height: 100%;
+	}
 
-.stwStudioPage dialog[data-stw-editor] > article {
-	height: 100%;
-}
+	& dialog[data-stw-editor] > article > section {
+		display: flex;
+		flex-direction: column;
+	}
 
-.stwStudioPage dialog[data-stw-editor] > article > section {
-	display: flex;
-	flex-direction: column;
-}
+	& dialog[data-stw-editor] > article > section > .stwHTabs > dd:not([hidden]) {
+		display: flex;
+		flex: 1 1 0;
+		min-height: 0;
+	}
 
-.stwStudioPage dialog[data-stw-editor] > article > section > .stwHTabs > dd:not([hidden]) {
-	display: flex;
-	flex: 1 1 0;
-	min-height: 0;
-}
+	& dialog[data-stw-editor] > article > section > .stwHTabs > dd > article:not(:empty) {
+		flex: 1 1 0;
+		min-height: 0;
+	}
 
-.stwStudioPage dialog[data-stw-editor] > article > section > .stwHTabs > dd > article:not(:empty) {
-	flex: 1 1 0;
-	min-height: 0;
-}
+	& dialog:not([data-stw-modal-menu]):focus-within {
+		outline: 3px solid var(--special);
+		outline-offset: 0;
+		z-index: 1003;
+	}
 
-.stwStudioPage dialog:not([data-stw-modal-menu]):focus-within {
-	outline: 3px solid var(--special);
-	outline-offset: 0;
-	z-index: 1003;
-}
+	#frame {
+		--stw-frame-columns: minmax(0, var(--stw-left-width, 25rem)) var(--stw-left-bar-width, 1px) minmax(0, 1fr) var(--stw-right-bar-width, 1px) minmax(0, var(--stw-right-width, 25rem));
+		min-height: 0;
+	}
 
-.stwStudioPage #frame {
-	--stw-frame-columns: minmax(0, var(--stw-left-width, 25rem)) var(--stw-left-bar-width, 1px) minmax(0, 1fr) var(--stw-right-bar-width, 1px) minmax(0, var(--stw-right-width, 25rem));
-	min-height: 0;
-}
+	#frame > #leftPanel,
+	#frame > #rightPanel {
+		max-width: none;
+	}
 
-.stwStudioPage #frame > #leftPanel,
-.stwStudioPage #frame > #rightPanel {
-	max-width: none;
-}
+	#frame > #leftPanel {
+		grid-column: 1;
+	}
 
-.stwStudioPage #frame > #leftPanel {
-	grid-column: 1;
-}
+	#frame > #leftPanel + .stwStudioSplitter {
+		grid-column: 2;
+	}
 
-.stwStudioPage #frame > #leftPanel + .stwStudioSplitter {
-	grid-column: 2;
-}
+	#frame > #main {
+		grid-column: 3;
+	}
 
-.stwStudioPage #frame > #main {
-	grid-column: 3;
-}
+	#frame > #main + .stwStudioSplitter {
+		grid-column: 4;
+	}
 
-.stwStudioPage #frame > #main + .stwStudioSplitter {
-	grid-column: 4;
-}
+	#frame > #rightPanel {
+		grid-column: 5;
+	}
 
-.stwStudioPage #frame > #rightPanel {
-	grid-column: 5;
-}
+	#rightPanel.stwStudioAssistantHidden > #c2qbIP9n0eN3sladhfm26yB {
+		display: none;
+	}
 
-.stwStudioPage #rightPanel.stwStudioAssistantHidden > #c2qbIP9n0eN3sladhfm26yB {
-	display: none;
-}
+	#frame.stwStudioAutoHideLeft > #leftPanel,
+	#frame.stwStudioAutoHideRight > #rightPanel {
+		visibility: hidden;
+	}
 
-.stwStudioPage #frame.stwStudioAutoHideLeft > #leftPanel,
-.stwStudioPage #frame.stwStudioAutoHideRight > #rightPanel {
-	visibility: hidden;
-}
+	.stwStudioSplitter {
+		position: relative;
+		background-color: var(--border);
+		cursor: ew-resize;
+		touch-action: none;
+	}
 
-.stwStudioPage .stwStudioSplitter {
-	position: relative;
-	background-color: var(--border);
-	cursor: ew-resize;
-	touch-action: none;
-}
+	.stwStudioSplitter::before {
+		content: "";
+		position: absolute;
+		inset: 0 -4px;
+	}
 
-.stwStudioPage .stwStudioSplitter::before {
-	content: "";
-	position: absolute;
-	inset: 0 -4px;
-}
-
-.stwStudioPage .stwStudioSplitter:hover,
-.stwStudioPage .stwStudioSplitter:focus-visible {
-	background: var(--special);
+	.stwStudioSplitter:hover,
+	.stwStudioSplitter:focus-visible {
+		background: var(--special);
+	}
 }
 
 .stwStudioWebbaseTree a[data-uuid] {
@@ -2399,6 +2418,10 @@ dialog.stwStudioAceFullscreen > .stwCodeeditor {
 	outline: 2px dashed var(--special);
 }
 
+.stwStudioOptions > header.stwStudioDropOption {
+	outline: 2px dashed var(--special);
+}
+
 .stwStudioOptions [data-option-status] {
 	display: block;
 	flex-basis: 100%;
@@ -2421,11 +2444,13 @@ dialog.stwStudioAceFullscreen > .stwCodeeditor {
 	margin: 0;
 }
 
-.stwStudioPage .stwStudioEditorActions {
-	display: inline-flex;
-	flex: 0 0 auto;
-	order: 1;
-	margin-inline-start: auto;
+.stwStudioPage {
+	.stwStudioEditorActions {
+		display: inline-flex;
+		flex: 0 0 auto;
+		order: 1;
+		margin-inline-start: auto;
+	}
 }
 
 .stwStudioOptionsTree li > div > span,
@@ -2444,7 +2469,9 @@ dialog.stwStudioAceFullscreen > .stwCodeeditor {
 
 .stwStudioOptions [data-option-action][aria-disabled="true"],
 .stwStudioEditorForm [data-stw-editor-action][aria-disabled="true"],
-.stwStudioVisibility [data-stw-visibility-save][aria-disabled="true"] {
+.stwStudioVisibility [data-stw-visibility-save][aria-disabled="true"],
+.stwStudioPage .stwStudioTreeMenu a[aria-disabled="true"],
+.stwStudioPage .stwStudioFileView .stwStudioFileSave[aria-disabled="true"] {
 	cursor: default;
 	opacity: 0.5;
 }
@@ -2480,103 +2507,92 @@ dialog.stwStudioAceFullscreen > .stwCodeeditor {
 	clip-path: inset(50%);
 }
 
-.stwStudioPage #frame > [data-section] > article {
-	flex: 1 1 auto;
-}
+.stwStudioPage {
+	#frame > [data-section] > article {
+		flex: 1 1 auto;
+	}
 
-.stwStudioPage #frame .stwTabs > section,
-.stwStudioPage #frame .stwAccordion > section {
-	display: flex;
-	overflow: hidden;
-}
+	#frame .stwTabs > section,
+	#frame .stwAccordion > section {
+		display: flex;
+		overflow: hidden;
+	}
 
-.stwStudioPage #frame .stwTabs > section > dl {
-	min-width: 0;
-}
+	#frame .stwTabs > section > dl {
+		min-width: 0;
+	}
 
-.stwStudioPage #frame .stwTabs > section > dl > dd {
-	display: flex;
-	flex: 1 1 0;
-	min-width: 0;
-	min-height: 0;
-}
+	#frame .stwTabs > section > dl > dd {
+		display: flex;
+		flex: 1 1 0;
+		min-width: 0;
+		min-height: 0;
+	}
 
-.stwStudioPage #frame .stwTabs > section > dl > dd > article {
-	flex: 1 1 0;
-	min-height: 0;
-	overflow: hidden;
-}
+	#frame .stwTabs > section > dl > dd > article {
+		flex: 1 1 0;
+		min-height: 0;
+		overflow: hidden;
+	}
 
-.stwStudioPage #frame .stwTabs > section > .stwHTabs > div,
-.stwStudioPage #frame .stwTabs > section > .stwVTabs > div {
-	flex: 0 0 auto;
-}
+	#frame .stwTabs > section > .stwHTabs > div,
+	#frame .stwTabs > section > .stwVTabs > div {
+		flex: 0 0 auto;
+	}
 
-.stwStudioPage #frame .stwAccordion > section > dl > dd {
-	flex: 1 1 auto;
-	min-height: 0;
-	overflow: hidden;
-}
+	#frame .stwAccordion > section > dl > dd {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow: hidden;
+	}
 
-.stwStudioPage #frame .stwAccordion > section > dl > dd > article {
-	box-sizing: border-box;
-	height: 100%;
-}
+	#frame .stwAccordion > section > dl > dd > article {
+		box-sizing: border-box;
+		height: 100%;
+	}
 
-.stwStudioPage .stwStudioPortalPreview > section {
-	display: flex;
-}
+	.stwStudioPortalPreview > section {
+		display: flex;
+	}
 
-.stwStudioPage .stwStudioPortalPreview form {
-	flex: 1 1 0;
-	flex-direction: column;
-	min-height: 0;
-}
+	.stwStudioPortalPreview form {
+		flex: 1 1 0;
+		flex-direction: column;
+		min-height: 0;
+	}
 
-.stwStudioPage .stwStudioPortalPreview iframe {
-	flex: 1 1 0;
-	min-height: 0;
-}
+	.stwStudioFileView > section,
+	.stwStudioFileView form {
+		display: flex;
+		flex: 1 1 0;
+		flex-direction: column;
+		min-height: 0;
+	}
 
-.stwStudioPage .stwStudioFileView > section,
-.stwStudioPage .stwStudioFileView form {
-	display: flex;
-	flex: 1 1 0;
-	flex-direction: column;
-	min-height: 0;
-}
+	.stwStudioFileView .stwStudioFileSave {
+		align-self: flex-start;
+		cursor: pointer;
+	}
 
-.stwStudioPage .stwStudioFileView .stwStudioFileSave {
-	align-self: flex-start;
-	cursor: pointer;
-}
+	.stwStudioPortalPreview iframe,
+	.stwStudioFileView textarea[name="contents"],
+	.stwStudioFileView .stwCodeeditor {
+		flex: 1 1 0;
+		min-height: 0;
+	}
 
-.stwStudioPage .stwStudioFileView .stwStudioFileSave[aria-disabled="true"] {
-	cursor: default;
-	opacity: 0.5;
-}
+	.stwStudioFileView form:has(> img) {
+		flex-wrap: nowrap;
+	}
 
-.stwStudioPage .stwStudioFileView textarea[name="contents"] {
-	flex: 1 1 0;
-	min-height: 0;
-}
-
-.stwStudioPage .stwStudioFileView .stwCodeeditor {
-	flex: 1 1 0;
-	min-height: 0;
-}
-
-.stwStudioPage .stwStudioFileView form:has(> img) {
-	flex-wrap: nowrap;
-}
-
-.stwStudioPage .stwStudioFileView form > img {
-	min-width: 0;
-	min-height: 0;
-	max-width: 100%;
-	max-height: 100%;
-	margin: auto;
-	object-fit: contain;
+	.stwStudioFileView form > img {
+		min-width: 0;
+		min-height: 0;
+		max-width: 100%;
+		max-height: 100%;
+		margin: auto;
+		object-fit: contain;
+	}
 }
 ]]></text></layout>
 		</content>
@@ -2646,50 +2662,45 @@ dialog.stwStudioAceFullscreen > .stwCodeeditor {
 					<name>
 						<text xml:lang="en" slug="edit-description"><![CDATA[Element description]]></text>
 					</name>
-					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$,
-						{"readonly": readonly = "true" or $not(blockOwned) ? "true" : ""}])]]></query>
+					<query connector="wbol" parameters="/@uuid"><![CDATA[$]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="uuid" header="" {disabled=@@readonly}')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Description')m(';description;@@description')b(';stwupdate;wbol;/@@uuid')t('Save')]]></text>
+						<text xml:lang="en"><![CDATA[\s('key="uuid" header="" {disabled=@@locked}')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')m(';description;@@description')b(';stwupdate;wbol;/@@uuid')t('Save')]]></text>
 					</layout>
 				</content>
 				<content uuid="c3b2jk7exuuvHmcEWoQwMNP" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
 					<name>
 						<text xml:lang="en" slug="portal-editor-form"><![CDATA[Portal general]]></text>
 					</name>
-					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$,
-						{"readonly": readonly = "true" or $not(blockOwned) ? "true" : ""}])]]></query>
+					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$, {"langs": $join(langs, " ")}])]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="uuid" header="" {disabled=@@readonly}')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Homepage')e(';mainpage;@@mainpage')\rb(';stwupdate;wbol;/@@uuid')t('Save')]]></text>
+						<text xml:lang="en"><![CDATA[\s('key="uuid" header="" {disabled=@@locked}')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Homepage')e(';mainpage;@@mainpage')l('Languages')e(';langs;@@langs')\rb(';stwupdate;wbol;/@@uuid')t('Save')]]></text>
 					</layout>
 				</content>
 				<content uuid="c5lX478nFb2AGAYczVv6GeL" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
 					<name>
 						<text xml:lang="en" slug="area-editor-form"><![CDATA[Area general]]></text>
 					</name>
-					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$,
-						{"readonly": readonly = "true" or $not(blockOwned) ? "true" : ""}])]]></query>
+					<query connector="wbol" parameters="/@uuid"><![CDATA[$]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="uuid" header="" {disabled=@@readonly}')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Mainpage')e(';mainpage;@@mainpage')\rb(';stwupdate;wbol;/@@uuid')t('Save')]]></text>
+						<text xml:lang="en"><![CDATA[\s('key="uuid" header="" {disabled=@@locked}')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Mainpage')e(';mainpage;@@mainpage')\rb(';stwupdate;wbol;/@@uuid')t('Save')]]></text>
 					</layout>
 				</content>
 				<content uuid="c4cyqOoqrUdFXnKqKNKH3WG" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
 					<name>
 						<text xml:lang="en" slug="page-editor-form"><![CDATA[Page general]]></text>
 					</name>
-					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$,
-						{"readonly": readonly = "true" or $not(blockOwned) ? "true" : ""}])]]></query>
+					<query connector="wbol" parameters="/@uuid"><![CDATA[$]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="uuid" header="" {disabled=@@readonly}')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Template')e(';template;@@template')\rb(';stwupdate;wbol;/@@uuid')t('Save')]]></text>
+						<text xml:lang="en"><![CDATA[\s('key="uuid" header="" {disabled=@@locked}')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Template')e(';template;@@template')\rb(';stwupdate;wbol;/@@uuid')t('Save')]]></text>
 					</layout>
 				</content>
 				<content uuid="c2jRaNVKsjvqdp0ojbtcsUv" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
 					<name>
 						<text xml:lang="en" slug="content-editor-form"><![CDATA[Content general]]></text>
 					</name>
-					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$,
-						{"readonly": readonly = "true" or $not(blockOwned) ? "true" : ""}])]]></query>
+					<query connector="wbol" parameters="/@uuid"><![CDATA[$]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="uuid" header="" {disabled=@@readonly}')
+						<text xml:lang="en"><![CDATA[\s('key="uuid" header="" {disabled=@@locked}')
 h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')\tl('Slug')e(';slug;@@slug')\n
 l('Type')D('type;@@type;wbol;/content-types') \tl('Section')e(';section;@@section')\tl('Sequence')e(';sequence;@@sequence')\n
 l('Connector')d('connector;@@connector;wbol;/connectors/names')\tl('Parameters')e(';params;@@params')\n
@@ -2702,11 +2713,10 @@ b(';stwupdate;wbol;/@@uuid')t('Save')]]></text>
 					<name>
 						<text xml:lang="en" slug="edit-options"><![CDATA[Element options]]></text>
 					</name>
-					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$,
-						{"readonly": readonly = "true" or $not(blockOwned) ? "true" : "false"}])]]></query>
+					<query connector="wbol" parameters="/@uuid"><![CDATA[$]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('header=""')
-t(' ')\a('class="fa-light fa-fw fa-plus stwStudioMenuIcon" role="button" tabindex="-1" aria-disabled="true" data-option-action="add" title="Add option" aria-label="Add option" onkeydown="_stwStudioIconKey(event)" data-stw-uuid="@uuid" data-stw-language="@@stwlanguage" data-stw-readonly="@@readonly" data-stw-type="@@type"')
+t(' ')\a('class="fa-light fa-fw fa-plus stwStudioMenuIcon" role="button" tabindex="-1" aria-disabled="true" data-option-action="add" title="Add option" aria-label="Add option" onkeydown="_stwStudioIconKey(event)" data-stw-uuid="@uuid" data-stw-language="@@stwlanguage" data-stw-readonly="@@locked" data-stw-type="@@type"')
 t(' ')\a('class="fa-light fa-fw fa-floppy-disk stwStudioMenuIcon" role="button" tabindex="-1" aria-disabled="true" data-option-action="save" title="Save options" aria-label="Save options" onkeydown="_stwStudioIconKey(event)"')
 t(' ')\a('data-option-status role="status"')
 o('c3PZDwmWucheVDadShqbZno')p('uuid;@uuid')p('stwBlockToken;@stwblocktoken')]]></text>
@@ -2716,18 +2726,7 @@ o('c3PZDwmWucheVDadShqbZno')p('uuid;@uuid')p('stwBlockToken;@stwblocktoken')]]><
 					<name>
 						<text xml:lang="en" slug="options-tree"><![CDATA[Options]]></text>
 					</name>
-					<query connector="wbol" parameters="/@uuid/options"><![CDATA[(
-						$nodes := function($items, $parent) {
-							[$map($items, function($item, $index) {(
-								$path := $parent = "" ? $string($index) : $parent & "." & $string($index);
-								$label := $item.name.*[0] ? $item.name.*[0] : $item.ref ? $item.ref : "(Untitled option)";
-								{"path": $path,
-								 "label": $replace($replace($replace($label, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"),
-								 "children": $nodes($item.options, $path)}
-							)})]
-						};
-						{"path": "", "label": "Options", "children": $nodes($, "")}
-					)]]></query>
+					<query connector="json"><![CDATA[{"path": "", "label": "Options", "children": []}]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[a('#')t('@@label')\a('data-stw-editor data-option-path="@@path" title="Click to edit. Drag to move. Ctrl+Shift+M selects; Alt+Up/Down/Right places; Escape cancels."')
 j('_stwStudioOptionsInit()')
@@ -2757,12 +2756,12 @@ j('_stwStudioOptionEditorInit("@stwoptioneditor")')]]></text>
 					<query connector="wbol" parameters="/roles/visibility"><![CDATA[$map($, function($role) { {"role": $role} })]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('header="" rows="1000" nodata="No roles found"')
-l('Role')f
+l('Role')t('<i class="fa-light fa-fw fa-user-tag" aria-hidden="true"></i> ')f
 l('Visibility')\a('style="text-align:center"')c('visibility;;')\a('disabled data-stw-role="@@role" data-stw-uuid="@uuid" aria-label="Visibility for @@role"')
 j('_stwStudioVisibilityInit()')]]></text>
 					</layout>
 				</content>
-				<content uuid="c3Gqrbh4m2zi4TLz40zUWSI" origin="a1SbDf6uzrOfBICdIgscZx4" type="table">
+				<content uuid="c3Gqrbh4m2zi4TLz40zUWSI" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
 					<name>
 						<text xml:lang="en" slug="connector-list"><![CDATA[Connector list]]></text>
 					</name>
@@ -2771,20 +2770,17 @@ j('_stwStudioVisibilityInit()')]]></text>
 							$replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
 						};
 						$map($, function($item) {
-							{"displayName": $escape($item.name), "displayType": $escape($item.type),
-							 "displayHost": $escape($item.host ? $item.host : "-"), "id": $item.id}
+							{"icon": "<i class='fa-light fa-fw fa-database' aria-hidden='true'></i> ",
+							 "displayName": $escape($item.name), "id": $item.id}
 						})
 					)]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('nodata="No connectors configured" rows="1000"')
-l('')a('/stws/interface/connector')p('connector;@@id')t('<i class="fa-light fa-pen-to-square"></i>')
-l('Name')f
-l('Type')f
-l('Host')f
+fa('/stws/edit/connector')p('connector;@@id')f\a('onclick="_stwStudioOpenSettingsDialog(event)" aria-haspopup="dialog"')
 ]]></text>
 					</layout>
 				</content>
-				<content uuid="c2u2Flw6W2U9xibuP0SGltA" origin="a1SbDf6uzrOfBICdIgscZx4" type="form"
+				<content uuid="c2u2Flw6W2U9xibuP0SGltA" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal"
 					class="stwForm stwCompact">
 					<name>
 						<text xml:lang="en" slug="connector"><![CDATA[Edit connector]]></text>
@@ -2801,28 +2797,28 @@ l('Host')f
 						<text xml:lang="en"><![CDATA[\s('caption="Edit connector"')h('id;@@id')l('Name')e(';name;@@name')\rl('Host')e(';host;@@host')\rl('User')e(';user;@@user')\rl('Database')e(';database;@@database')\rl('Content type')e(';contentType;@@contenttype')\rl('From')e(';from;@@from')\rb('.;stwupdate;wbol;/connectors/@@id')t('Save')b('.;stwdelete;wbol;/connectors/@@id')t('Delete')]]></text>
 					</layout>
 				</content>
-				<content uuid="c71NWK9R5GFesJODcw6kjls" origin="a1SbDf6uzrOfBICdIgscZx4" type="form"
+				<content uuid="c71NWK9R5GFesJODcw6kjls" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal"
 					class="stwForm stwCompact">
 					<name>
 						<text xml:lang="en" slug="connector-new"><![CDATA[New connector]]></text>
 					</name>
-					<query connector="json"><![CDATA[{"id":"","name":"","type":"api","host":"","user":"","database":"","contentType":"","from":"","passwordEnv":"","password":""}]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="New connector"')l('ID')e(';id;@@id')\a('required')\rl('Name')e(';name;@@name')\rl('Type')D('type;@@type;1;api;mysql;postgres;mssql;mongodb;node;imap;smtp')\rl('Host')e(';host;@@host')\rl('User')e(';user;@@user')\rl('Database')e(';database;@@database')\rl('Content type')e(';contentType;@@contenttype')\rl('From')e(';from;@@from')\rl('Password environment variable')e(';passwordEnv;@@passwordenv')\rl('Password')w('password')\rb('.;stwsubmit;wbol;/connectors')t('Create')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="New connector"')l('ID')e(';id;')\a('required')\rl('Name')e(';name;')\rl('Type')D('type;api;1;api;mysql;postgres;mssql;mongodb;node;imap;smtp')\rl('Host')e(';host;')\rl('User')e(';user;')\rl('Database')e(';database;')\rl('Content type')e(';contentType;')\rl('From')e(';from;')\rl('Password environment variable')e(';passwordEnv;')\rl('Password')w('password')\rb('.;stwsubmit;wbol;/connectors')t('Create')]]></text>
 					</layout>
 				</content>
-				<content uuid="c3pl7PUEW2xK77bnaqpjzfn" origin="a1SbDf6uzrOfBICdIgscZx4" type="table">
+				<content uuid="c3pl7PUEW2xK77bnaqpjzfn" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
 					<name>
 						<text xml:lang="en" slug="role-list"><![CDATA[Role list]]></text>
 					</name>
 					<query connector="wbol" parameters="/roles"><![CDATA[$map($, function($role) {
-						{"displayRole": $replace($replace($replace($role, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "role": $role}
+						{"icon": "<i class='fa-light fa-fw fa-user-tag' aria-hidden='true'></i> ",
+						 "displayRole": $replace($replace($replace($role, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "role": $role}
 					})]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('nodata="No roles found" rows="1000"')l('Role')a('/stws/interface')p('role;@@role')f]]></text>
+						<text xml:lang="en"><![CDATA[\s('nodata="No custom roles defined" rows="1000"')fa('/stws/edit/role-details')p('role;@@role')f\a('onclick="_stwStudioOpenSettingsDialog(event)" aria-haspopup="dialog"')]]></text>
 					</layout>
 				</content>
-				<content uuid="c49pTqCkWHltosOtawL5XDz" origin="a1SbDf6uzrOfBICdIgscZx4" type="form"
+				<content uuid="c49pTqCkWHltosOtawL5XDz" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal"
 					class="stwForm stwCompact">
 					<name>
 						<text xml:lang="en" slug="role-details"><![CDATA[Edit role]]></text>
@@ -2835,14 +2831,13 @@ l('Host')f
 						<text xml:lang="en"><![CDATA[\s('caption="Edit role"')h('original;@@original')l('Role')e(';role;@@role')\rb('.;stwupdate;wbol;/roles/@@original')t('Rename')b('.;stwdelete;wbol;/roles/@@original')t('Delete')]]></text>
 					</layout>
 				</content>
-				<content uuid="c0c7hbU3tfFe3kpmVyFeRD7" origin="a1SbDf6uzrOfBICdIgscZx4" type="form"
+				<content uuid="c0c7hbU3tfFe3kpmVyFeRD7" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal"
 					class="stwForm stwCompact">
 					<name>
 						<text xml:lang="en" slug="role-new"><![CDATA[New role]]></text>
 					</name>
-					<query connector="json"><![CDATA[{"role":""}]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="New role"')l('Role')e(';role;@@role')\a('required')\rb('.;stwsubmit;wbol;/roles')t('Create')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="New role"')l('Role')e(';role;')\a('required')\rb('.;stwsubmit;wbol;/roles')t('Create')]]></text>
 					</layout>
 				</content>
 			</children>
@@ -2917,17 +2912,17 @@ fapf\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@
 			</layout>
 			<options>
 				<option ref="c3Gqrbh4m2zi4TLz40zUWSI">
-					<text xml:lang="en"><![CDATA[Connectors <span style="float:right"><i class="fa-thin fa-plus" aria-label="New connector"></i></span>]]></text>
+					<text xml:lang="en"><![CDATA[Connectors <a href="/stws/edit/connector-new" style="float:right" title="New connector" aria-label="New connector" aria-haspopup="dialog" onclick="_stwStudioOpenSettingsDialog(event)"><i class="fa-thin fa-plus" aria-hidden="true"></i></a>]]></text>
 				</option>
 				<option ref="c3pl7PUEW2xK77bnaqpjzfn">
-					<text xml:lang="en"><![CDATA[Roles <span style="float:right"><i class="fa-thin fa-plus" aria-label="New role"></i></span>]]></text>
+					<text xml:lang="en"><![CDATA[Roles <a href="/stws/edit/role-new" style="float:right" title="New role" aria-label="New role" aria-haspopup="dialog" onclick="_stwStudioOpenSettingsDialog(event)"><i class="fa-thin fa-plus" aria-hidden="true"></i></a>]]></text>
 				</option>
 			</options>
 		</content>
 				<content uuid="c0noSBwtDMLHBsBzHQTRC5W" origin="a1SbDf6uzrOfBICdIgscZx4" type="tabs"
 					section="leftPanel" sequence="2">
 					<name>
-						<text xml:lang="en" slug="activities"><![CDATA[activities]]></text>
+						<text xml:lang="en" slug="activities"><![CDATA[Activities]]></text>
 					</name>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('mode="vertical"')j('_stwStudioPrepareActivities("@@stwallow_ai")')]]></text>
@@ -2951,7 +2946,7 @@ fapf\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@
 				<content uuid="c0eBz1gqITmDJFQJBPWWqsk" origin="a1SbDf6uzrOfBICdIgscZx4"
 					type="accordion">
 					<name>
-						<text xml:lang="en" slug="settings"><![CDATA[Structure]]></text>
+						<text xml:lang="en" slug="structure"><![CDATA[Structure]]></text>
 					</name>
 					<query connector="wbol" parameters="/session"><![CDATA[{
 						"saveicon": ("root" in roles or "leaddeveloper" in roles) ?
@@ -2964,10 +2959,24 @@ fapf\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@
 						<option ref="c4dbQEFRScZngYaMWKoW8em">
 							<text xml:lang="en"><![CDATA[Webbase @@saveicon]]></text>
 						</option>
-						<option ref="c3pl7PUEW2xK77bnaqpjzfn">
-							<text xml:lang="en"><![CDATA[Visibilities]]></text>
+						<option ref="c3yHmo0bcieKXdrs7oi5WU1">
+							<text xml:lang="en"><![CDATA[Visibility]]></text>
 						</option>
 					</options>
+				</content>
+				<content uuid="c3yHmo0bcieKXdrs7oi5WU1" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
+					<name>
+						<text xml:lang="en" slug="visibility"><![CDATA[Visibility preview]]></text>
+					</name>
+					<query connector="wbol" parameters="/roles/visibility"><![CDATA[$map($, function($role) {
+						{"icon": "<i class='fa-light fa-fw fa-user-tag' aria-hidden='true'></i> ",
+						 "displayRole": $replace($replace($replace($role, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "role": $role}
+					})]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('header="Select roles to preview tree visibility. No selection uses your session roles." rows="1000" nodata="No roles found"')
+c('previewRole;;')\a('id="stwVisibilityRole-@@role" data-stw-preview-role="@@role" aria-label="Preview visibility for @@role" onclick="event.stopImmediatePropagation()" onchange="_stwStudioPreviewRolesChanged(this)"')ff
+j('_stwStudioVisibilityRolesInit()')]]></text>
+					</layout>
 				</content>
 				<content uuid="c4dbQEFRScZngYaMWKoW8em" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree stwStudioWebbaseTree">
 					<name>
@@ -2985,10 +2994,10 @@ fapf\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@
 							$node.section = "modal" ? "<span class='fa-light fa-fw fa-window-maximize' aria-label='Modal'></span>" :
 							$node.section = "modeless" ? "<span class='fa-light fa-fw fa-window-restore' aria-label='Modeless'></span>" : ""
 						) : "";
-						$visibility := $node.visibility = 0 ? "<span class='fa-light fa-fw fa-eye-slash' aria-label='Hidden'></span>" :
-							$node.visibility = 1 ? "<span class='fa-light fa-fw fa-eye' aria-label='Visible'></span>" :
-							$node.visibility = 2 ? "<span class='fa-thin fa-fw fa-eye-slash' aria-label='Hidden by inheritance'></span>" :
-							$node.visibility = 3 ? "<span class='fa-thin fa-fw fa-eye' aria-label='Visible by inheritance'></span>" : "";
+						$visibility := $node.visibility = 0 ? "<span data-stw-visibility class='fa-light fa-fw fa-eye-slash' aria-label='Hidden'></span>" :
+							$node.visibility = 1 ? "<span data-stw-visibility class='fa-light fa-fw fa-eye' aria-label='Visible'></span>" :
+							$node.visibility = 2 ? "<span data-stw-visibility class='fa-thin fa-fw fa-eye-slash' aria-label='Hidden by inheritance'></span>" :
+							$node.visibility = 3 ? "<span data-stw-visibility class='fa-thin fa-fw fa-eye' aria-label='Visible by inheritance'></span>" : "";
 						$actions := "<i class='fa-light fa-fw fa-ellipsis stwStudioMenuIcon' role='button' tabindex='0' title='Element actions' aria-label='Element actions' aria-haspopup='dialog' onclick='_stwStudioTreeMenuClick(event)' onkeydown='_stwStudioIconKey(event)'></i>";
 						$badges := $lock & $section & $visibility & $actions;
 						$editorurl := "/stws/edit/edit";
@@ -3012,7 +3021,7 @@ fapf\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@
 					)};
 					$tree($, "/"))]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[ft(' ')apf\a('data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." ondragstart="_stwStudioDragStart(event,this)" ondragover="_stwStudioDragOver(event,this)" ondragleave="_stwStudioDragLeave(this)" ondrop="_stwStudioDrop(event,this)" ondragend="_stwStudioCancelMove()" onkeydown="_stwStudioMoveKey(event,this)" onclick="_stwStudioEditTreeElement(event)"')]]></text>
+						<text xml:lang="en"><![CDATA[ft(' ')apf\a('data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." onclick="_stwStudioEditTreeElement(event)"')]]></text>
 					</layout>
 				</content>
 				<content uuid="c0ovmInBnNHda84cEVIm735" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree">
@@ -3116,7 +3125,6 @@ j('void stwStudioReady.then(() => _stwStudioInitializePreview()).catch(error => 
 					<name>
 						<text xml:lang="en" slug="file-editor"><![CDATA[File editor]]></text>
 					</name>
-					<query connector="json"><![CDATA[{}]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('closable=true')
 t(' ')\a('id="c7StudioFileSave000001" class="fa-light fa-floppy-disk stwStudioFileSave" role="button" tabindex="-1" aria-disabled="true" title="Save file" aria-label="Save file" onclick="_stwStudioSaveFile()" onkeydown="_stwStudioIconKey(event)"')
@@ -3130,7 +3138,6 @@ j('_stwStudioFileEditor()')]]></text>
 					<name>
 						<text xml:lang="en" slug="image-viewer"><![CDATA[Image viewer]]></text>
 					</name>
-					<query connector="json"><![CDATA[{}]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('closable=true')
 i('@url')\a('alt="Image preview" onerror="_stwStudioImageError(this)"')

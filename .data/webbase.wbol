@@ -32,6 +32,7 @@
 					<options>
 						<option ref="/sales"/>
 						<option ref="/customers"/>
+						<option ref="/contents"/>
 					</options>
 				</option>
 				<option ref="/quality">
@@ -136,7 +137,237 @@
 							</layout>
 						</content></children>
 				</page></children>
-		</area><page uuid="p6v9TviSz2iiLu9StaJrhVk" origin="w4xSP56cYx8n53DB5oxNXXH">
+		</area><page uuid="p6tx8Vo7CQBgQzzkfzmwAXb" origin="w4xSP56cYx8n53DB5oxNXXH">
+			<name>
+				<text xml:lang="en" slug="contents"><![CDATA[Contents]]></text>
+			</name>
+			<visibility>
+				<role id="guest" visibility="true"/>
+				<role id="user" visibility="true"/>
+			</visibility>
+			<children>
+				<content uuid="c4MzsdUNqYB23SMZlLoSXwQ" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1">
+					<name>
+						<text xml:lang="en" slug="types"><![CDATA[Content types]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="These are the types of contents " ')o('/contents/form')\to('/contents/table')\to('/contents/menus')\to('/contents/accordion')\to('/contents/api')\to('/contents/bpmn')\to('/contents/breadcrumbs')\to('/contents/calendar')\to('/contents/chart')\to('/contents/clientside')\to('/contents/error')\to('/contents/geomap')\to('/contents/graph')\to('/contents/imagemap')\to('/contents/keypad')\to('/contents/languages')\to('/contents/list')\to('/contents/pivot')\to('/contents/script')\to('/contents/shortcut')\to('/contents/style')\to('/contents/tabs')\to('/contents/text')\to('/contents/tree')]]></text>
+					</layout>
+				</content>
+				<content uuid="c5WH962xt5GIwQqNqmm6XpI" origin="w4xSP56cYx8n53DB5oxNXXH" type="form">
+					<name>
+						<text xml:lang="en" slug="form"><![CDATA[Form]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Form"')l('Name')e(';name;Spin the Web')\rl('Email')e('email;email;')\rl('Notes')m('textarea;notes;Try editing these fields.')]]></text>
+					</layout>
+				</content>
+				<content uuid="c4dcLfEuzKbpZdRHTwRjXAC" origin="w4xSP56cYx8n53DB5oxNXXH" type="table">
+					<name>
+						<text xml:lang="en" slug="table"><![CDATA[Table]]></text>
+					</name>
+					<query connector="json"><![CDATA[[{"name":"Form","purpose":"Data entry"},{"name":"Table","purpose":"Tabular records"},{"name":"Tree","purpose":"Hierarchical records"}]]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Table"')l('Content type')fl('Purpose')f]]></text>
+					</layout>
+				</content>
+				<content uuid="c1iY10gYneCytT9jGciyKEb" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus">
+					<name>
+						<text xml:lang="en" slug="menus"><![CDATA[Menus]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Menus"')]]></text>
+					</layout>
+					<options>
+						<option ref="/home"/>
+						<option ref="/contents/table"/>
+						<option ref="/contents/form"/>
+					</options>
+				</content>
+				<content uuid="c4Kucb5FlCd7Y4UCq6mhEOq" origin="w4xSP56cYx8n53DB5oxNXXH" type="accordion">
+					<name>
+						<text xml:lang="en" slug="accordion"><![CDATA[Accordion]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Accordion"')]]></text>
+					</layout>
+					<options>
+						<option ref="/contents/text"/>
+						<option ref="/contents/list"/>
+					</options>
+				</content>
+				<content uuid="c7KjQst2ia4XlwIWZ3inRjD" origin="w4xSP56cYx8n53DB5oxNXXH" type="api">
+					<name>
+						<text xml:lang="en" slug="api"><![CDATA[API]]></text>
+					</name>
+					<documentation>
+						<text xml:lang="en"><![CDATA[HTTP-only resource: open /contents/api directly; it is not rendered through WebSockets.]]></text>
+					</documentation>
+					<query connector="json"><![CDATA[{"mime":"application/json; charset=utf-8","content":"{\"message\":\"Hello from the API content\"}"}]]></query>
+				</content>
+				<content uuid="c5xrbYWaugeHxtN5y93OgQ5" origin="w4xSP56cYx8n53DB5oxNXXH" type="bpmn">
+					<name>
+						<text xml:lang="en" slug="bpmn"><![CDATA[BPMN]]></text>
+					</name>
+					<query connector="json"><![CDATA[{"diagram":"<?xml version='1.0' encoding='UTF-8'?><bpmn:definitions xmlns:bpmn='http://www.omg.org/spec/BPMN/20100524/MODEL' xmlns:bpmndi='http://www.omg.org/spec/BPMN/20100524/DI' xmlns:dc='http://www.omg.org/spec/DD/20100524/DC' xmlns:di='http://www.omg.org/spec/DD/20100524/DI' id='ShowcaseDefinitions' targetNamespace='https://spintheweb.org/contents'><bpmn:process id='ShowcaseProcess' isExecutable='false'><bpmn:startEvent id='Start' name='Request'><bpmn:outgoing>Flow1</bpmn:outgoing></bpmn:startEvent><bpmn:task id='Render' name='Render content'><bpmn:incoming>Flow1</bpmn:incoming><bpmn:outgoing>Flow2</bpmn:outgoing></bpmn:task><bpmn:endEvent id='End' name='Display'><bpmn:incoming>Flow2</bpmn:incoming></bpmn:endEvent><bpmn:sequenceFlow id='Flow1' sourceRef='Start' targetRef='Render'/><bpmn:sequenceFlow id='Flow2' sourceRef='Render' targetRef='End'/></bpmn:process><bpmndi:BPMNDiagram id='ShowcaseDiagram'><bpmndi:BPMNPlane id='ShowcasePlane' bpmnElement='ShowcaseProcess'><bpmndi:BPMNShape id='StartShape' bpmnElement='Start'><dc:Bounds x='50' y='122' width='36' height='36'/></bpmndi:BPMNShape><bpmndi:BPMNShape id='RenderShape' bpmnElement='Render'><dc:Bounds x='140' y='100' width='120' height='80'/></bpmndi:BPMNShape><bpmndi:BPMNShape id='EndShape' bpmnElement='End'><dc:Bounds x='320' y='122' width='36' height='36'/></bpmndi:BPMNShape><bpmndi:BPMNEdge id='Flow1Edge' bpmnElement='Flow1'><di:waypoint x='86' y='140'/><di:waypoint x='140' y='140'/></bpmndi:BPMNEdge><bpmndi:BPMNEdge id='Flow2Edge' bpmnElement='Flow2'><di:waypoint x='260' y='140'/><di:waypoint x='320' y='140'/></bpmndi:BPMNEdge></bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>"}]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="BPMN" field="diagram" mode="view"')]]></text>
+					</layout>
+				</content>
+				<content uuid="c2XBRNSyNdAp6JnFesFBREZ" origin="w4xSP56cYx8n53DB5oxNXXH" type="breadcrumbs">
+					<name>
+						<text xml:lang="en" slug="breadcrumbs"><![CDATA[Breadcrumbs]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Breadcrumbs"')]]></text>
+					</layout>
+				</content>
+				<content uuid="c20GpxjvRuhJ8Sct2yNscTf" origin="w4xSP56cYx8n53DB5oxNXXH" type="calendar">
+					<name>
+						<text xml:lang="en" slug="calendar"><![CDATA[Calendar]]></text>
+					</name>
+					<query connector="json"><![CDATA[[{"date":"2026-12-01","event":"Explore content types"},{"date":"2026-12-15","event":"Build a portal"}]]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Calendar" key="date" date="2026-12-01"')>f]]></text>
+					</layout>
+				</content>
+				<content uuid="c0ioxHQD2pzFpmGqGrYIJP7" origin="w4xSP56cYx8n53DB5oxNXXH" type="chart">
+					<name>
+						<text xml:lang="en" slug="chart"><![CDATA[Chart]]></text>
+					</name>
+					<query connector="json"><![CDATA[[{"day":1,"visits":12},{"day":2,"visits":24},{"day":3,"visits":18},{"day":4,"visits":36}]]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Chart" mode="line"')x('0;Day')y('0;Visits')]]></text>
+					</layout>
+				</content>
+				<content uuid="c2LVhI2vQ8Qjvo6VdDbYvtx" origin="w4xSP56cYx8n53DB5oxNXXH" type="clientside">
+					<name>
+						<text xml:lang="en" slug="clientside"><![CDATA[Clientside]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[console.info("Contents showcase: clientside content loaded.");]]></text>
+					</layout>
+				</content>
+				<content uuid="c3tE20lv7QLLJijimVkSItD" origin="w4xSP56cYx8n53DB5oxNXXH" type="error">
+					<name>
+						<text xml:lang="en" slug="error"><![CDATA[Error]]></text>
+					</name>
+					<documentation>
+						<text xml:lang="en" format="text"><![CDATA[Internal developer-facing error renderer. Direct embedding has no failed-content context and produces a diagnostic for developers, hidden from other visitors.]]></text>
+					</documentation>
+				</content>
+				<content uuid="c59LSCjEVC1kcOk1CVuK8FZ" origin="w4xSP56cYx8n53DB5oxNXXH" type="geomap">
+					<name>
+						<text xml:lang="en" slug="geomap"><![CDATA[Geomap]]></text>
+					</name>
+					<query connector="json"><![CDATA[[{"name":"Prato della Valle","latlng":"45.3985, 11.8761"},{"name":"Basilica of Saint Anthony","latlng":"45.4014, 11.8807"}]]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Geomap" key="latlng"')f]]></text>
+					</layout>
+				</content>
+				<content uuid="c76dm5x9J9TRCkvLqANcdxs" origin="w4xSP56cYx8n53DB5oxNXXH" type="graph">
+					<name>
+						<text xml:lang="en" slug="graph"><![CDATA[Graph]]></text>
+					</name>
+					<query connector="json"><![CDATA[[{"source":"WBOL","target":"WBLL"},{"source":"WBLL","target":"HTML"}]]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Graph" header="This renderer is not implemented yet."')]]></text>
+					</layout>
+				</content>
+				<content uuid="c4HxNtoGHA3VYR2HEPtRGOB" origin="w4xSP56cYx8n53DB5oxNXXH" type="imagemap">
+					<name>
+						<text xml:lang="en" slug="imagemap"><![CDATA[Imagemap]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Imagemap" header="This renderer is not implemented yet."')]]></text>
+					</layout>
+				</content>
+				<content uuid="c45iU9sMVgcYE7wDDZQbUZB" origin="w4xSP56cYx8n53DB5oxNXXH" type="keypad">
+					<name>
+						<text xml:lang="en" slug="keypad"><![CDATA[Keypad]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Keypad" mode="123\n456\n789\n0.{TAB}" header="Focus a field in the sample form, then use these keys."')]]></text>
+					</layout>
+				</content>
+				<content uuid="c5YphoGEOMSCHs7ZoE5Df6g" origin="w4xSP56cYx8n53DB5oxNXXH" type="languages">
+					<name>
+						<text xml:lang="en" slug="languages"><![CDATA[Languages]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Languages"')]]></text>
+					</layout>
+				</content>
+				<content uuid="c0kLys0Agk4Dr1QIyRDsNRN" origin="w4xSP56cYx8n53DB5oxNXXH" type="list">
+					<name>
+						<text xml:lang="en" slug="list"><![CDATA[List]]></text>
+					</name>
+					<query connector="json"><![CDATA[[{"name":"Define the portal in WBOL"},{"name":"Describe presentation in WBLL"},{"name":"Render with Webspinner"}]]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="List"')f]]></text>
+					</layout>
+				</content>
+				<content uuid="c0DkWfnT0wkxBCS4JVtiW8J" origin="w4xSP56cYx8n53DB5oxNXXH" type="pivot">
+					<name>
+						<text xml:lang="en" slug="pivot"><![CDATA[Pivot]]></text>
+					</name>
+					<query connector="json"><![CDATA[[{"category":"Visual","type":"Chart","count":1},{"category":"Visual","type":"Geomap","count":1},{"category":"Navigation","type":"Menus","count":1}]]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Pivot" header="This renderer is not implemented yet."')]]></text>
+					</layout>
+				</content>
+				<content uuid="c5mdRWORInKVlOu9J1AMf5o" origin="w4xSP56cYx8n53DB5oxNXXH" type="clientside">
+					<name>
+						<text xml:lang="en" slug="script"><![CDATA[Script]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[console.info("Contents showcase: script content loaded.");]]></text>
+					</layout>
+				</content>
+				<content uuid="c5xYcjbthdwrVLa2IWbKn9q" origin="w4xSP56cYx8n53DB5oxNXXH" type="shortcut" ref="c34os6WmK3gPsBqXr5h7L8h">
+					<name>
+						<text xml:lang="en" slug="shortcut"><![CDATA[Shortcut]]></text>
+					</name>
+				</content>
+				<content uuid="c1gCOBxpYR3sJl6t3vtp3d8" origin="w4xSP56cYx8n53DB5oxNXXH" type="style">
+					<name>
+						<text xml:lang="en" slug="style"><![CDATA[Style]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[.stwContentsSample { font-style: italic; }]]></text>
+					</layout>
+				</content>
+				<content uuid="c3E2nv7TGwa8zNKYpqkmmKK" origin="w4xSP56cYx8n53DB5oxNXXH" type="tabs">
+					<name>
+						<text xml:lang="en" slug="tabs"><![CDATA[Tabs]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Tabs"')]]></text>
+					</layout>
+					<options>
+						<option ref="/contents/text"/>
+						<option ref="/contents/table"/>
+					</options>
+				</content>
+				<content uuid="c34os6WmK3gPsBqXr5h7L8h" origin="w4xSP56cYx8n53DB5oxNXXH" type="text" class="stwContentsSample">
+					<name>
+						<text xml:lang="en" slug="text"><![CDATA[Text]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[This is a Text content. The Style content makes this sample italic; the Shortcut, Accordion and Tabs reuse it.]]></text>
+					</layout>
+				</content>
+				<content uuid="c7A16bg5XwJP0f0vGDGuEB1" origin="w4xSP56cYx8n53DB5oxNXXH" type="tree">
+					<name>
+						<text xml:lang="en" slug="tree"><![CDATA[Tree]]></text>
+					</name>
+					<query connector="json"><![CDATA[[{"path":"Contents"},{"path":"Contents/Data/Form"},{"path":"Contents/Data/Table"},{"path":"Contents/Navigation/Menus"},{"path":"Contents/Navigation/Breadcrumbs"}]]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Tree" key="path"')l('@@name')]]></text>
+					</layout>
+				</content>
+			</children>
+		</page><page uuid="p6v9TviSz2iiLu9StaJrhVk" origin="w4xSP56cYx8n53DB5oxNXXH">
 			<name>
 				<text xml:lang="en" slug="customers"><![CDATA[Customers]]></text>
 			</name>

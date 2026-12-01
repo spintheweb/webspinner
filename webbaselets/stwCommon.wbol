@@ -18,7 +18,8 @@
 				<role id="user" visibility="true" />
 			</visibility>
 			<children>
-				<content uuid="c7vfs2nNIc8Vf5mA0E1GJNx" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main">
+				<content uuid="c7vfs2nNIc8Vf5mA0E1GJNx" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form"
+					section="main">
 					<name>
 						<text xml:lang="en" slug="password"><![CDATA[Change password]]></text>
 					</name>
@@ -37,7 +38,8 @@
 				<role id="guest" />
 			</visibility>
 			<children>
-				<content uuid="c4kGaf3MFGyDasFe6MMYyWy" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main">
+				<content uuid="c4kGaf3MFGyDasFe6MMYyWy" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table"
+					section="main">
 					<name>
 						<text xml:lang="en" slug="user-list"><![CDATA[Users]]></text>
 					</name>
@@ -105,7 +107,8 @@
 				<role id="leaddeveloper" visibility="true" />
 			</visibility>
 			<children>
-				<content uuid="c3rRZ8w4DOdxgtxUaPfTiv4" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main" sequence="1">
+				<content uuid="c3rRZ8w4DOdxgtxUaPfTiv4" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table"
+					section="main" sequence="1">
 					<name>
 						<text xml:lang="en" slug="inbox"><![CDATA[Inbox]]></text>
 					</name>
@@ -114,7 +117,8 @@
 						<text xml:lang="en"><![CDATA[\s('caption="Inbox" nodata="No messages"')l('From')l('Subject')l('Date')a('/stwc/mail/message')p('uid;@@uid')t('Open')]]></text>
 					</layout>
 				</content>
-				<content uuid="c210zzGYz7QPDJTYYUMExGb" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
+				<content uuid="c210zzGYz7QPDJTYYUMExGb" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form"
+					section="modal">
 					<name>
 						<text xml:lang="en" slug="message"><![CDATA[Message]]></text>
 					</name>
@@ -123,7 +127,8 @@
 						<text xml:lang="en"><![CDATA[\s('caption="@@subject"')l('From')f\rl('To')f\rl('Date')f\rl('Message')f]]></text>
 					</layout>
 				</content>
-				<content uuid="c0PmyD8JT3rVKlB7OdrphTv" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main">
+				<content uuid="c0PmyD8JT3rVKlB7OdrphTv" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form"
+					section="main">
 					<name>
 						<text xml:lang="en" slug="compose"><![CDATA[Compose]]></text>
 					</name>
@@ -161,7 +166,8 @@
 				<role id="root" visibility="false" />
 			</visibility>
 		</content>
-		<content uuid="c3E8j7GKWTKU1z92E74cWfk" origin="w4xSP56cYx8n53DB5oxNXXH" type="form"	class="stwForm stwHorizontal">
+		<content uuid="c3E8j7GKWTKU1z92E74cWfk" origin="w4xSP56cYx8n53DB5oxNXXH" type="form"
+			class="stwForm stwHorizontal">
 			<name>
 				<text xml:lang="en" slug="log-off"><![CDATA[Log off]]></text>
 			</name>

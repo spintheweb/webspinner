@@ -170,6 +170,7 @@
 			<xs:enumeration value="error" />
 			<xs:enumeration value="text" />
 			<xs:enumeration value="table" />
+			<xs:enumeration value="pivot" />
 			<xs:enumeration value="form" />
 			<xs:enumeration value="list" />
 			<xs:enumeration value="graph" />
@@ -234,14 +235,42 @@
 		<xs:union memberTypes="PredefinedRoleIdType CustomRoleIdType" />
 	</xs:simpleType>
 
+	<!-- XML Schema 1.0-compatible webbaselet element type.  Linked and nested variants are
+		distinguished by their attributes and content during application processing. -->
+	<xs:complexType name="WebbaseletElementType">
+		<xs:all>
+			<xs:element name="name" type="NameType" minOccurs="0" />
+			<xs:element name="description" type="DescriptionType" minOccurs="0" />
+			<xs:element name="visibility" type="VisibilityType" minOccurs="0" />
+			<xs:element name="documentation" type="DocumentationType" minOccurs="0" />
+			<xs:element name="children" minOccurs="0">
+				<xs:complexType>
+					<xs:sequence>
+						<xs:choice maxOccurs="unbounded">
+							<xs:element name="area" type="AreaType" />
+							<xs:element name="webbaselet" type="WebbaseletElementType" />
+							<xs:element name="page" type="PageType" />
+							<xs:element name="content" type="ContentType" />
+						</xs:choice>
+					</xs:sequence>
+				</xs:complexType>
+			</xs:element>
+		</xs:all>
+		<xs:attribute name="uuid" type="AreaUuidType" use="required" />
+		<xs:attribute name="origin" type="OriginUuidType" use="optional" />
+		<xs:attribute name="mainpage" type="PageUuidType" use="optional" />
+		<xs:attribute name="inheritContents" type="xs:boolean" use="optional" default="true" />
+		<xs:attribute name="src" type="xs:anyURI" use="optional" />
+		<xs:attribute name="sequence" type="xs:decimal" use="optional" />
+		<xs:attribute name="version" type="xs:token" use="optional" />
+		<xs:attribute name="langs" type="LangsType" use="optional" />
+	</xs:complexType>
+
 	<xs:complexType name="ChildrenType">
 		<xs:sequence>
 			<xs:choice maxOccurs="unbounded">
 				<xs:element name="area" type="AreaType" />
-				<xs:element name="webbaselet">
-					<xs:alternative test="@src" type="LinkedWebbaseletType" />
-					<xs:alternative type="NestedWebbaseletType" />
-				</xs:element>
+				<xs:element name="webbaselet" type="WebbaseletElementType" />
 				<xs:element name="page" type="PageType" />
 				<xs:element name="content" type="ContentType" />
 			</xs:choice>
@@ -266,10 +295,7 @@
 					<xs:sequence>
 						<xs:choice maxOccurs="unbounded">
 							<xs:element name="area" type="AreaType" />
-							<xs:element name="webbaselet">
-								<xs:alternative test="@src" type="LinkedWebbaseletType" />
-								<xs:alternative type="NestedWebbaseletType" />
-							</xs:element>
+							<xs:element name="webbaselet" type="WebbaseletElementType" />
 							<xs:element name="page" type="PageType" />
 							<xs:element name="content" type="ContentType" />
 						</xs:choice>
@@ -301,10 +327,7 @@
 					<xs:sequence>
 						<xs:choice maxOccurs="unbounded">
 							<xs:element name="area" type="AreaType" />
-							<xs:element name="webbaselet">
-								<xs:alternative test="@src" type="LinkedWebbaseletType" />
-								<xs:alternative type="NestedWebbaseletType" />
-							</xs:element>
+							<xs:element name="webbaselet" type="WebbaseletElementType" />
 							<xs:element name="page" type="PageType" />
 							<xs:element name="content" type="ContentType" />
 						</xs:choice>
@@ -333,10 +356,7 @@
 					<xs:sequence>
 						<xs:choice maxOccurs="unbounded">
 							<xs:element name="area" type="AreaType" />
-							<xs:element name="webbaselet">
-								<xs:alternative test="@src" type="LinkedWebbaseletType" />
-								<xs:alternative type="NestedWebbaseletType" />
-							</xs:element>
+							<xs:element name="webbaselet" type="WebbaseletElementType" />
 							<xs:element name="page" type="PageType" />
 							<xs:element name="content" type="ContentType" />
 						</xs:choice>
@@ -446,7 +466,7 @@
 
 	<xs:complexType name="DocumentationTextType" mixed="true">
 		<xs:attribute ref="xml:lang" use="optional" />
-		<xs:attribute name="format" type="xs:string" use="required" />
+		<xs:attribute name="format" type="xs:string" use="optional" default="json" />
 	</xs:complexType>
 
 	<xs:complexType name="OptionsType">

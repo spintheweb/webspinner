@@ -3715,6 +3715,14 @@ test("LeadDeveloper and root can edit the portal without changing its visibility
 		assert.equal(portal.name.get("en"), "Updated");
 		assert.equal(portal.slug.get("en"), "updated");
 		assert.equal(portal.mainpage, "new-home");
+		const lead = ["developer", "leaddeveloper"];
+		assert.equal((await request(lead, "PATCH", { langs: "en it,  fr en" })).status, 200);
+		assert.deepEqual(portal.langs, ["en", "it", "fr"]);
+		for (const langs of ["", "en x!", ["en", 5]]) {
+			assert.equal((await request(lead, "PATCH", { name: "Rejected", langs })).status, 400);
+		}
+		assert.deepEqual(portal.langs, ["en", "it", "fr"]);
+		assert.equal(portal.name.get("en"), "Updated", "a rejected language list leaves the portal unchanged");
 		assert.deepEqual(Object.fromEntries(portal.visibility), { root: true });
 		assert.equal(portal.isVisible({ roles: ["leaddeveloper", "developer"], portal }, "developer") & 1, 0);
 	} finally {
@@ -4456,7 +4464,9 @@ test("Studio broadcasts lock transitions only to authorized connections", async 
 		assert.deepEqual(bobMessages, [{ method: "STW_BLOCK", id: page.uuid, blocked: true, own: false }]);
 		assert.deepEqual(guestMessages, []);
 		assert.equal((await (await call(page.uuid, "GET")).json()).blockOwned, true);
+		assert.equal((await (await call(page.uuid, "GET")).json()).locked, false);
 		assert.equal((await (await call(page.uuid, "GET", otherAlice)).json()).blockOwned, false);
+		assert.equal((await (await call(page.uuid, "GET", otherAlice)).json()).locked, true);
 		assert.equal((await (await call("", "GET")).json()).children[0].children[0].blockOwned, true);
 		assert.equal((await (await call("", "GET", otherAlice)).json()).children[0].children[0].blockOwned, false);
 		const readonly = await (await call(`${page.uuid}/block`, "POST", otherAlice)).json();
@@ -5486,13 +5496,20 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 	const previousRolesPath = process.env.ROLES;
 	const previousUsersPath = process.env.USERS;
 	const directory = await mkdtemp(join(tmpdir(), "webspinner-role-assignment-"));
+	const portal = new STWPortal(WBOL(`<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="role-portal-${Date.now()}">
+		<name><text xml:lang="en" slug="roles">Roles</text></name>
+		<visibility><role id="root"/><role id="guest"/><role id="registered"/></visibility>
+		<children/>
+	</webbase>`));
 	const element = new STWContent({ uuid: `role-test-${Date.now()}`, subtype: "Text" });
+	element.visibility.set("descendant-only", true);
 	element.options = [{ visibility: { editors: false }, options: [{ visibility: { editors: true } }] }];
 	STWIndex.set(element.uuid, element);
 	try {
 		process.env.ROLES = join(directory, "roles.json");
 		process.env.USERS = join(directory, "users.json");
-		await writeFile(process.env.USERS, "[]");
+		await writeFile(process.env.USERS, JSON.stringify([{ user: "outsider", roles: "assigned-only" }]));
+		await writeFile(process.env.ROLES, JSON.stringify(["file-only"]));
 
 		const listedRoles = await handleWbolApi(
 			new Request("http://localhost/wbol/roles/visibility"),
@@ -5514,10 +5531,13 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(body)
 			}),
-			{ roles }
+			{ roles, portal }
 		);
 		const managementRoles = await request("roles", "GET", undefined, ["leaddeveloper"]);
 		const customRoles = await managementRoles.json();
+		assert.deepEqual(customRoles, ["registered"], "only roles declared on the webbase belong to the managed registry");
+		assert.equal((await request("roles/descendant-only", "PATCH", { role: "renamed" }, ["leaddeveloper"])).status, 404);
+		assert.equal((await request("roles/assigned-only", "DELETE", undefined, ["leaddeveloper"])).status, 404);
 		for (const role of ["root", "administrator", "guest", "user", "developer", "leaddeveloper", "seo"]) {
 			assert.equal(customRoles.includes(role), false, `mandatory role ${role} is hidden in management`);
 		}
@@ -5527,6 +5547,9 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 		}
 		assert.equal((await request("roles/visibility", "GET", undefined, ["guest"])).status, 403);
 		assert.equal((await request("roles", "POST", { role: "editors" }, ["leaddeveloper"])).status, 201);
+		assert.equal(portal.visibility.get("editors"), false, "declaring a role does not grant portal access");
+		assert.ok(Object.hasOwn(WBOL(portal.export()).visibility, "editors"), "registered roles survive WBOL export");
+		assert.equal((await request("roles", "POST", { role: "editors" }, ["leaddeveloper"])).status, 409);
 		assert.ok((await (await request("roles", "GET", undefined, ["leaddeveloper"])).json()).includes("editors"));
 		assert.ok((await (await request("roles/visibility", "GET", undefined, ["developer"])).json()).includes("editors"));
 		assert.equal((await request("users", "POST", { user: "editor", password: "pass", roles: ["editors"] }, ["administrator"])).status, 201);
@@ -5534,11 +5557,14 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 		assert.equal((await request("roles/developer", "PATCH", { role: "renamed" }, ["leaddeveloper"])).status, 409);
 		assert.equal((await request("roles/developer", "DELETE", undefined, ["leaddeveloper"])).status, 409);
 		assert.equal((await request("roles/editors", "PATCH", { role: "writers" }, ["leaddeveloper"])).status, 200);
+		assert.equal(portal.visibility.has("editors"), false);
+		assert.equal(portal.visibility.get("writers"), false);
 		assert.equal(element.visibility.get("writers"), true);
 		assert.deepEqual(element.options[0].visibility, { writers: false });
 		assert.deepEqual(element.options[0].options[0].visibility, { writers: true });
 		assert.equal((await STWSecurity.listUsers()).find((user) => user.user === "editor").roles, "writers");
 		assert.equal((await request("roles/writers", "DELETE", undefined, ["leaddeveloper"])).status, 204);
+		assert.equal(portal.visibility.has("writers"), false);
 		assert.equal(element.visibility.has("writers"), false);
 		assert.deepEqual(element.options[0].visibility, {});
 		assert.deepEqual(element.options[0].options[0].visibility, {});
@@ -5580,6 +5606,7 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 		assert.equal(rootSeoRoute.status, 200);
 	} finally {
 		STWIndex.delete(element.uuid);
+		STWIndex.delete(portal.uuid);
 		if (previousRolesPath === undefined) delete process.env.ROLES;
 		else process.env.ROLES = previousRolesPath;
 		if (previousUsersPath === undefined) delete process.env.USERS;
@@ -5590,16 +5617,20 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 
 test("Node connector runs WBPL-expanded queries and actions and reports failures", async () => {
 	const previousConnectorsPath = process.env.CONNECTORS;
+	const previousLauncher = process.env.NODE_LAUNCHER;
 	const previousSecret = process.env.STW_TEST_CONNECTOR_SECRET;
 	const previousDeployed = process.env.DEPLOYED;
 	const directory = await mkdtemp(join(tmpdir(), "webspinner-node-connector-"));
 	const connectorsPath = join(directory, "connectors.json");
-	await writeFile(connectorsPath, JSON.stringify([{ id: "node", name: "Node scripts", type: "node", host: process.execPath }]));
+	await writeFile(connectorsPath, "[]");
 	process.env.CONNECTORS = connectorsPath;
+	process.env.NODE_LAUNCHER = process.execPath;
 	process.env.STW_TEST_CONNECTOR_SECRET = "not for the launcher";
 	process.env.DEPLOYED = "true";
 	try {
 		await STWConnectors.resetRuntime();
+		assert.equal(await STWConnectors.getType("node"), "node");
+		assert.deepEqual(await STWConnectors.getConfigurations(), []);
 		const session = { placeholders: new Map([["@value", "hello"]]) };
 		const query = await STWConnectors.execute(session, {
 			connector: "node",
@@ -5623,11 +5654,21 @@ test("Node connector runs WBPL-expanded queries and actions and reports failures
 		await assert.rejects(STWConnectors.execute(session, {
 			connector: "node", query: 'throw new Error("node failure")'
 		}), /node failure/);
+		delete process.env.NODE_LAUNCHER;
+		await assert.rejects(STWConnectors.execute(session, {
+			connector: "node", query: "console.log(1)"
+		}), /requires an absolute launcher path in NODE_LAUNCHER/);
+		process.env.NODE_LAUNCHER = "node";
+		await assert.rejects(STWConnectors.executeAction(session, "node", "console.log(1)", "POST"),
+			/requires an absolute launcher path in NODE_LAUNCHER/);
 		STWConnectors.connectors.set("unconfigured", { id: "unconfigured", name: "unconfigured", type: "node" });
 		await assert.rejects(STWConnectors.execute(session, {
 			connector: "unconfigured", query: "console.log(1)"
 		}), /requires an absolute launcher path/);
 		process.env.DEPLOYED = "false";
+		const predefined = await STWConnectors.executeAction(session, "node",
+			'console.log(JSON.stringify({ value: process.env.STW_TEST_CONNECTOR_SECRET }))', "POST");
+		assert.deepEqual(predefined.rows, [{ value: "not for the launcher" }]);
 		const unrestricted = await STWConnectors.execute(session, {
 			connector: "unconfigured",
 			query: 'console.log(JSON.stringify({ value: process.env.STW_TEST_CONNECTOR_SECRET }))'
@@ -5647,6 +5688,8 @@ test("Node connector runs WBPL-expanded queries and actions and reports failures
 		await STWConnectors.resetRuntime();
 		if (previousConnectorsPath === undefined) delete process.env.CONNECTORS;
 		else process.env.CONNECTORS = previousConnectorsPath;
+		if (previousLauncher === undefined) delete process.env.NODE_LAUNCHER;
+		else process.env.NODE_LAUNCHER = previousLauncher;
 		if (previousSecret === undefined) delete process.env.STW_TEST_CONNECTOR_SECRET;
 		else process.env.STW_TEST_CONNECTOR_SECRET = previousSecret;
 		if (previousDeployed === undefined) delete process.env.DEPLOYED;
@@ -5668,22 +5711,22 @@ test("only root can configure a Node launcher", async () => {
 		const create = (roles, connector) => handleWbolApi(new Request("http://localhost/wbol/connectors", {
 			method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(connector)
 		}), { roles });
-		const connector = { id: "node", name: "node", type: "node", host: process.execPath };
+		const connector = { id: "node-scripts", name: "node-scripts", type: "node", host: process.execPath };
 		assert.equal((await create(["leaddeveloper"], connector)).status, 403);
 		assert.equal((await create(["root"], { ...connector, host: "node" })).status, 400);
 		assert.equal((await create(["root"], { id: "node-local", type: "node" })).status, 400);
 		assert.equal((await create(["root"], connector)).status, 201);
-		const response = await handleWbolApi(new Request("http://localhost/wbol/connectors/node", {
+		const response = await handleWbolApi(new Request("http://localhost/wbol/connectors/node-scripts", {
 			method: "PATCH", headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ type: "api", host: "https://example.test" })
 		}), { roles: ["leaddeveloper"] });
 		assert.equal(response.status, 403);
-		const changeLauncher = await handleWbolApi(new Request("http://localhost/wbol/connectors/node", {
+		const changeLauncher = await handleWbolApi(new Request("http://localhost/wbol/connectors/node-scripts", {
 			method: "PATCH", headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ host: process.execPath })
 		}), { roles: ["leaddeveloper"] });
 		assert.equal(changeLauncher.status, 403);
-		const remove = await handleWbolApi(new Request("http://localhost/wbol/connectors/node", {
+		const remove = await handleWbolApi(new Request("http://localhost/wbol/connectors/node-scripts", {
 			method: "DELETE"
 		}), { roles: ["leaddeveloper"] });
 		assert.equal(remove.status, 403);
@@ -5720,7 +5763,7 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 		const names = await handleWbolApi(new Request("http://localhost/wbol/connectors/names"), { roles: ["developer"] });
 		assert.equal(names.status, 200);
 		assert.deepEqual((await names.json()).filter((item) => item.id !== "assistant"), [
-			{ id: "json", name: "json" }, { id: "wbol", name: "wbol" }, { id: "sample", name: "Sample API" }
+			{ id: "json", name: "json" }, { id: "node", name: "node" }, { id: "wbol", name: "wbol" }, { id: "sample", name: "Sample API" }
 		]);
 		assert.equal((await handleWbolApi(new Request("http://localhost/wbol/connectors/names"), { roles: ["guest"] })).status, 403);
 		const lead = { roles: ["leaddeveloper"] };
@@ -5733,7 +5776,7 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 		assert.equal(created.status, 201);
 		assert.equal((await created.json()).name, "extra");
 		assert.equal((await update("POST", "", { id: "extra", name: "Other", type: "api", host: "https://example.test" })).status, 409);
-		for (const id of ["json", "wbol", "assistant", "names", "reconnect"]) {
+		for (const id of ["json", "node", "wbol", "assistant", "names", "reconnect"]) {
 			assert.equal((await update("POST", "", { id, type: "api", host: "https://example.test" })).status, 400);
 		}
 		assert.equal((await update("PATCH", "/extra", { id: "changed" })).status, 400);
