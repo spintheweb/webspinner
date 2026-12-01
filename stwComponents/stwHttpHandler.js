@@ -186,7 +186,7 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 				const result = await actionRouter.execute(ctx);
 				if (!result.ok && result.error) {
 					session.placeholders.set("error", result.error.message);
-					if (["stwinsert", "stwupdate", "stwdelete", "stwsubmit"].includes(ctx.action)) {
+					if (["stwinsert", "stwupdate", "stwdelete", "stwsubmit", "stwpwdreset"].includes(ctx.action)) {
 						console.error(`Action ${ctx.action} failed:`, result.error.message);
 						return secureResponse(result.error.message, { status: 400 });
 					}

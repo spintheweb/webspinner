@@ -139,6 +139,9 @@ Implements the `STWList` content type. Renders lists of items from connector wit
 ## stwMenus.js
 
 Implements the `STWMenus` content type. Displays navigation menus, supporting nested and dynamic menu structures.
+Non-clickable options with no visible actionable children are hidden. Empty
+horizontal top-level options remain spacers; menus after a spacer align their
+dropdowns to the right and open nested flyouts to the left.
 
 ---
 

@@ -9,11 +9,19 @@
       <options>
         <option ref="/home" />
         <option ref="/stwc/users" />
+        <option />
+        <option>
+          <text xml:lang="en"><![CDATA[<i class="fa-light fa-user" title="Log on" aria-label="Log on"></i>]]></text>
+          <visibility><role id="guest" visibility="true" /><role id="user" visibility="false" /></visibility>
+          <options>
+            <option ref="c5YDx8tsm6DKd6OGl5BPSG4" />
+          </options>
+        </option>
       </options>
     </content>
-    <content uuid="c5YDx8tsm6DKd6OGl5BPSG4" ref="c5NFNrQaPOxr4yZ4Po3oMwV" origin="w14nTxiSlEw0rXF7tkAcoGp" type="shortcut" section="leftPanel">
+    <content uuid="c5YDx8tsm6DKd6OGl5BPSG4" ref="c5NFNrQaPOxr4yZ4Po3oMwV" origin="w14nTxiSlEw0rXF7tkAcoGp" type="shortcut">
       <name><text xml:lang="en" slug="log-on">Log on</text></name>
-      <visibility><role id="guest" visibility="true" /></visibility>
+      <visibility><role id="guest" visibility="true" /><role id="user" visibility="false" /></visibility>
     </content>
     <content uuid="c0ttDghAkuzPatFd1pVuvVH" ref="c3E8j7GKWTKU1z92E74cWfk" origin="w14nTxiSlEw0rXF7tkAcoGp" type="shortcut" section="leftPanel">
       <name><text xml:lang="en" slug="log-off">Log off</text></name>

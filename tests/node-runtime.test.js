@@ -1188,6 +1188,40 @@ test("content options apply role visibility and still enforce referenced content
 	assert.doesNotMatch(html, /Nested denied|Hidden group|Hidden child|option-hidden/);
 });
 
+test("menus hide non-clickable groups without visible options while preserving spacers", async () => {
+	const hidden = new STWContent({ uuid: "menu-hidden", subtype: "Text" });
+	hidden.isVisible = () => 0;
+	const session = {
+		roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]),
+		portal: { find: (_session, ref) => ref === hidden.uuid ? hidden : undefined }
+	};
+	const menu = new STWMenus({
+		uuid: "empty-menu-groups", subtype: "Menus",
+		options: [
+			{ name: { en: "Empty" } },
+			{ name: { en: "Hidden children" }, options: [
+				{ name: { en: "Denied" }, ref: "/denied", visibility: { guest: false } },
+				{ name: { en: "Hidden target" }, ref: hidden.uuid },
+				{ name: { en: "Empty nested" }, options: [{}] }
+			] },
+			{ name: { en: "Link fallback" }, ref: "/fallback", options: [
+				{ name: { en: "Denied" }, ref: "/denied", visibility: { guest: false } }
+			] },
+			{},
+			{ name: { en: "Visible group" }, options: [{ name: { en: "Visible link" }, ref: "/visible" }] }
+		]
+	});
+	const html = await menu.render(new Request("http://localhost/"), session);
+	assert.doesNotMatch(html, /Empty|Hidden children|Denied|Hidden target/);
+	assert.match(html, /<a href="\/fallback">Link fallback<\/a>/);
+	assert.match(html, /data-stw-menu-spacer><\/li>.*Visible group.*Visible link/);
+
+	menu.layout = new Map([["en", new STWLayout("\\s('vertical')")]]);
+	menu.options = menu.options.slice(0, 2);
+	const emptyVertical = await menu.render(new Request("http://localhost/"), session);
+	assert.doesNotMatch(emptyVertical, /fa-bars|Empty|Hidden children/);
+});
+
 test("modal menus render empty and dash options as separators, including through shortcuts", async () => {
 	const options = [
 		{ name: { en: "Before" }, ref: "#before" },
@@ -2901,6 +2935,47 @@ test("tree content renders path-based rows using the configured key", async () =
 	assert.doesNotMatch(html, /\[object Promise\]/);
 });
 
+test("repeated tree contents bind selection and expansion to their own article", async () => {
+	const tree = new STWTree({ uuid: "repeated-tree", subtype: "Tree", layout: { en: "t('@@name')" } });
+	const html = await tree.render(null, new STWSession("tree-instance-session", {}, null), {
+		fields: ["name", "children"],
+		rows: [{ name: "Parent", children: [{ name: "Child", children: [] }] }]
+	});
+	const script = html.match(/<script name="STWTree" onload="([^"]+)">([\s\S]*?)<\/script>/);
+	assert.ok(script);
+	const context = {};
+	runInNewContext(script[2], context);
+	const instances = Array.from({ length: 2 }, () => {
+		const classes = new Set(["fa-angle-down"]);
+		const icon = { classList: {
+			contains: name => classes.has(name),
+			toggle: name => { if (!classes.delete(name)) classes.add(name); }
+		} };
+		const branch = { style: {} };
+		const row = { classList: { add: name => { row.selected = name; } } };
+		const li = { firstElementChild: row, querySelector: selector => selector === "i" ? icon : branch };
+		const article = {
+			addEventListener: (type, listener) => { assert.equal(type, "click"); article.click = listener; },
+			querySelector: () => null
+		};
+		context.currentScript = { closest: selector => { assert.equal(selector, "article"); return article; } };
+		runInNewContext(`(function () { ${script[1]} }).call(currentScript)`, context);
+		return { article, branch, row, event: {
+			currentTarget: article, target: { tagName: "I", closest: () => li },
+			stopImmediatePropagation() {}, preventDefault() {}
+		} };
+	});
+	instances[0].article.click(instances[0].event);
+	assert.equal(instances[0].branch.style.display, "none");
+	assert.equal(instances[0].row.selected, "stwSelected");
+	assert.equal(instances[1].branch.style.display, undefined);
+	instances[1].article.click(instances[1].event);
+	assert.equal(instances[1].branch.style.display, "none");
+	instances[0].article.click(instances[0].event);
+	assert.equal(instances[0].branch.style.display, "block");
+	assert.equal(instances[1].branch.style.display, "none");
+});
+
 test("WBOL lists registered content types only for developers", async () => {
 	await import("../stwContents/stwError.js");
 	const request = (method = "GET") => new Request("http://localhost/wbol/content-types", { method });
@@ -3305,6 +3380,39 @@ test("form submission without a connector reports an error", async () => {
 		assert.equal(await response.text(), "stwsubmit requires a connector");
 	} finally {
 		console.error = consoleError;
+		STWIndex.delete(id);
+	}
+});
+
+test("password change action returns failures instead of redirecting", async () => {
+	const id = "password-action-error";
+	const content = new STWContent({ uuid: id, subtype: "Form" });
+	content.visibility.set("user", true);
+	STWIndex.set(id, content);
+	const session = new STWSession("password-action-session", {}, STWPortal.instance);
+	session.user = "alice";
+	session.roles = ["user"];
+	const token = signAction({ action: "stwpwdreset", args: [], origin: id, redirect: "http://localhost/profile" }, session.sessionId);
+	const changePassword = STWSecurity.changePassword;
+	const consoleError = console.error;
+	STWSecurity.changePassword = async () => { throw new Error("Current password is incorrect"); };
+	console.error = () => {};
+	try {
+		for (const [confirmation, expected] of [["different", "New passwords do not match"], ["new", "Current password is incorrect"]]) {
+			const formData = new FormData();
+			formData.set("stwAction", "stwpwdreset");
+			formData.set("stwActionToken", token);
+			formData.set("stwOrigin", id);
+			formData.set("old", "wrong");
+			formData.set("new1", "new");
+			formData.set("new2", confirmation);
+			const response = await handleHttp(new Request("http://localhost/profile", { method: "POST", body: formData }), session, session.sessionId);
+			assert.equal(response.status, 400);
+			assert.equal(await response.text(), expected);
+		}
+	} finally {
+		console.error = consoleError;
+		STWSecurity.changePassword = changePassword;
 		STWIndex.delete(id);
 	}
 });
@@ -3966,6 +4074,36 @@ test("saving a Studio editor closes only that editor and refreshes the tree", as
 	});
 	assert.equal(closed, 1);
 	assert.equal(refreshed, 1);
+});
+
+test("breadcrumb controls toggle only their own portal panels, including in the Studio preview", async () => {
+	const source = await readFile("./public/scripts/client.js", "utf8");
+	const portalPanels = { leftPanel: { style: {} }, rightPanel: { style: {} } };
+	const studioPanels = { leftPanel: { style: {} }, rightPanel: { style: {} } };
+	const window = {
+		location: { href: "http://localhost/quality" },
+		parent: { document: { getElementById: id => studioPanels[id] } }
+	};
+	const context = {
+		window, URL, console,
+		document: { addEventListener() {}, getElementById: id => portalPanels[id] }
+	};
+	runInNewContext(source, context);
+	for (const embedded of [false, true]) {
+		window.frameElement = embedded ? { id: "stwStudioPreview" } : null;
+		const panels = portalPanels;
+		for (const id of ["leftPanel", "rightPanel"]) {
+			const event = {
+				currentTarget: { classList: { contains: name => name === "fa-sidebar-flip" && id === "rightPanel" } },
+				target: { className: {} }
+			};
+			context.toggleSidebar(event);
+			assert.equal(panels[id].style.display, "none");
+			assert.equal(studioPanels[id].style.display, undefined);
+			context.toggleSidebar(event);
+			assert.equal(panels[id].style.display, "");
+		}
+	}
 });
 
 test("denied form submissions and role updates do not alert or report success", async () => {

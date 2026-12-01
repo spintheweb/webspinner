@@ -50,9 +50,9 @@ class STWTree extends STWContent {
 		let body = "";
 		if (treeData)
 			body = `<ul>${await renderNode(treeData)}</ul>
-<script name="STWTree" onload="fnSTWTree('${this.uuid}')">
- function fnSTWTree(id) {
-	self.document.getElementById(id).addEventListener("click", event => {
+<script name="STWTree" onload="fnSTWTree(this)">
+ function fnSTWTree(script) {
+	script.closest("article").addEventListener("click", event => {
     event.stopImmediatePropagation();
     const li = event.target.closest("li");
     if (!li) return;

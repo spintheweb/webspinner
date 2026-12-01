@@ -6,8 +6,13 @@
  * @license Apache-2.0
  */
 function toggleSidebar(event) {
-	const sidebar = document.getElementById(event.target.className.indexOf("flip") === -1 ? "leftPanel" : "rightPanel");
-	sidebar.style.display = sidebar.style.display === "none" ? "flex" : "none";
+	const panelId = event.currentTarget.classList.contains("fa-sidebar-flip") ? "rightPanel" : "leftPanel";
+	const sidebar = document.getElementById(panelId);
+	if (!sidebar) {
+		console.error(`Cannot toggle missing panel: ${panelId}`);
+		return;
+	}
+	sidebar.style.display = sidebar.style.display === "none" ? "" : "none";
 }
 
 const stwUsersUrl = new URL(window.location.href);

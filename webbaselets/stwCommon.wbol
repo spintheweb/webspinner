@@ -9,6 +9,25 @@
 		<text xml:lang="en" slug="stwc"><![CDATA[STW Commons]]></text>
 	</name>
 	<children>
+		<page uuid="p6Pi26Pas1d6yjlGSUVUi3s" origin="a5HkpiOOQZesbwiQfOyF7hB">
+			<name>
+				<text xml:lang="en" slug="profile"><![CDATA[Profile]]></text>
+			</name>
+			<visibility>
+				<role id="guest" visibility="false" />
+				<role id="user" visibility="true" />
+			</visibility>
+			<children>
+				<content uuid="c7vfs2nNIc8Vf5mA0E1GJNx" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main">
+					<name>
+						<text xml:lang="en" slug="password"><![CDATA[Change password]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Change password"')l('Current password')w('old')\a('required autocomplete="current-password"')\rl('New password')w('new1')\a('required autocomplete="new-password"')\rl('Confirm new password')w('new2')\a('required autocomplete="new-password"')\rb('/stwc/profile;stwpwdreset')t('Change password')]]></text>
+					</layout>
+				</content>
+			</children>
+		</page>
 		<page uuid="p62eCggnWTgLCY38i1hS3Mo" origin="a5HkpiOOQZesbwiQfOyF7hB">
 			<name>
 				<text xml:lang="en" slug="users"><![CDATA[Users]]></text>
@@ -151,15 +170,14 @@
 				"icon": "developer" in roles ? "fa-helmet-safety" : "fa-user"
 			}]]></query>
 			<layout>
-				<text xml:lang="en"><![CDATA[t(' ')\a('class="fa-light @@icon stwLogoffIcon" aria-hidden="true"')\ta('/stwc/profile')v(';;@@stwloginname')\tb(';stwlogoff')t('<i class="fa-light fa-right-from-bracket"></i>')\a('style="min-width:2rem; padding:0; margin:0 1rem; line-height:1.5rem"')
-j('if ("@@isdeveloper" === "true") {
-	document.querySelectorAll(".stwLogoffIcon").forEach(icon => {
-		icon.removeAttribute("aria-hidden");
-		icon.setAttribute("role", "button");
-		icon.setAttribute("tabindex", "0");
-		icon.setAttribute("title", "Toggle Studio (Alt+F12)");
-		icon.setAttribute("aria-label", "Toggle Studio");
-		icon.style.cursor = "pointer";
+				<text xml:lang="en"><![CDATA[t(' ')\a('class="stwLogoffIcon"')\ta('/stwc/profile')v(';;@@stwloginname')\tb(';stwlogoff')t('<i class="fa-light fa-right-from-bracket"></i>')\a('style="min-width:2rem; padding:0; margin:0 1rem; line-height:1.5rem"')
+j('{
+	const developer = "@@isdeveloper" === "true";
+	const attributes = developer ? `role="button" tabindex="0" title="Toggle Studio (Alt+F12)" aria-label="Toggle Studio" style="cursor:pointer;margin-right:1rem"` : `aria-hidden="true"`;
+	const slot = document.querySelector(".stwLogoffIcon");
+	slot.insertAdjacentHTML("afterbegin", `<i class="fa-light @@icon" ${attributes}></i>`);
+	if (developer) {
+		const icon = slot.firstElementChild;
 		const toggle = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "F12", altKey: true, cancelable: true }));
 		icon.onclick = toggle;
 		icon.onkeydown = event => {
@@ -168,7 +186,7 @@ j('if ("@@isdeveloper" === "true") {
 				toggle();
 			}
 		};
-	});
+	}
 }')]]></text>
 			</layout>
 			<visibility>

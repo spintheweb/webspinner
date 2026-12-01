@@ -92,6 +92,26 @@ aside {
 	max-width: 20rem;
 }
 
+#frame > #leftPanel {
+	grid-column: 1;
+}
+
+#frame > #leftPanel + div {
+	grid-column: 2;
+}
+
+#frame > #main {
+	grid-column: 3;
+}
+
+#frame > #main + div {
+	grid-column: 4;
+}
+
+#frame > #rightPanel {
+	grid-column: 5;
+}
+
 article>h1,
 article>header,
 article>footer {

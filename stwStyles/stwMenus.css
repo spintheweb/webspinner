@@ -72,6 +72,19 @@ dialog[data-stw-modal-menu] .stwMenus nav>menu {
 	left: 100%;
 }
 
+.stwMenus nav>menu>li[data-stw-menu-spacer] ~ li>menu {
+	right: 0;
+}
+
+.stwMenus nav>menu>li[data-stw-menu-spacer] ~ li li>menu {
+	left: auto;
+	right: 100%;
+}
+
+.stwMenus nav>menu>li[data-stw-menu-spacer] ~ li li:has(menu)>div>.fa-angle-right {
+	transform: translateY(-50%) scaleX(-1);
+}
+
 .stwMenus menu li>div {
 	padding: 0 1rem;
 	line-height: 2rem;
