@@ -12,10 +12,10 @@ import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { envGet } from "./stwConfig.js";
 import { isProtectedWebbaselet, markWebbaseletPersisted } from "./stwWebbaselets.js";
 import { WBOL } from "./stwWBOL.js";
-import { normalizeSlug, serializeSTWElement, STWElement } from "../stwElements/stwElement.js";
+import { normalizeMetadata, normalizeSlug, serializeSTWElement, STWElement } from "../stwElements/stwElement.js";
 import { STWContent } from "../stwElements/stwContent.js";
 
-const localized = ["name", "slug", "description", "layout"];
+const localized = ["name", "slug", "metadata", "layout"];
 const allowed = new Set([...localized, "query"]);
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -93,9 +93,6 @@ function validateChanges(element, locale, changes) {
 	if (!(element instanceof STWContent) && ("query" in changes || "layout" in changes)) {
 		throw new TypeError("Only content elements have a query or layout");
 	}
-	if (element.type !== "Page" && "description" in changes) {
-		throw new TypeError("Description can only be saved on pages");
-	}
 	if ("slug" in changes && (!changes.slug || changes.slug !== normalizeSlug(changes.slug))) {
 		throw new TypeError("Slug must contain only lowercase letters, digits, underscores, hyphens or periods");
 	}
@@ -103,10 +100,16 @@ function validateChanges(element, locale, changes) {
 	definition.children = [];
 	const shadow = element instanceof STWContent ? new element.constructor(definition) : new STWElement(definition);
 	shadow.update({ placeholders: new Map([["@@stwlanguage", locale]]) }, changes);
-	for (const field of ["name", "slug", "description"]) {
+	for (const field of ["name", "slug"]) {
 		if (field in changes) shadow[field].set(locale, changes[field]);
 	}
 	return shadow;
+}
+
+function stampMetadata(changes) {
+	if (!changes?.metadata?.trim()) return changes;
+	const metadata = JSON.parse(normalizeMetadata(changes.metadata));
+	return { ...changes, metadata: normalizeMetadata(JSON.stringify({ ...metadata, modified: new Date().toISOString() })) };
 }
 
 function childOrCreate(document, parent, name) {
@@ -123,6 +126,11 @@ function writeLocalized(document, node, field, locale, value) {
 	const matches = children(container, "text").filter((text) => (text.getAttribute("xml:lang") || "en") === locale);
 	if (matches.length > 1) throw new Error(`Duplicate ${field} locale in source`);
 	const text = matches[0] || document.createElementNS(node.namespaceURI, "text");
+	if (field === "metadata" && !value) {
+		if (matches.length) container.removeChild(text);
+		if (!children(container, "text").length) node.removeChild(container);
+		return;
+	}
 	if (!matches.length) {
 		text.setAttribute("xml:lang", locale);
 		container.appendChild(text);
@@ -133,6 +141,7 @@ function writeLocalized(document, node, field, locale, value) {
 
 function applyPersistentChanges(element, locale, changes, revision) {
 	if (isProtectedWebbaselet(element)) throw new Error("Webbaselet is read-only");
+	changes = stampMetadata(changes);
 	const shadow = validateChanges(element, locale, changes);
 	const source = sourceFor(element.uuid);
 	if (source.path !== revision.path || hash(source.source) !== revision.sourceHash ||

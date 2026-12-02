@@ -14,10 +14,10 @@
 	--special-purple: color-mix(in srgb, #b39ddb 70%, white);
 	--special-gray: color-mix(in srgb, #b0b0b0 60%, white);
 
-	--special: var(--special-green);
+	--special: var(--special-blue);
 	--special-hover: color-mix(in srgb, var(--special) 60%, white);
 	--on-special: hsl(0, 0%, 98%);
-	--error: #ff6f61;
+	--error: var(--special-red);
 
 	--padding: 0.4rem;
 	--padding-reduced: 0.25rem;

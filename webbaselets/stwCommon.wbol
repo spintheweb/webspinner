@@ -205,9 +205,9 @@ j('{
 			<name>
 				<text xml:lang="en" slug="configuration"><![CDATA[Configuration]]></text>
 			</name>
-			<description>
-				<text xml:lang="en"><![CDATA[This page allows environment settings management, only the root is allowed to use it.]]></text>
-			</description>
+			<metadata>
+				<text xml:lang="en"><![CDATA[{"description": "This page allows environment settings management, only the root is allowed to use it."}]]></text>
+			</metadata>
 			<visibility>
 				<role id="root" visibility="true" />
 			</visibility>

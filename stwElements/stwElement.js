@@ -30,7 +30,7 @@ class STWElement {
 	icon = "rectangle";
 	name;
 	slug;
-	description;
+	metadata; // Localized JSON object texts describing the element (purpose, author, dates...)
 	visibility;
 	parent;
 	children = [];
@@ -44,7 +44,7 @@ class STWElement {
 		this.name = new Map(Object.entries(element.name || { "en": `New ${this.type}` }));
 		this.slug = new Map(Object.entries(element.slug || { "en": `New ${this.type}`.replace(/[^a-z0-9_]/gi, "").toLowerCase() }));
 		for (const slug of this.slug.values()) assertSlugAllowed(slug);
-		this.description = new Map(Object.entries(element.description || {}));
+		this.metadata = new Map(Object.entries(element.metadata || {}));
 		this.visibility = new Map(Object.entries(element.visibility || {}));
 		this.modified = element.modified || Date.now();
 		this.blocked = "";
@@ -60,8 +60,10 @@ class STWElement {
 		}
 	}
 	getData(session, key) {
-		if (["name", "slug", "description"].includes(key))
+		if (["name", "slug"].includes(key))
 			return this.localize(session, key);
+		if (key === "metadata")
+			return localizedValue(this.metadata, session) ?? "";
 		return "";
 	}
 	getExtra() {
@@ -69,7 +71,45 @@ class STWElement {
 	}
 	setExtra(extra) {
 		this.extra = extra;
+		this.markModified();
+	}
+	/**
+	 * Records a modification: updates the runtime timestamp and stamps the managed
+	 * "modified" metadata field in every metadata language and the portal default language.
+	 */
+	markModified() {
 		this.modified = Date.now();
+		this.stampMetadata({ modified: new Date(this.modified).toISOString() });
+	}
+	/**
+	 * Stamps "created", "author" and "modified" metadata fields on this element and its descendants.
+	 *
+	 * @param author The login of the user that created the elements
+	 */
+	markCreated(author) {
+		const now = Date.now(), iso = new Date(now).toISOString();
+		const stamp = (element) => {
+			element.modified = now;
+			element.stampMetadata({ created: iso, author: author || "", modified: iso });
+			element.children.forEach(stamp);
+		};
+		stamp(this);
+	}
+	stampMetadata(fields) {
+		let root = this;
+		while (root.parent) root = root.parent;
+		const langs = new Set(this.metadata.keys()).add(root.langs?.[0] || "en");
+		for (const lang of langs) {
+			let metadata = {};
+			if (this.metadata.has(lang)) {
+				try {
+					metadata = parseMetadata(this.metadata.get(lang));
+				} catch {
+					continue;
+				}
+			}
+			this.metadata.set(lang, formatMetadata({ ...metadata, ...fields }));
+		}
 	}
 	/**
 	 * @param session The session
@@ -96,7 +136,7 @@ class STWElement {
 			icon: this.icon,
 			name: this.localize(session, "name"),
 			slug: this.localize(session, "slug"),
-			description: this.localize(session, "description"),
+			metadata: localizedValue(this.metadata, session) ?? "",
 			visibility: Object.fromEntries(this.visibility),
 			modified: this.modified,
 			children: this.children.map((child) => child.uuid)
@@ -139,8 +179,8 @@ class STWElement {
 	update(session, data) {
 		this.updateLocalizedField(session, "slug", data.slug);
 		this.updateLocalizedField(session, "name", data.name);
-		this.updateLocalizedField(session, "description", data.description);
-		this.modified = Date.now();
+		this.updateLocalizedField(session, "metadata", data.metadata);
+		this.markModified();
 		if (data.visibility) {
 			this.visibility.clear();
 			for (const [role, visible] of Object.entries(data?.visibility)) {
@@ -156,6 +196,11 @@ class STWElement {
 	updateLocalizedField(session, field, value) {
 		if (typeof value === "string") {
 			if (field === "name" || field === "slug") this.localize(session, field, value);
+			else if (field === "metadata") {
+				const lang = session.placeholders.get("@@stwlanguage");
+				if (value.trim()) this.metadata.set(lang, normalizeMetadata(value));
+				else this.metadata.delete(lang);
+			}
 			else this[field].set(session.placeholders.get("@@stwlanguage"), value);
 			return;
 		}
@@ -166,6 +211,11 @@ class STWElement {
 		}
 		if (field === "slug") {
 			for (const [, slug] of entries) assertSlugAllowed(slug);
+		}
+		if (field === "metadata") {
+			const metadata = entries.filter(([, text]) => text.trim()).map(([lang, text]) => [lang, normalizeMetadata(text)]);
+			this.metadata = new Map(metadata);
+			return;
 		}
 		this[field].clear();
 		for (const [lang, localizedValue] of entries) {
@@ -190,6 +240,26 @@ function assertSlugAllowed(slug) {
 
 function normalizeSlug(slug) {
 	return assertSlugAllowed(slug.replace(/[^a-z0-9_.-]/gi, "").toLowerCase());
+}
+
+function parseMetadata(text) {
+	let metadata;
+	try {
+		metadata = JSON.parse(text);
+	} catch (error) {
+		throw new TypeError(`metadata must be a JSON object: ${error.message}`);
+	}
+	if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata))
+		throw new TypeError("metadata must be a JSON object");
+	return metadata;
+}
+
+function formatMetadata(metadata) {
+	return JSON.stringify(metadata, null, "\t");
+}
+
+function normalizeMetadata(text) {
+	return formatMetadata(parseMetadata(text));
 }
 
 function serializeSTWElement(element) {
@@ -232,6 +302,7 @@ function serializeElementValue(value) {
 export {
 	assertSlugAllowed,
 	normalizeSlug,
+	normalizeMetadata,
 	STWElement,
 	serializeSTWElement,
 	snapshotSTWElement

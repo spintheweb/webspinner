@@ -31,7 +31,7 @@ class STWTabs extends STWContent {
 		placeholders.set("@@stworigin", this.uuid);
 		const { settings, scripts } = await layout.render(records.fields, placeholders, session, "", this.uuid, `stwFA${this.uuid}`);
 		const search = new URL(request.url).search;
-		let body = "<div>", id = "", href = "";
+		let body = "<div>", id = "";
 		for (const option of this.options) {
 			if (!optionIsVisible(option, session, true)) continue;
 			if ((option.ref || "-") === "-")
@@ -43,16 +43,15 @@ class STWTabs extends STWContent {
 					const contentSearch = option.parameters ? `${search}${search ? "&" : "?"}${option.parameters.replace(/^[?&]/, "")}` : search;
 					const contentHref = `${element.uuid}${contentSearch}`;
 					body += `<dt data-ref="${element.uuid}" data-href="${contentHref}"${id ? "" : ' class="stwSelected"'}><span class="stwTabLabel">${name}</span>${await closable(session, element.uuid)}</dt>`;
-					if (!id) {
+					if (!id)
 						id = element.uuid;
-						href = contentHref;
-					}
 				}
 			}
 		}
 		if (!id)
 			return "";
-		body += `</div><dd><article id="${newId("c")}" href="${href}"><i class="fa-light fa-loader fa-spin stwLoading"></i></article></dd>`;
+		// The tabs script requests the selected (or remembered) tab content.
+		body += `</div><dd><article id="${newId("c")}"><i class="fa-light fa-loader fa-spin stwLoading"></i></article></dd>`;
 		const mode = settings.get("mode") || "horizontal";
 		return `<dl class="stw${String(mode)[0].toUpperCase()}Tabs">${body}</dl>
 <script name="STWTabs" onload="fnSTWTabs(this)">
@@ -67,9 +66,39 @@ class STWTabs extends STWContent {
 			document.body.classList.contains("stwStudioPage"))
 			tabs.parentElement.classList.toggle("stwStudioTabsCollapsed", collapsed);
 	};
+	const stateKey = "stwTabs:" + tabs.id;
+	const tabList = () => [...list.querySelectorAll("dt[data-ref]")];
+	const saveState = () => {
+		const selected = list.querySelector("dt.stwSelected");
+		try {
+			sessionStorage.setItem(stateKey, JSON.stringify({
+				ref: selected?.getAttribute("data-ref"), index: tabList().indexOf(selected), collapsed: panel.hidden
+			}));
+		} catch {}
+	};
+	let state = null;
+	try { state = JSON.parse(sessionStorage.getItem(stateKey) || "null"); } catch {}
+	let selected = list.querySelector("dt.stwSelected");
+	if (state?.ref) {
+		const candidates = tabList();
+		const remembered = candidates[state.index]?.getAttribute("data-ref") === state.ref ? candidates[state.index] :
+			candidates.find(tab => tab.getAttribute("data-ref") === state.ref);
+		if (remembered && remembered !== selected) {
+			selected?.classList.remove("stwSelected");
+			remembered.classList.add("stwSelected");
+			selected = remembered;
+		}
+	}
+	const initial = panel.querySelector("article");
+	if (selected && initial)
+		stwWS.send(JSON.stringify({ method: "PATCH", resource: selected.getAttribute("data-href"), options: { placeholder: initial.id }, search: location.search }));
+	if (state?.collapsed) setCollapsed(true);
 	list.addEventListener("click", event => {
     event.stopImmediatePropagation();
-    
+    handleClick(event);
+    saveState();
+	});
+	function handleClick(event) {
     if (event.target.tagName === "I" && event.target.classList.contains("fa-xmark")) {
 		const closing = event.target.closest("dt");
 		if (!closing.classList.contains("stwSelected")) {
@@ -107,7 +136,7 @@ class STWTabs extends STWContent {
        stwWS.send(JSON.stringify({ method: "PATCH", resource: target.getAttribute("data-href"), options: { placeholder: placeholder.id } }));
 		}
     }
-	});
+	}
  }
 <\/script>${scripts || ""}`;
 

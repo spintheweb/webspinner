@@ -79,10 +79,8 @@ function WBOLFragment(element) {
 				obj = Object.assign(parseName(child), obj);
 				break;
 			case "layout":
-			case "description":
+			case "metadata":
 				obj[localName(child)] = parseText(child);
-				break;
-			case "documentation":
 				break;
 			case "connectors":
 				obj.connectors = {};

@@ -2,7 +2,9 @@
  * @fileoverview HTTP API for reading and modifying the in-memory WBOL webbase.
  *
  * Webbase element routes require the `developer` role and Developer-role RBV,
- * except SEO users may read and edit localized metadata on SEO-visible elements:
+ * except SEO users may read metadata and edit names and slugs on SEO-visible
+ * elements, and AI agents may read (GET only) names, slugs and metadata of
+ * AI-agent-visible elements:
  *   - GET /wbol returns the portal tree with effective visibility for `?roles=`;
  *     GET /wbol/:uuid returns one locale-specific element, with `?fallback=false`
  *     suppressing fallback values for missing localized metadata.
@@ -33,8 +35,8 @@
  * User administration under /wbol/users requires `root` or `administrator`.
  * Custom role administration under /wbol/roles requires `root` or
  * `leaddeveloper`; GET /wbol/roles/visibility lists all roles for developers.
- * LeadDeveloper users may manage `developer` and `seo` assignments through
- * /wbol/users/:user/developer and /wbol/users/:user/seo. Connector configuration under /wbol/connectors
+ * LeadDeveloper users may manage `developer`, `seo` and `ai_agent` assignments through
+ * /wbol/users/:user/developer, /wbol/users/:user/seo and /wbol/users/:user/ai_agent. Connector configuration under /wbol/connectors
  * requires `root` or `leaddeveloper`, except Node connectors require `root` to
  * create, change or remove. Developers can list names via
  * GET /wbol/connectors/names.
@@ -54,7 +56,7 @@
 import { STWFactory } from "./stwFactory.js";
 import { secureResponse } from "./stwResponse.js";
 import { STWContent } from "../stwElements/stwContent.js";
-import { normalizeSlug, serializeSTWElement, STWElement } from "../stwElements/stwElement.js";
+import { normalizeMetadata, normalizeSlug, serializeSTWElement, STWElement } from "../stwElements/stwElement.js";
 import { STWArea } from "../stwElements/stwArea.js";
 import { STWPage } from "../stwElements/stwPage.js";
 import { STWPortal } from "../stwElements/stwPortal.js";
@@ -70,7 +72,7 @@ import { XMLSerializer } from "@xmldom/xmldom";
 import { broadcastElementBlock, broadcastElementDeletion, broadcastStudioTreeChange } from "./stwStudioEvents.js";
 import { localizedValue as resolveLocalizedValue } from "./stwLocalization.js";
 import { saveWebbase, WebbaseSaveConflict } from "./stwWBOLSave.js";
-import { isWBOLModified, exportWBOL, registerWBOLExportSource, getWBOLOrigin } from "./stwWBOLExport.js";
+import { isWBOLModified, exportWBOL, getWBOLFragmentSizes, registerWBOLExportSource, getWBOLOrigin } from "./stwWBOLExport.js";
 import { WBOL, WBOL_SOURCE } from "./stwWBOL.js";
 import { newId } from "./stwIds.js";
 
@@ -326,9 +328,10 @@ async function handleWbolApi(request, session) {
 		return jsonResponse({ error: "Not found" }, 404);
 	}
 	if (segments.length > 2) return jsonResponse({ error: "Not found" }, 404);
-	if (!hasDeveloperRole && !hasSeoRole) return jsonResponse({ error: "Forbidden" }, 403);
 	const id = segments[1];
 	const method = request.method.toUpperCase();
+	if (!hasDeveloperRole && !hasSeoRole && (method !== "GET" || !session.roles.includes("ai_agent")))
+		return jsonResponse({ error: "Forbidden" }, 403);
 	try {
 		if (method === "GET") {
 			if (!id && url.searchParams.has("uuid")) {
@@ -339,22 +342,27 @@ async function handleWbolApi(request, session) {
 			if (!(element instanceof STWElement)) return jsonResponse({ error: "Element not found" }, 404);
 			const developerVisible = canEditElement(session, element);
 			const seoVisible = hasSeoRole && Boolean(element.isVisible(session, "seo") & 1);
-			if (id && !developerVisible && !seoVisible) return jsonResponse({ error: "Forbidden" }, 403);
+			const agentVisible = isAiAgentVisible(session, element);
+			if (id && !developerVisible && !seoVisible && !agentVisible) return jsonResponse({ error: "Forbidden" }, 403);
+			const fragmentSizes = getWBOLFragmentSizes(portal);
 			if (id) {
 				const locale = resolveEditingLocale(url, session);
 				const localizedSession = withLocale(session, locale);
 				const result = developerVisible
 					? serializeLocalizedElement(element, localizedSession)
-					: serializeSeoElement(element, localizedSession);
+					: seoVisible
+						? serializeSeoElement(element, localizedSession)
+						: serializeAiAgentElement(element, localizedSession);
+				if (fragmentSizes?.has(element.uuid)) result.size = requireFragmentSize(fragmentSizes, element);
 				if (url.searchParams.get("fallback") === "false") {
-					for (const field of ["name", "slug", "description"])
-						result[field] = element[field].get(locale) || "";
+					for (const field of ["name", "slug", "metadata"])
+						if (field in result) result[field] = element[field].get(locale) || "";
 				}
 				return jsonResponse(result);
 			}
 			const roles = url.searchParams.getAll("roles").flatMap((value) => value.trim().split(/\s+/).filter(Boolean));
 			const visibilitySession = { portal, roles: roles.length ? roles : session.roles };
-			return jsonResponse(filterAccessibleTree(element, session, visibilitySession, true, portal));
+			return jsonResponse(filterAccessibleTree(element, session, visibilitySession, true, portal, fragmentSizes));
 		}
 		if (method === "POST" && !id) {
 			if (!hasDeveloperRole) return jsonResponse({ error: "Forbidden" }, 403);
@@ -380,8 +388,12 @@ async function handleWbolApi(request, session) {
 			parent.children.splice(index, 0, element);
 			element.parent = parent;
 			indexElementTree(element);
+			element.markCreated(session.user);
 			broadcastStudioTreeChange();
-			return jsonResponse(serializeSTWElement(element), 201);
+			const created = serializeSTWElement(element);
+			const fragmentSizes = getWBOLFragmentSizes(session.portal);
+			if (fragmentSizes?.has(element.uuid)) created.size = requireFragmentSize(fragmentSizes, element);
+			return jsonResponse(created, 201);
 		}
 		if (method === "PATCH" && id) {
 			let element = STWIndex.get(id);
@@ -398,10 +410,10 @@ async function handleWbolApi(request, session) {
 				return jsonResponse({ error: "Use the visibility route to change role visibility" }, 403);
 			}
 			const seoOnly = !canDevelop;
-			if (seoOnly && Object.keys(patch).some((field) => !["name", "slug", "description"].includes(field))) {
-				return jsonResponse({ error: "SEO role may update only name, slug, and description" }, 403);
+			if (seoOnly && Object.keys(patch).some((field) => !["name", "slug"].includes(field))) {
+				return jsonResponse({ error: "SEO role may update only name and slug" }, 403);
 			}
-			const hasLocalizedStrings = ["name", "slug", "description"]
+			const hasLocalizedStrings = ["name", "slug", "metadata"]
 				.some((field) => typeof patch[field] === "string");
 			const locale = seoOnly && !hasLocalizedStrings
 				? null
@@ -415,7 +427,7 @@ async function handleWbolApi(request, session) {
 			const updates = { ...patch };
 			delete updates.parentId;
 			delete updates.position;
-			for (const field of ["name", "slug", "description"]) delete updates[field];
+			for (const field of ["name", "slug", "metadata"]) delete updates[field];
 			for (const field of ["uuid", "subtype", "icon", "children", "parent", "modified", "blocked"]) {
 				if (field in updates) return jsonResponse({ error: `${field} cannot be changed through PATCH` }, 400);
 			}
@@ -487,11 +499,15 @@ async function handleWbolApi(request, session) {
 				element = replacement;
 			}
 			applyLocalizedUpdates(element, localizedUpdates);
+			if (localizedUpdates.length) element.markModified();
 			if (moveTo) {
 				moveElement(element, moveTo, movePosition);
 			}
 			broadcastStudioTreeChange();
-			return jsonResponse(seoOnly ? serializeSeoElement(element, localizedSession) : serializeLocalizedElement(element, localizedSession));
+			const updated = seoOnly ? serializeSeoElement(element, localizedSession) : serializeLocalizedElement(element, localizedSession);
+			const fragmentSizes = getWBOLFragmentSizes(session.portal);
+			if (fragmentSizes?.has(element.uuid)) updated.size = requireFragmentSize(fragmentSizes, element);
+			return jsonResponse(updated);
 		}
 		if (method === "DELETE" && id) {
 			const element = STWIndex.get(id);
@@ -551,7 +567,7 @@ async function importWebbaselet(session, parent, xml, mode = "import") {
 		for (const child of Array.from(node.childNodes)) {
 			if (child.nodeType !== 1) continue;
 			const tag = child.localName || child.tagName;
-			if (["name", "children", "visibility", "layout", "query", "description", "documentation", "options"].includes(tag)) {
+			if (["name", "children", "visibility", "layout", "query", "metadata", "options"].includes(tag)) {
 				if (seen.has(tag)) throw new TypeError(`Duplicate ${tag} in WBOL element`);
 				seen.add(tag);
 			}
@@ -637,7 +653,7 @@ async function importWebbaselet(session, parent, xml, mode = "import") {
 		indexElementTree(element);
 	}
 	const slugConflicts = findImportedSlugConflicts(session.portal, parent, created);
-	parent.modified = Date.now();
+	parent.markModified();
 	broadcastStudioTreeChange();
 	return jsonResponse({ ids: created.map(element => element.uuid), slugConflicts }, 201);
 }
@@ -695,36 +711,67 @@ function treeBlockedByOther(element, session) {
 	return blockedByOther(element, session) || element.children.some((child) => treeBlockedByOther(child, session));
 }
 
-function filterAccessibleTree(element, session, visibilitySession, root = false, portal = session.portal) {
+function filterAccessibleTree(element, session, visibilitySession, root = false, portal = session.portal, fragmentSizes) {
 	if (isDeployed() && webbaseletKind(element) === "studio") return null;
 	const developerVisible = canDevelopElement(session, element);
 	const seoVisible = session.roles.includes("seo") && Boolean(element.isVisible(session, "seo") & 1);
-	if (!root && !developerVisible && !seoVisible) return null;
+	const agentVisible = isAiAgentVisible(session, element);
+	if (!root && !developerVisible && !seoVisible && !agentVisible) return null;
 	let result;
 	if (developerVisible || root && session.roles.includes("developer")) {
 		result = serializeSTWElement(element);
 	} else if (seoVisible) {
 		result = serializeSeoElement(element, session);
+	} else if (agentVisible) {
+		result = serializeAiAgentElement(element, session);
 	} else {
 		result = { uuid: element.uuid, type: element.type, subtype: element.subtype || element.type };
 	}
-	result.blocked = element.blocked;
-	result.blockOwned = ownsBlock(element, session);
-	result.unsaved = isWBOLModified(portal, element);
-	const link = linkedRoot(element);
-	result.readonly = isProtectedWebbaselet(element);
-	result.linkedRoot = link?.element === element;
-	result.developmentApproved = Boolean(link?.approved);
-	result.referenceWritable = result.linkedRoot && !isProtectedWebbaselet(element.parent);
+	if (fragmentSizes) result.size = requireFragmentSize(fragmentSizes, element);
 	result.icon = element.icon;
-	result.visibility = element.isVisible(visibilitySession);
 	if (element instanceof STWPortal) result.pathname = "/";
 	else if (element instanceof STWArea || element instanceof STWPage) result.pathname = element.pathname(session);
 	if (element instanceof STWContent) result.section = element.section;
+	// AI agents get a read-only structural view without Studio editing state.
+	if (session.roles.includes("developer") || session.roles.includes("seo")) {
+		result.blocked = element.blocked;
+		result.blockOwned = ownsBlock(element, session);
+		result.unsaved = isWBOLModified(portal, element);
+		const link = linkedRoot(element);
+		result.readonly = isProtectedWebbaselet(element);
+		result.linkedRoot = link?.element === element;
+		result.developmentApproved = Boolean(link?.approved);
+		result.referenceWritable = result.linkedRoot && !isProtectedWebbaselet(element.parent);
+		result.visibility = element.isVisible(visibilitySession);
+	}
 	result.children = element.children
-		.map((child) => filterAccessibleTree(child, session, visibilitySession, false, portal))
+		.map((child) => filterAccessibleTree(child, session, visibilitySession, false, portal, fragmentSizes))
 		.filter(Boolean);
 	return result;
+}
+
+function requireFragmentSize(fragmentSizes, element) {
+	const size = fragmentSizes?.get(element.uuid);
+	if (!Number.isSafeInteger(size))
+		throw new Error(`Could not calculate WBOL fragment size for element ${element.uuid}`);
+	return size;
+}
+
+function isAiAgentVisible(session, element) {
+	return session.roles.includes("ai_agent") && Boolean(element.isVisible(session, "ai_agent") & 1);
+}
+
+function serializeAiAgentElement(element, session) {
+	return {
+		uuid: element.uuid,
+		type: element.type,
+		subtype: element.subtype || element.type,
+		icon: element.icon,
+		name: localizedValue(element, "name", session),
+		slug: localizedValue(element, "slug", session),
+		metadata: localizedValue(element, "metadata", session),
+		metadataReadonly: true
+	};
 }
 
 function serializeSeoElement(element, session) {
@@ -739,7 +786,8 @@ function serializeSeoElement(element, session) {
 		...(isProtectedWebbaselet(element) ? { readonly: "true" } : {}),
 		name: localizedValue(element, "name", session),
 		slug: localizedValue(element, "slug", session),
-		description: localizedValue(element, "description", session)
+		metadata: localizedValue(element, "metadata", session),
+		metadataReadonly: true
 	};
 }
 
@@ -748,7 +796,7 @@ function serializeLocalizedElement(element, session) {
 	result.blockOwned = ownsBlock(element, session);
 	result.locked = isProtectedWebbaselet(element) || !result.blockOwned;
 	if (isProtectedWebbaselet(element)) result.readonly = "true";
-	for (const field of ["name", "slug", "description"]) {
+	for (const field of ["name", "slug", "metadata"]) {
 		result[field] = localizedValue(element, field, session);
 	}
 	if (element instanceof STWContent) {
@@ -781,7 +829,7 @@ function getSupportedLocales(session) {
 
 function prepareLocalizedUpdates(patch, defaultLocale, supportedLocales) {
 	const updates = [];
-	for (const field of ["name", "slug", "description"]) {
+	for (const field of ["name", "slug", "metadata"]) {
 		if (!(field in patch)) continue;
 		const value = patch[field];
 		if (typeof value === "string") {
@@ -809,13 +857,15 @@ function prepareLocalizedUpdates(patch, defaultLocale, supportedLocales) {
 }
 
 function normalizeLocalizedValue(field, value) {
+	if (field === "metadata") return value.trim() ? normalizeMetadata(value) : "";
 	if (field !== "slug") return value;
 	return normalizeSlug(value);
 }
 
 function applyLocalizedUpdates(element, updates) {
 	for (const { field, locale, value } of updates) {
-		element[field].set(locale, value);
+		if (field === "metadata" && !value) element.metadata.delete(locale);
+		else element[field].set(locale, value);
 	}
 }
 
@@ -869,7 +919,7 @@ async function handleMoveRoute(request, element, session) {
 				ref: element.uuid,
 				parameters: ""
 			});
-			destination.modified = Date.now();
+			destination.markModified();
 			broadcastStudioTreeChange();
 			return jsonResponse({
 				uuid: element.uuid,
@@ -911,7 +961,7 @@ async function handleMoveRoute(request, element, session) {
 			return jsonResponse({ error: "position must be a valid child index" }, 400);
 		}
 		moveElement(element, destination, position);
-		destination.modified = Date.now();
+		destination.markModified();
 		broadcastStudioTreeChange();
 		return jsonResponse({
 			uuid: element.uuid,
@@ -963,7 +1013,7 @@ async function handleVisibilityRoute(request, element, session) {
 			else element.visibility.set(role, visible);
 		}
 		if (element instanceof STWPortal) element.visibility.set("root", true);
-		element.modified = Date.now();
+		element.markModified();
 		broadcastStudioTreeChange();
 		return jsonResponse(Object.fromEntries(element.visibility));
 	} catch (error) {
@@ -1002,7 +1052,7 @@ async function handleOptionsRoute(request, element, session) {
 			if (!option) return jsonResponse({ error: "Option path not found" }, 404);
 			if (!(option.name instanceof Map)) option.name = new Map(Object.entries(option.name || {}));
 			option.name.set(locale, patch.name);
-			element.modified = Date.now();
+			element.markModified();
 			broadcastStudioTreeChange();
 			return jsonResponse(serializeOptions(element.options));
 		}
@@ -1049,7 +1099,7 @@ async function handleOptionsRoute(request, element, session) {
 			return jsonResponse({ error: "Options changed during update" }, 409);
 		if (blockedByOther(element, session)) return jsonResponse({ error: "Element is blocked by another session" }, 409);
 		element.options = options;
-		element.modified = Date.now();
+		element.markModified();
 		broadcastStudioTreeChange();
 		return jsonResponse(serializeOptions(element.options));
 	} catch (error) {
@@ -1068,7 +1118,7 @@ async function handlePortalConnectorsRoute(request, portal, session) {
 		}
 		if (blockedByOther(portal, session)) return jsonResponse({ error: "Element is blocked by another session" }, 409);
 		portal.connectors = new Map(Object.entries(connectors));
-		portal.modified = Date.now();
+		portal.markModified();
 		broadcastStudioTreeChange();
 		return jsonResponse(Object.fromEntries(portal.connectors));
 	} catch (error) {
@@ -1264,6 +1314,7 @@ function jsonResponse(body, status = 200, headers) {
 	});
 }
 const connectorTypes = new Set(["api", "imap", "mysql", "postgres", "mssql", "mongodb", "node", "smtp"]);
+const leadAssignableRoles = ["developer", "seo", "ai_agent"];
 async function handleWbolAdminApi(request, session, segments) {
 	const [resource, rawId, action] = segments;
 	if (!["users", "roles", "connectors", "configuration"].includes(resource || "")) return null;
@@ -1271,7 +1322,7 @@ async function handleWbolAdminApi(request, session, segments) {
 	const isAdmin = session.roles.includes("administrator");
 	const isLeadDeveloper = session.roles.includes("leaddeveloper");
 	const isLeadRoleRoute = resource === "users" && segments.length === 3 &&
-		["developer", "seo"].includes(action);
+		leadAssignableRoles.includes(action);
 	const connectorNames = resource === "connectors" && rawId === "names" && action === void 0 && request.method === "GET";
 	const visibilityRoles = resource === "roles" && rawId === "visibility" && action === void 0 && request.method === "GET";
 	const authorized = resource === "configuration"
@@ -1298,7 +1349,7 @@ async function handleWbolAdminApi(request, session, segments) {
 			if (segments.length !== 1) return jsonResponse({ error: "Not found" }, 404);
 			return await configurationRoute(request, method);
 		}
-		if (resource === "users" && segments.length === 3 && ["developer", "seo"].includes(action)) {
+		if (resource === "users" && segments.length === 3 && leadAssignableRoles.includes(action)) {
 			return await userRoleRoute(request, method, id, action);
 		}
 		if (resource === "users" && action !== void 0) return jsonResponse({ error: "Not found" }, 404);
@@ -1385,8 +1436,8 @@ async function usersRoute(request, method, id, session) {
 		if (!isRoot && roles.some((role) => ["root", "leaddeveloper"].includes(role))) {
 			throw new AdminApiError(403, "Only root can assign root or leaddeveloper");
 		}
-		if (!isRoot && !isLeadDeveloper && roles.some((role) => ["developer", "seo"].includes(role))) {
-			throw new AdminApiError(403, "Only LeadDeveloper or root can assign developer and SEO roles");
+		if (!isRoot && !isLeadDeveloper && roles.some((role) => leadAssignableRoles.includes(role))) {
+			throw new AdminApiError(403, "Only LeadDeveloper or root can assign developer, SEO and AI agent roles");
 		}
 		await STWSecurity.createUser(user, name, password, roles, email);
 		return jsonResponse({ user, name, roles: roles.join(","), email }, 201);
@@ -1570,7 +1621,7 @@ async function assertProtectedRoleChangesAllowed(userId, replacementRoles, sessi
 	if (!user) throw new AdminApiError(404, "User not found");
 	const previousRoles = new Set(user.roles.split(",").map((role) => role.trim()));
 	const nextRoles = new Set(replacementRoles);
-	for (const role of ["root", "developer", "leaddeveloper", "seo"]) {
+	for (const role of ["root", "leaddeveloper", ...leadAssignableRoles]) {
 		if (previousRoles.has(role) !== nextRoles.has(role)) {
 			throw new AdminApiError(403, `Only root or LeadDeveloper can change the ${role} role`);
 		}

@@ -278,7 +278,7 @@ class STWActionRouter {
 		}
 		return {
 			ok: true,
-			redirect: ctx.url || "/",
+			redirect: session.dev ? "/stws" : ctx.url || "/",
 			data: { user: username },
 			rotateSession: true,
 			preserveIdentity: true

@@ -67,7 +67,7 @@
 		<xs:all>
 			<xs:element name="name" type="NameType" />
 			<xs:element name="connectors" type="ConnectorsType" minOccurs="0" />
-			<xs:element name="documentation" type="DocumentationType" minOccurs="0" maxOccurs="1" />
+			<xs:element name="metadata" type="MetadataType" minOccurs="0" />
 			<!-- Also the role registry: declares every role in the webbase with its default visibility -->
 			<xs:element name="visibility" type="WebbaseVisibilityType" minOccurs="0" />
 			<xs:element name="children" type="ChildrenType" minOccurs="1" maxOccurs="1" />
@@ -221,7 +221,7 @@
 			<xs:enumeration value="developer" />
 			<xs:enumeration value="leaddeveloper" />
 			<xs:enumeration value="seo" />
-			<xs:enumeration value="ai" />
+			<xs:enumeration value="ai_agent" />
 		</xs:restriction>
 	</xs:simpleType>
 
@@ -240,9 +240,8 @@
 	<xs:complexType name="WebbaseletElementType">
 		<xs:all>
 			<xs:element name="name" type="NameType" minOccurs="0" />
-			<xs:element name="description" type="DescriptionType" minOccurs="0" />
 			<xs:element name="visibility" type="VisibilityType" minOccurs="0" />
-			<xs:element name="documentation" type="DocumentationType" minOccurs="0" />
+			<xs:element name="metadata" type="MetadataType" minOccurs="0" />
 			<xs:element name="children" minOccurs="0">
 				<xs:complexType>
 					<xs:sequence>
@@ -289,7 +288,7 @@
 		<xs:all>
 			<xs:element name="name" type="NameType" />
 			<xs:element name="visibility" type="VisibilityType" minOccurs="0" />
-			<xs:element name="documentation" type="DocumentationType" minOccurs="0" />
+			<xs:element name="metadata" type="MetadataType" minOccurs="0" />
 			<xs:element name="children" minOccurs="0">
 				<xs:complexType>
 					<xs:sequence>
@@ -319,9 +318,8 @@
 	<xs:complexType name="NestedWebbaseletType">
 		<xs:all>
 			<xs:element name="name" type="NameType" />
-			<xs:element name="description" type="DescriptionType" minOccurs="0" />
 			<xs:element name="visibility" type="VisibilityType" minOccurs="0" />
-			<xs:element name="documentation" type="DocumentationType" minOccurs="0" />
+			<xs:element name="metadata" type="MetadataType" minOccurs="0" />
 			<xs:element name="children" minOccurs="0">
 				<xs:complexType>
 					<xs:sequence>
@@ -348,9 +346,8 @@
 	<xs:complexType name="WebbaseletType">
 		<xs:all>
 			<xs:element name="name" type="NameType" />
-			<xs:element name="description" type="DescriptionType" minOccurs="0" />
 			<xs:element name="visibility" type="VisibilityType" minOccurs="0" />
-			<xs:element name="documentation" type="DocumentationType" minOccurs="0" />
+			<xs:element name="metadata" type="MetadataType" minOccurs="0" />
 			<xs:element name="children" minOccurs="0">
 				<xs:complexType>
 					<xs:sequence>
@@ -376,9 +373,8 @@
 	<xs:complexType name="PageType">
 		<xs:all>
 			<xs:element name="name" type="NameType" />
-			<xs:element name="description" type="DescriptionType" minOccurs="0" />
 			<xs:element name="visibility" type="VisibilityType" minOccurs="0" />
-			<xs:element name="documentation" type="DocumentationType" minOccurs="0" />
+			<xs:element name="metadata" type="MetadataType" minOccurs="0" />
 			<xs:element name="children" type="PageChildrenType" minOccurs="0" />
 		</xs:all>
 		<xs:attribute name="uuid" type="PageUuidType" use="required" />
@@ -413,7 +409,7 @@
 			<xs:element name="name" type="NameType" />
 			<xs:element name="query" type="QueryType" minOccurs="0" maxOccurs="1" />
 			<xs:element name="layout" type="LayoutType" minOccurs="0" maxOccurs="1" />
-			<xs:element name="documentation" type="DocumentationType" minOccurs="0" maxOccurs="1" />
+			<xs:element name="metadata" type="MetadataType" minOccurs="0" />
 			<xs:element name="options" type="OptionsType" minOccurs="0" maxOccurs="1" />
 			<xs:element name="visibility" type="VisibilityType" minOccurs="0" maxOccurs="1" />
 		</xs:all>
@@ -432,7 +428,11 @@
 		</xs:sequence>
 	</xs:complexType>
 
-	<xs:complexType name="DescriptionType">
+	<xs:complexType name="MetadataType">
+		<xs:annotation>
+			<xs:documentation>Localized JSON object describing the element for humans and agents (purpose,
+				technical notes...). Webspinner manages the created, modified and author keys.</xs:documentation>
+		</xs:annotation>
 		<xs:sequence>
 			<xs:element name="text" type="LocalizedTextType" maxOccurs="unbounded" />
 		</xs:sequence>
@@ -456,17 +456,6 @@
 		<xs:sequence>
 			<xs:element name="text" type="LocalizedTextType" maxOccurs="unbounded" />
 		</xs:sequence>
-	</xs:complexType>
-
-	<xs:complexType name="DocumentationType">
-		<xs:sequence>
-			<xs:element name="text" type="DocumentationTextType" maxOccurs="unbounded" />
-		</xs:sequence>
-	</xs:complexType>
-
-	<xs:complexType name="DocumentationTextType" mixed="true">
-		<xs:attribute ref="xml:lang" use="optional" />
-		<xs:attribute name="format" type="xs:string" use="optional" default="json" />
 	</xs:complexType>
 
 	<xs:complexType name="OptionsType">

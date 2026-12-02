@@ -36,7 +36,7 @@ class STWError extends STWContent {
 				subtype: content.type ?? null,
 				name: content.localize(session, "name"),
 				slug: content.localize(session, "slug"),
-				description: content.localize(session, "description"),
+				metadata: localizedValue(content.metadata, session) ?? "",
 				cssClass: content.cssClass,
 				section: content.section,
 				sequence: content.sequence,

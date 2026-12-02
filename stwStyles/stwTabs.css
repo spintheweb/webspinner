@@ -68,25 +68,25 @@
 	line-height: var(--line-height);
 }
 
-.stwVTabs dd:first-of-type {
+.stwVTabs > dd:first-of-type {
 	flex-grow: 1;
 }
 
-.stwTabs dd {
+.stwTabs > section > dl > dd {
 	margin: 0;
 }
 
-.stwTabs dd[hidden] {
+.stwTabs > section > dl > dd[hidden] {
 	display: none !important;
 }
 
-.stwTabs dd>article {
+.stwTabs > section > dl > dd > article {
 	padding: var(--padding-reduced);
 	border: thin solid var(--border);
 	margin: 0;
 }
 
-.stwTabs dd>article:not(:empty) {
+.stwTabs > section > dl > dd > article:not(:empty) {
 	min-height: 10rem;
 	overflow: auto;
 }

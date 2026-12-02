@@ -46,6 +46,8 @@ sync `../schemas/wbol.xsd` to `public/schemas/wbol.xsd`.
 
 Set `ALLOW_DEV=true` to enable developer access and `ALLOW_ROOT=true` to enable root access. Both default to `false`; disabled roles are removed from authenticated sessions. `ALLOW_DEV=false` removes the `developer`, `leaddeveloper`, and `seo` roles and prevents Studio from loading. `ALLOW_AI` also defaults to `false`; set it to `true` to enable Studio assistant requests and proposal application.
 
+Successful logins with an effective `developer` role automatically open Studio at `/stws`, including LeadDeveloper and root accounts when developer access is enabled. Other accounts retain the form's normal login redirect.
+
 Content rendering errors are logged. Developer sessions see an error dialog and rendering continues; other sessions do not see error details and rendering stops for the current request.
 
 `DEPLOYED` defaults to `true`. In deployed installations, the Studio webbaselet is hidden from the webbase tree and the Common webbaselet is visible but read-only. Both project-managed webbaselets are protected from editing because updates overwrite them. Set `DEPLOYED=false` for local development to view and edit both webbaselets; Studio still requires `ALLOW_DEV=true`. Restart after changing these settings.
@@ -71,7 +73,7 @@ Enter an element UUID, confirm local context sharing, and send a question or edi
 The conversation is stored in the session and shown by the Conversation content.
 Review the Proposed changes content before selecting **Apply proposal**.
 
-The assistant edits one existing element's name or slug or a page's description,
+The assistant edits one existing element's name, slug or JSON metadata,
 or a content's query or localized layout. It writes only a uniquely identified element in the
 configured local Webbase, Common or Studio WBOL sources; remote, downloaded
 and ambiguous sources cannot be saved. If the running element or source changed since the

@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
+import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { newId } from "../stwComponents/stwIds.js";
 import { getCookies, runCommand, serveFile, setCookie, toRequest } from "../stwComponents/stwNode.js";
 import { WBOL } from "../stwComponents/stwWBOL.js";
@@ -49,7 +50,7 @@ import { handleWbolApi, releaseSessionBlocks } from "../stwComponents/stwWBOLApi
 import { changedWebbaselets, isProtectedWebbaselet, registerWebbaselet } from "../stwComponents/stwWebbaselets.js";
 import { initializeWebbaseSave, saveWebbase } from "../stwComponents/stwWBOLSave.js";
 import { approveLinkedWebbaselet, linkedRoot, loadLinkedWebbaselets } from "../stwComponents/stwLinkedWebbaselets.js";
-import { getWBOLExportSources, registerWBOLExportSource } from "../stwComponents/stwWBOLExport.js";
+import { getWBOLExportSources, getWBOLFragmentSizes, exportWBOL, registerWBOLExportSource } from "../stwComponents/stwWBOLExport.js";
 import { applyPersistentChanges, captureRevision } from "../stwComponents/stwAssistantPersistence.js";
 import { STWLayout } from "../stwComponents/stwWBLL.js";
 import { WBPL } from "../stwComponents/stwWBPL.js";
@@ -1141,6 +1142,46 @@ test("accordion option names expand session and first-record placeholders", asyn
 	assert.equal(session.placeholders.has("@@icon"), false);
 });
 
+test("accordion instances remember their open panels", async () => {
+	const target = new STWContent({ uuid: "accordion-panel", subtype: "Text", name: { en: "Panel" } });
+	target.isVisible = () => 1;
+	const accordion = new STWAccordion({ uuid: "remembered-accordion", options: [{ ref: target.uuid }, { ref: target.uuid }] });
+	const html = await accordion.render(new Request("http://localhost/"), {
+		roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]), portal: { find: () => target }
+	});
+	const script = html.match(/<script name="STWAccordion"[^>]*>([\s\S]*?)<\/script>/)[1];
+	const storage = new Map();
+	const context = { sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) } };
+	const mount = id => {
+		let listener;
+		const panels = [true, false].map(open => {
+			const classes = new Set([open ? "fa-angle-down" : "fa-angle-right"]);
+			const icon = { className: "fa-light", classList: {
+				contains: name => classes.has(name),
+				toggle: (name, force) => force ? classes.add(name) : classes.delete(name)
+			} };
+			const dt = { getAttribute: () => target.uuid, querySelector: () => icon, nextElementSibling: { style: {} } };
+			dt.closest = () => dt;
+			return { dt, icon, dd: dt.nextElementSibling, click: () => listener({ target: dt, stopImmediatePropagation() {} }) };
+		});
+		const list = { querySelectorAll: () => panels.map(panel => panel.dt), addEventListener: (_, fn) => { listener = fn; } };
+		context.self = { document: { getElementById: () => ({ querySelector: () => list }) } };
+		runInNewContext(`fnSTWAccordion(${JSON.stringify(id)})`, context);
+		return panels;
+	};
+	runInNewContext(script, context);
+	const [first, second] = mount("accordion-a");
+	second.click();
+	first.click();
+	assert.equal(first.dd.style.display, "none");
+	assert.equal(second.dd.style.display, "block");
+	const [redrawnFirst, redrawnSecond] = mount("accordion-a");
+	assert.equal(redrawnFirst.dd.style.display, "none");
+	assert.ok(redrawnFirst.icon.classList.contains("fa-angle-right"));
+	assert.equal(redrawnSecond.dd.style.display, "block");
+	assert.equal(mount("accordion-b")[1].dd.style.display, undefined);
+});
+
 test("content options apply role visibility and still enforce referenced content visibility", async () => {
 	const visible = new STWContent({ uuid: "option-visible", subtype: "Text" });
 	const hidden = new STWContent({ uuid: "option-hidden", subtype: "Text" });
@@ -2022,11 +2063,11 @@ test("localized WBOL properties prefer the session, default, then first availabl
 		type: "Page",
 		name: { fr: "Francais", de: "Deutsch", it: "Italiano" },
 		slug: { fr: "francais", de: "deutsch" },
-		description: { fr: "Description francaise" }
+		metadata: { fr: "{\"purpose\":\"Exemple\"}" }
 	});
 	assert.equal(element.localize(session, "name"), "Italiano");
 	assert.equal(element.localize(session, "slug"), "deutsch");
-	assert.equal(element.localize(session, "description"), "Description francaise");
+	assert.equal(element.getData(session, "metadata"), "{\"purpose\":\"Exemple\"}");
 	const table = new STWTable({
 		uuid: "first-layout",
 		subtype: "Table",
@@ -2356,7 +2397,7 @@ test("error content uses the failed content and shortcut placement", async () =>
 		uuid: "failing-content", subtype: "List", class: "custom",
 		name: { en: "Products", it: "Prodotti" },
 		slug: { en: "products", it: "prodotti" },
-		description: { en: "Product list" },
+		metadata: { en: "{\"purpose\":\"Product list\"}" },
 		section: "main", sequence: 3, connector: "catalog",
 		params: "/items", query: "SELECT <value>",
 		layout: { en: "f('english')", it: "f('italiano')" }
@@ -2402,7 +2443,7 @@ test("error content uses the failed content and shortcut placement", async () =>
 		subtype: "List",
 		name: "Prodotti",
 		slug: "prodotti",
-		description: "Product list",
+		metadata: "{\"purpose\":\"Product list\"}",
 		cssClass: "custom",
 		section: "main",
 		sequence: 3,
@@ -2428,7 +2469,7 @@ test("error content definition falls back to available localized layout text", a
 	const properties = JSON.parse(serialized);
 	assert.equal(properties.name, "Liste");
 	assert.equal(properties.slug, "list");
-	assert.equal(properties.description, "");
+	assert.equal(properties.metadata, "");
 	assert.equal(properties.layout, "?");
 });
 
@@ -2935,45 +2976,70 @@ test("tree content renders path-based rows using the configured key", async () =
 	assert.doesNotMatch(html, /\[object Promise\]/);
 });
 
-test("repeated tree contents bind selection and expansion to their own article", async () => {
+test("tree contents start collapsed and restore their own expansion, selection and scroll", async () => {
 	const tree = new STWTree({ uuid: "repeated-tree", subtype: "Tree", layout: { en: "t('@@name')" } });
 	const html = await tree.render(null, new STWSession("tree-instance-session", {}, null), {
 		fields: ["name", "children"],
-		rows: [{ name: "Parent", children: [{ name: "Child", children: [] }] }]
+		rows: [{ name: "Root", children: [{ name: "Parent", children: [{ name: "Child", children: [] }] }] }]
 	});
+	assert.match(html, /<li data-stw-key=""><div>[^<]*<\/div><ul><li data-stw-key="\/Parent">/);
+	assert.match(html, /fa-angle-right[\s\S]*<ul style="display:none"><li data-stw-key="\/Parent\/Child">/);
+	assert.doesNotMatch(html.split("<script")[0], /fa-angle-down/);
 	const script = html.match(/<script name="STWTree" onload="([^"]+)">([\s\S]*?)<\/script>/);
 	assert.ok(script);
-	const context = {};
+	const storage = new Map();
+	const context = {
+		document: {},
+		sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+		getComputedStyle: node => ({ overflowY: node.scrollable ? "auto" : "visible" }),
+		setTimeout: callback => callback(),
+		clearTimeout() {}
+	};
 	runInNewContext(script[2], context);
-	const instances = Array.from({ length: 2 }, () => {
-		const classes = new Set(["fa-angle-down"]);
-		const icon = { classList: {
+	const classList = (...names) => {
+		const classes = new Set(names);
+		return {
 			contains: name => classes.has(name),
-			toggle: name => { if (!classes.delete(name)) classes.add(name); }
-		} };
-		const branch = { style: {} };
-		const row = { classList: { add: name => { row.selected = name; } } };
-		const li = { firstElementChild: row, querySelector: selector => selector === "i" ? icon : branch };
-		const article = {
-			addEventListener: (type, listener) => { assert.equal(type, "click"); article.click = listener; },
-			querySelector: () => null
+			add: name => classes.add(name),
+			remove: name => classes.delete(name),
+			toggle: (name, force) => (force ?? !classes.has(name)) ? classes.add(name) : classes.delete(name)
 		};
-		context.currentScript = { closest: selector => { assert.equal(selector, "article"); return article; } };
+	};
+	const mount = id => {
+		const scroller = { scrollable: true, scrollTop: 0, addEventListener: (type, listener) => { scroller.onscroll = listener; } };
+		const article = { id, isConnected: true };
+		scroller.parentElement = article;
+		const icon = { classList: classList("fa-light", "fa-angle-right") };
+		const branch = { style: { display: "none" } };
+		const row = { classList: classList(), querySelector: () => icon };
+		const li = { dataset: { stwKey: "/Parent" }, firstElementChild: row, querySelector: () => branch };
+		row.parentElement = li;
+		article.querySelectorAll = () => [li];
+		article.querySelector = () => row.classList.contains("stwSelected") ? row : null;
+		article.addEventListener = (type, listener) => { assert.equal(type, "click"); article.click = listener; };
+		context.currentScript = { parentElement: scroller, closest: selector => { assert.equal(selector, "article"); return article; } };
 		runInNewContext(`(function () { ${script[1]} }).call(currentScript)`, context);
-		return { article, branch, row, event: {
-			currentTarget: article, target: { tagName: "I", closest: () => li },
+		const click = target => article.click({
+			currentTarget: article, target: Object.assign(target, { closest: () => li }),
 			stopImmediatePropagation() {}, preventDefault() {}
-		} };
-	});
-	instances[0].article.click(instances[0].event);
-	assert.equal(instances[0].branch.style.display, "none");
-	assert.equal(instances[0].row.selected, "stwSelected");
-	assert.equal(instances[1].branch.style.display, undefined);
-	instances[1].article.click(instances[1].event);
-	assert.equal(instances[1].branch.style.display, "none");
-	instances[0].article.click(instances[0].event);
-	assert.equal(instances[0].branch.style.display, "block");
-	assert.equal(instances[1].branch.style.display, "none");
+		});
+		return { scroller, icon, branch, row, click };
+	};
+	const first = mount("tree-a");
+	const other = mount("tree-b");
+	first.click(first.icon);
+	assert.equal(first.branch.style.display, "block");
+	assert.ok(first.icon.classList.contains("fa-angle-down"));
+	assert.ok(first.row.classList.contains("stwSelected"));
+	assert.equal(other.branch.style.display, "none");
+	first.scroller.scrollTop = 42;
+	first.scroller.onscroll();
+	const redrawn = mount("tree-a");
+	assert.equal(redrawn.branch.style.display, "block");
+	assert.ok(redrawn.icon.classList.contains("fa-angle-down"));
+	assert.ok(redrawn.row.classList.contains("stwSelected"));
+	assert.equal(redrawn.scroller.scrollTop, 42);
+	assert.equal(mount("tree-b").branch.style.display, "none");
 });
 
 test("WBOL lists registered content types only for developers", async () => {
@@ -3541,6 +3607,7 @@ test("Docker configuration persists in the data directory across restarts", asyn
 
 test("successful logon requests a session rotation while preserving the verified identity", async () => {
 	const previousUsersPath = process.env.USERS;
+	const previousAllowDev = process.env.ALLOW_DEV;
 	const securityDir = await mkdtemp(join(tmpdir(), "webspinner-logon-rotation-"));
 	try {
 		process.env.USERS = join(securityDir, "users.json");
@@ -3563,9 +3630,29 @@ test("successful logon requests a session rotation while preserving the verified
 		assert.equal(result.preserveIdentity, true);
 		assert.equal(session.user, "alice");
 		assert.deepEqual(session.roles, ["user"]);
+		assert.equal(result.redirect, "http://localhost/");
+
+		for (const role of ["developer", "leaddeveloper"]) {
+			await STWSecurity.createUser(role, role, "password", [role], "");
+			formData.set("username", role);
+			for (const allowed of [true, false]) {
+				process.env.ALLOW_DEV = String(allowed);
+				const developerSession = { placeholders: new Map() };
+				const logon = await new STWActionRouter().execute({
+					action: "stwlogon", args: [], formData, session: developerSession,
+					url: "http://localhost/home"
+				});
+				assert.equal(logon.ok, true);
+				assert.equal(logon.redirect, allowed ? "/stws" : "http://localhost/home");
+				assert.equal(logon.rotateSession, true);
+				assert.equal(logon.preserveIdentity, true);
+			}
+		}
 	} finally {
 		if (previousUsersPath === undefined) delete process.env.USERS;
 		else process.env.USERS = previousUsersPath;
+		if (previousAllowDev === undefined) delete process.env.ALLOW_DEV;
+		else process.env.ALLOW_DEV = previousAllowDev;
 		await rm(securityDir, { recursive: true, force: true });
 	}
 });
@@ -3627,6 +3714,8 @@ test("authentication resolves role inheritance and filters privileged roles usin
 		let session = await authenticate();
 		assert.deepEqual(session.roles, ["user", "administrator"], "unset flags must disable root and development roles");
 		assert.equal(session.dev, false);
+		await STWSecurity.createUser("agent", "Agent", password, ["ai_agent"], "");
+		assert.deepEqual((await authenticate("agent")).roles, ["ai_agent", "user"], "ai_agent implies user and is not a development role");
 
 		process.env.ALLOW_DEV = "true";
 		session = await authenticate();
@@ -3976,7 +4065,7 @@ test("WBOL tree reports effective visibility for requested roles without changin
 	}
 });
 
-test("tab instances route selections independently and preserve panels when closing other tabs", async () => {
+test("tab instances route selections independently, remember them and preserve panels when closing other tabs", async () => {
 	const tabs = new STWTabs({
 		uuid: "isolated-tabs", options: [{ ref: "one" }, { ref: "two" }]
 	});
@@ -3996,15 +4085,18 @@ test("tab instances route selections independently and preserve panels when clos
 	const script = first.match(/<script name="STWTabs"[^>]*>([\s\S]*?)<\/script>/)[1];
 	const sent = [];
 	let counter = 0;
+	const storage = new Map();
 	const context = {
+		sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+		location: { search: "" },
 		document: { createElement: () => ({}) },
 		crypto: { randomUUID: () => String(++counter) },
 		_newId: (id, prefix) => prefix + id,
 		stwWS: { send: message => sent.push(JSON.parse(message)) }
 	};
 	runInNewContext(script, context);
-	function makeInstance() {
-		const panel = { hidden: false, replacements: [], replaceChildren(...children) { this.replacements.push(children); } };
+	function makeInstance(id) {
+		const panel = { hidden: false, replacements: [], replaceChildren(...children) { this.replacements.push(children); }, querySelector: () => ({ id: "initial-" + id }) };
 		let listener;
 		function createTab(ref, selected) {
 			const node = { selected, removed: false };
@@ -4029,12 +4121,14 @@ test("tab instances route selections independently and preserve panels when clos
 				contains: () => false
 			},
 			addEventListener: (_, fn) => { listener = fn; },
-			querySelector: selector => selector === "dd" ? panel : [one, two].find(node => node.selected && !node.removed)
+			querySelector: selector => selector === "dd" ? panel : [one, two].find(node => node.selected && !node.removed),
+			querySelectorAll: () => [one, two].filter(node => !node.removed)
 		};
-		context.fnSTWTabs({ closest: () => ({ querySelector: () => dl }) });
+		context.fnSTWTabs({ closest: () => ({ id, querySelector: () => dl }) });
 		return { one, two, panel, listener: event => listener({ ...event, currentTarget: dl, stopImmediatePropagation() {} }) };
 	}
-	const a = makeInstance(), b = makeInstance();
+	const a = makeInstance("tabs-a"), b = makeInstance("tabs-b");
+	assert.deepEqual(sent.splice(0).map(message => [message.resource, message.options.placeholder]), [["one", "initial-tabs-a"], ["one", "initial-tabs-b"]]);
 	a.two.click();
 	b.two.click();
 	assert.deepEqual(sent.map(message => message.options.placeholder), ["c1", "c2"]);
@@ -4059,6 +4153,13 @@ test("tab instances route selections independently and preserve panels when clos
 	assert.equal(b.panel.hidden, false);
 	assert.equal(b.one.selected, true);
 	assert.equal(sent.at(-1).resource, "one");
+	const restored = makeInstance("tabs-a");
+	assert.equal(restored.two.selected, true);
+	assert.equal(restored.one.selected, false);
+	assert.deepEqual([sent.at(-1).resource, sent.at(-1).options.placeholder], ["two", "initial-tabs-a"]);
+	restored.two.click();
+	assert.equal(makeInstance("tabs-a").panel.hidden, true);
+	assert.equal(makeInstance("tabs-b").one.selected, true);
 });
 
 test("saving a Studio editor closes only that editor and refreshes the tree", async () => {
@@ -4545,7 +4646,7 @@ test("Studio WBOL transfers enforce roles, preserve languages and reject UUID co
 <visibility><role id="developer" visibility="true"/></visibility><children>
 <page uuid="${ids.page}" origin="${ids.area}"><name><text xml:lang="en" slug="page">Page</text></name><children>
 <content uuid="${ids.content}" origin="${ids.area}" type="text"><name><text xml:lang="en" slug="content">${ids.content}</text><text xml:lang="it" slug="contenuto">Contenuto</text></name>
-<documentation><text format="text/plain" xml:lang="en">Preserved documentation</text></documentation>
+<metadata><text xml:lang="en">{"description":"Preserved metadata"}</text></metadata>
 <layout><text xml:lang="en">${ids.content}</text><text xml:lang="it">Italiano</text></layout></content>
 <content uuid="${ids.menu}" origin="${ids.area}" type="menus"><name><text xml:lang="en" slug="menu">Menu</text></name>
 <options><option ref="${ids.page}"/><option ref="/outside"/></options></content>
@@ -4610,7 +4711,7 @@ test("Studio WBOL transfers enforce roles, preserve languages and reject UUID co
 		assert.ok(copiedContentResult.slugConflicts.some(item => item.slug === "content"));
 		assert.equal(STWIndex.get(copiedContentResult.ids[0]).layout.get("en"), copiedContentResult.ids[0]);
 		const savedXml = portal.export();
-		assert.match(savedXml, /Preserved documentation/);
+		assert.match(savedXml, /Preserved metadata/);
 		const saved = WBOL(savedXml);
 		assert.ok(saved.children.some(child => child.uuid === copied.uuid));
 		assert.equal((await call(`${ids.page}/import`, "POST", { wbol: exported.wbol })).status, 409);
@@ -4981,7 +5082,7 @@ test("moving an HTTPS link preserves its local override beside its new containin
 	}
 });
 
-test("WBOL exporter preserves source metadata and round-trips edited element trees", () => {
+test("WBOL exporter preserves source metadata and round-trips edited element trees", async () => {
 	const source = `<?xml version="1.0"?>
 <webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="w-export" mainpage="p-export" langs="en it" protocol="https://">
 <name><text xml:lang="en" slug="portal">Portal</text></name>
@@ -4999,6 +5100,34 @@ test("WBOL exporter preserves source metadata and round-trips edited element tre
 	const portal = new STWPortal(definition);
 	const area = portal.children[0], page = area.children[0], content = page.children[0];
 	try {
+		content.name.set("it", "Nuovo & migliore – città");
+		const exportedXml = exportWBOL(portal, area, true);
+		const exportedDocument = new DOMParser().parseFromString(exportedXml, "application/xml");
+		const findElement = (node, uuid) => {
+			if (node.nodeType === 1 && node.getAttribute("uuid") === uuid) return node;
+			for (const child of Array.from(node.childNodes || [])) {
+				const found = findElement(child, uuid);
+				if (found) return found;
+			}
+			return null;
+		};
+		const contentNode = findElement(exportedDocument, content.uuid);
+		assert.ok(contentNode);
+		assert.equal(getWBOLFragmentSizes(portal).get(content.uuid),
+			Buffer.byteLength(new XMLSerializer().serializeToString(contentNode)
+				.replace(' xmlns="https://spintheweb.org/schemas/wbol.xsd"', ""), "utf8"));
+		const session = {
+			roles: ["developer"],
+			portal,
+			placeholders: new Map([["@@stwlanguage", "en"], ["@@stwdefaultlanguage", "en"]])
+		};
+		const treeResponse = await handleWbolApi(new Request("http://localhost/wbol"), session);
+		assert.equal(treeResponse.status, 200);
+		const tree = await treeResponse.json();
+		assert.equal(tree.children[0].size, getWBOLFragmentSizes(portal).get(area.uuid));
+		const elementResponse = await handleWbolApi(new Request(`http://localhost/wbol/${area.uuid}`), session);
+		assert.equal(elementResponse.status, 200);
+		assert.equal((await elementResponse.json()).size, getWBOLFragmentSizes(portal).get(area.uuid));
 		let exported = WBOL(portal.export());
 		assert.equal(exported.children[0].src, "source.wbol");
 		assert.equal(exported.children[0].children[0].children[0].origin, "a-export");
@@ -5123,11 +5252,11 @@ test("WBOL save authorizes, rebases, and refuses conflicting or unsafe saves", a
 		portal.children.splice(portal.children.indexOf(external), 1);
 		assert.equal((await handleWbolApi(request(), session)).status, 409);
 		portal.children.unshift(external);
-		external.description.set("en", "Pending");
+		external.metadata.set("en", "{\"description\":\"Pending\"}");
 		const revision = captureRevision(external);
 		applyPersistentChanges(external, "en", { name: "Persisted" }, revision);
 		assert.equal((await handleWbolApi(request(), session)).status, 409);
-		external.description.delete("en");
+		external.metadata.delete("en");
 		assert.equal((await treeElement(external.uuid)).unsaved, false);
 		assert.equal((await handleWbolApi(request(), session)).status, 204);
 
@@ -5327,7 +5456,7 @@ test("WBOL editor reservations prevent duplicates and protect edits across sessi
 	}
 });
 
-test("SEO users can edit only locale-sensitive metadata on SEO-visible elements", async () => {
+test("SEO users read metadata and edit only localized names and slugs on SEO-visible elements", async () => {
 	const portalId = `seo-portal-${Date.now()}`;
 	const seoId = `seo-content-${Date.now()}`;
 	const hiddenId = `hidden-content-${Date.now()}`;
@@ -5342,7 +5471,7 @@ test("SEO users can edit only locale-sensitive metadata on SEO-visible elements"
 		section: "main",
 		name: { en: "Original", fr: "Originale" },
 		slug: { en: "original", fr: "originale" },
-		description: { en: "Old description" },
+		metadata: { en: "{\"purpose\":\"Search landing\"}" },
 		visibility: { seo: true }
 	});
 	const hidden = new STWContent({
@@ -5384,26 +5513,30 @@ test("SEO users can edit only locale-sensitive metadata on SEO-visible elements"
 		const localized = await (await call(`${seoId}?locale=de`)).json();
 		assert.equal(localized.name, "Original");
 		assert.equal(localized.icon, "align-left");
+		assert.equal(localized.metadata, "{\"purpose\":\"Search landing\"}");
+		assert.equal(localized.metadataReadonly, true);
 		const exact = await (await call(`${seoId}?locale=de&fallback=false`)).json();
 		assert.equal(exact.name, "");
 		assert.equal(exact.slug, "");
-		assert.equal(exact.description, "");
+		assert.equal(exact.metadata, "");
+		response = await call(seoId, "PATCH", { metadata: "{}" });
+		assert.equal(response.status, 403);
 		response = await call(seoId, "PATCH", {
 			name: { en: "Search optimized", fr: "Optimisee pour la recherche", de: "Suchoptimiert" },
-			slug: { en: "search-optimized", fr: "optimisee-recherche", de: "suchoptimiert" },
-			description: { en: "Updated description", fr: "Description mise a jour" }
+			slug: { en: "search-optimized", fr: "optimisee-recherche", de: "suchoptimiert" }
 		});
 		assert.equal(response.status, 200);
 		const updated = await response.json();
 		assert.equal(updated.name, "Search optimized");
 		assert.equal(updated.slug, "search-optimized");
-		assert.equal(updated.description, "Updated description");
+		const updatedMetadata = JSON.parse(updated.metadata);
+		assert.equal(updatedMetadata.purpose, "Search landing");
+		assert.ok(updatedMetadata.modified);
 		assert.equal("visibility" in updated, false);
 		response = await call(`${seoId}?locale=fr`);
 		const frenchElement = await response.json();
 		assert.equal(frenchElement.name, "Optimisee pour la recherche");
 		assert.equal(frenchElement.slug, "optimisee-recherche");
-		assert.equal(frenchElement.description, "Description mise a jour");
 
 		response = await call(seoId, "PATCH", { name: { en: "No unauthorized updates" }, position: 0 });
 		assert.equal(response.status, 403);
@@ -5422,6 +5555,100 @@ test("SEO users can edit only locale-sensitive metadata on SEO-visible elements"
 		STWIndex.delete(seoId);
 		STWIndex.delete(hiddenId);
 		STWIndex.delete(portalId);
+	}
+});
+
+test("AI agents read only names, slugs and metadata of AI-agent-visible elements", async () => {
+	const portalId = `agent-portal-${Date.now()}`;
+	const visibleId = `agent-content-${Date.now()}`;
+	const hiddenId = `agent-hidden-${Date.now()}`;
+	const portal = new STWPortal({ uuid: portalId, langs: ["en"] });
+	const content = new STWText({
+		uuid: visibleId,
+		subtype: "Text",
+		section: "main",
+		name: { en: "Products" },
+		slug: { en: "products" },
+		metadata: { en: "{\"purpose\":\"Catalog\"}" },
+		visibility: { ai_agent: true }
+	});
+	const hidden = new STWContent({ uuid: hiddenId, subtype: "Text", name: { en: "Private" } });
+	portal.children.push(content, hidden);
+	content.parent = portal;
+	hidden.parent = portal;
+	STWIndex.set(visibleId, content);
+	STWIndex.set(hiddenId, hidden);
+	content.blocked = "editor";
+	const session = { sessionId: "agent-session", user: "agent", roles: ["ai_agent", "user"], placeholders: new Map([["@@stwlanguage", "en"]]), portal };
+	const call = (path, method = "GET", body) => handleWbolApi(
+		new Request(`http://localhost/wbol/${path}`, {
+			method,
+			headers: body === undefined ? {} : { "Content-Type": "application/json" },
+			body: body === undefined ? undefined : JSON.stringify(body)
+		}),
+		session
+	);
+	try {
+		const tree = await (await call("")).json();
+		assert.deepEqual(tree.children.map((child) => child.uuid), [visibleId]);
+		assert.equal(tree.children[0].metadata, "{\"purpose\":\"Catalog\"}");
+		for (const field of ["blocked", "blockOwned", "unsaved", "visibility", "layout"])
+			assert.equal(field in tree.children[0], false, `tree omits ${field}`);
+		const element = await (await call(visibleId)).json();
+		assert.deepEqual(Object.keys(element).sort(),
+			["icon", "metadata", "metadataReadonly", "name", "slug", "subtype", "type", "uuid"]);
+		assert.equal(element.metadataReadonly, true);
+		assert.equal((await call(hiddenId)).status, 403);
+		assert.equal((await call(visibleId, "PATCH", { name: { en: "Changed" } })).status, 403);
+		assert.equal((await call(visibleId, "DELETE")).status, 403);
+		assert.equal((await call(`${visibleId}/block`, "POST")).status, 403);
+		assert.equal((await call("", "POST", { parentId: portalId, element: { type: "Area" } })).status, 403);
+	} finally {
+		content.blocked = "";
+		STWIndex.delete(visibleId);
+		STWIndex.delete(hiddenId);
+		STWIndex.delete(portalId);
+	}
+});
+
+test("developers edit metadata as validated JSON stamped with created, modified and author", async () => {
+	const portalId = `metadata-portal-${Date.now()}`;
+	const pageId = `metadata-page-${Date.now()}`;
+	const portal = new STWPortal({ uuid: portalId, langs: ["it", "en"] });
+	const page = new STWPage({ uuid: pageId, metadata: { en: "{\"purpose\":\"Old\"}" }, visibility: { developer: true } });
+	page.parent = portal;
+	portal.children.push(page);
+	STWIndex.set(portalId, portal);
+	STWIndex.set(pageId, page);
+	const session = { sessionId: "metadata-session", user: "alice", roles: ["user", "developer"], placeholders: new Map([["@@stwlanguage", "en"]]), portal };
+	const call = (path, method = "GET", body) => handleWbolApi(new Request(`http://localhost/wbol/${path}`, {
+		method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body)
+	}), session);
+	let createdId;
+	try {
+		assert.equal((await call(pageId, "PATCH", { metadata: "[1]" })).status, 400);
+		assert.equal((await call(pageId, "PATCH", { metadata: "{bad" })).status, 400);
+		assert.equal(JSON.parse(page.metadata.get("en")).purpose, "Old");
+		const response = await call(pageId, "PATCH", { metadata: "{\"purpose\":\"Landing\"}" });
+		assert.equal(response.status, 200);
+		const english = JSON.parse((await response.json()).metadata);
+		assert.equal(english.purpose, "Landing");
+		assert.match(english.modified, /^\d{4}-\d\d-\d\dT/);
+		assert.equal(JSON.parse(page.metadata.get("it")).modified, english.modified);
+		assert.equal((await call(pageId, "PATCH", { metadata: "" })).status, 200);
+		assert.deepEqual(Object.keys(JSON.parse(page.metadata.get("it"))), ["modified"]);
+		assert.equal(page.metadata.has("en"), false);
+
+		const created = await call("", "POST", { parentId: pageId, element: { type: "Content", subtype: "Text", children: [] } });
+		assert.equal(created.status, 201, await created.clone().text());
+		const content = STWIndex.get(createdId = (await created.json()).uuid);
+		const metadata = JSON.parse(content.metadata.get("it"));
+		assert.equal(metadata.author, "alice");
+		assert.equal(metadata.created, metadata.modified);
+	} finally {
+		STWIndex.delete(portalId);
+		STWIndex.delete(pageId);
+		if (createdId) STWIndex.delete(createdId);
 	}
 });
 
@@ -5516,7 +5743,7 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 			{ roles: ["developer"] }
 		);
 		const roles = await listedRoles.json();
-		for (const role of ["root", "administrator", "guest", "user", "developer", "leaddeveloper", "seo"]) {
+		for (const role of ["root", "administrator", "guest", "user", "developer", "leaddeveloper", "seo", "ai_agent"]) {
 			assert.ok(roles.includes(role), `mandatory role ${role} is listed`);
 		}
 		for (const role of ["administrators", "guests", "users", "developers", "leaddevelopers"]) {
@@ -5538,7 +5765,7 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 		assert.deepEqual(customRoles, ["registered"], "only roles declared on the webbase belong to the managed registry");
 		assert.equal((await request("roles/descendant-only", "PATCH", { role: "renamed" }, ["leaddeveloper"])).status, 404);
 		assert.equal((await request("roles/assigned-only", "DELETE", undefined, ["leaddeveloper"])).status, 404);
-		for (const role of ["root", "administrator", "guest", "user", "developer", "leaddeveloper", "seo"]) {
+		for (const role of ["root", "administrator", "guest", "user", "developer", "leaddeveloper", "seo", "ai_agent"]) {
 			assert.equal(customRoles.includes(role), false, `mandatory role ${role} is hidden in management`);
 		}
 		for (const role of ["administrator", "developer"]) {
@@ -5572,7 +5799,7 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 		assert.equal((await request("roles", "POST", { role: "root-managed" }, ["root"])).status, 201);
 		assert.equal((await request("roles/root-managed", "DELETE", undefined, ["root"])).status, 204);
 
-		for (const role of ["root", "developer", "leaddeveloper", "seo"]) {
+		for (const role of ["root", "developer", "leaddeveloper", "seo", "ai_agent"]) {
 			const response = await request("users", "POST", { user: `admin-${role}`, password: "pass", roles: [role] }, ["administrator"]);
 			assert.equal(response.status, 403, `administrator cannot assign ${role}`);
 		}
@@ -5604,6 +5831,9 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 		assert.equal(administratorDeveloperRoute.status, 403);
 		const rootSeoRoute = await request("users/developer/seo", "PATCH", { enabled: true }, ["root"]);
 		assert.equal(rootSeoRoute.status, 200);
+		const leadAgentGrant = await request("users/developer/ai_agent", "PATCH", { enabled: true }, ["leaddeveloper"]);
+		assert.deepEqual(await leadAgentGrant.json(), { user: "developer", role: "ai_agent", enabled: true });
+		assert.equal((await request("users/developer/ai_agent", "PATCH", { enabled: false }, ["administrator"])).status, 403);
 	} finally {
 		STWIndex.delete(element.uuid);
 		STWIndex.delete(portal.uuid);

@@ -1,3 +1,10 @@
+.stwAccordion > section {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	overflow: hidden;
+}
+
 .stwAccordion dl {
 	display: flex;
 	flex-direction: column;
@@ -6,18 +13,36 @@
 }
 
 .stwAccordion dt {
+	flex: 0 0 auto;
 	border-top: thin solid var(--border);
 	padding: var(--padding-reduced) 0 !important;
 }
 
-.stwAccordion dd {
+.stwAccordion > section > dl > dd {
+	flex: 1 1 0;
+	min-height: 0;
 	margin: 0 0 0 var(--margin);
+	overflow: hidden;
+}
+
+/* The first panel claims a larger share of the height when several panels are open. */
+.stwAccordion > section > dl > dd:first-of-type {
+	flex-grow: 3;
+}
+
+.stwAccordion > section > dl > dd > article {
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	height: 100%;
+	min-height: 0;
+	margin: 0;
+}
+
+.stwAccordion > section > dl > dd > article > section {
+	flex: 1 1 0;
+	min-height: 0;
 	overflow: auto;
-	/*
-	overflow-y: auto;
-	overflow-x: hidden;
-	text-overflow: ellipsis;
-*/
 }
 
 .stwAccordion dd:not(:first-of-type) {

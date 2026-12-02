@@ -53,13 +53,35 @@ class STWAccordion extends STWContent {
 <script name="STWAccordion" onload="fnSTWAccordion('${this.uuid}')">
 	function fnSTWAccordion(id) {
 		const accordion = self.document.getElementById(id);
-		accordion.querySelector("dl").addEventListener("click", event => {
+		const list = accordion.querySelector("dl");
+		const stateKey = "stwAccordion:" + id;
+		const panels = () => {
+			const seen = {};
+			return [...list.querySelectorAll(":scope > dt")].map(dt => {
+				const ref = dt.getAttribute("data-ref");
+				seen[ref] = (seen[ref] || 0) + 1;
+				return { dt, key: seen[ref] > 1 ? ref + "#" + seen[ref] : ref };
+			});
+		};
+		const setOpen = (dt, open) => {
+			const icon = dt.querySelector("i");
+			icon.classList.toggle("fa-angle-down", open);
+			icon.classList.toggle("fa-angle-right", !open);
+			dt.nextElementSibling.style.display = open ? "block" : "none";
+		};
+		let opened = null;
+		try { opened = JSON.parse(sessionStorage.getItem(stateKey) || "null"); } catch {}
+		if (Array.isArray(opened))
+			panels().forEach(({ dt, key }) => setOpen(dt, opened.includes(key)));
+		list.addEventListener("click", event => {
 			event.stopImmediatePropagation();
 			const dt = event.target.closest("dt");
 			if (!dt || (event.target.tagName === "I" && !event.target.className.includes("fa-angle-"))) return;
-			dt.querySelector("i").classList.toggle("fa-angle-down");
-			dt.querySelector("i").classList.toggle("fa-angle-right");
-			dt.nextElementSibling.style.display = dt.querySelector("i").classList.contains("fa-angle-down") ? 'block' : 'none';
+			setOpen(dt, !dt.querySelector("i").classList.contains("fa-angle-down"));
+			try {
+				sessionStorage.setItem(stateKey, JSON.stringify(panels()
+					.filter(({ dt }) => dt.querySelector("i").classList.contains("fa-angle-down")).map(({ key }) => key)));
+			} catch {}
 		});
 	}
 <\/script>`;

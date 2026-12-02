@@ -5,7 +5,7 @@
  * @module stwWBOLExport
  * @license Apache-2.0
  */
-import { XMLSerializer } from "@xmldom/xmldom";
+import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { snapshotSTWElement } from "../stwElements/stwElement.js";
 import { webbaseletKind, isWebbaseletElementModified } from "./stwWebbaselets.js";
 import { WBOL_SOURCE } from "./stwWBOL.js";
@@ -222,7 +222,7 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 				container.appendChild(text);
 			}
 		}
-		if (changed(current, previous, "description")) localized(node, "description", current.description);
+		if (changed(current, previous, "metadata")) localized(node, "metadata", current.metadata);
 		if (changed(current, previous, "visibility")) {
 			const container = child(node, "visibility");
 			clear(container);
@@ -348,4 +348,68 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 	return new XMLSerializer().serializeToString(result);
 }
 
-export { initializeWBOLExport, registerWBOLExportSource, replaceWBOLExportSource, getWBOLExportSources, getWBOLOrigin, exportWBOL, isWBOLModified };
+function getWBOLFragmentSizes(portal) {
+	const state = states.get(portal);
+	if (!state?.source || state.sourceError || state.missing.length) return null;
+	const hasMissingSourceElements = element =>
+		Boolean(state.sourceMissing.get(element.uuid)?.length) ||
+		element.children.some(hasMissingSourceElements);
+	if (hasMissingSourceElements(portal)) return null;
+	const hasRuntimeOnlyData = element =>
+		element.extra !== undefined || element.children.some(hasRuntimeOnlyData);
+	if (hasRuntimeOnlyData(portal)) return null;
+	const sizes = new Map();
+	const serializer = new XMLSerializer();
+	const measureDocument = xml => {
+		const document = new DOMParser({
+			errorHandler: {
+				warning: () => {},
+				error: message => { throw new Error(message); },
+				fatalError: message => { throw new Error(message); }
+			}
+		}).parseFromString(xml, "application/xml");
+		if (!document.documentElement) throw new Error("WBOL export produced no document element");
+		const measure = (node, namespaces = new Map()) => {
+			const children = Array.from(node.childNodes || []);
+			if (node.nodeType !== 1) return Buffer.byteLength(serializer.serializeToString(node), "utf8");
+			const shell = serializer.serializeToString(node.cloneNode(false));
+			const prefix = node.prefix || "";
+			const namespaceAttribute = prefix ? `xmlns:${prefix}` : "xmlns";
+			const hasNamespaceAttribute = node.hasAttribute(namespaceAttribute);
+			const inheritedNamespace = namespaces.get(prefix);
+			const escapedNamespace = String(node.namespaceURI || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+			const normalizedShell = !hasNamespaceAttribute && inheritedNamespace === node.namespaceURI && node.namespaceURI
+				? shell.replace(` ${namespaceAttribute}="${escapedNamespace}"`, "")
+				: shell;
+			let size = Buffer.byteLength(normalizedShell, "utf8");
+			if (children.length) {
+				const openingTag = normalizedShell.slice(0, normalizedShell.indexOf(">") + 1);
+				const opening = openingTag.endsWith("/>") ? `${openingTag.slice(0, -2)}>` : openingTag;
+				const childNamespaces = new Map(namespaces);
+				for (const attribute of Array.from(node.attributes)) {
+					if (attribute.name === "xmlns") childNamespaces.set("", attribute.value);
+					else if (attribute.name.startsWith("xmlns:"))
+						childNamespaces.set(attribute.name.slice(6), attribute.value);
+				}
+				if (node.namespaceURI && !hasNamespaceAttribute) childNamespaces.set(prefix, node.namespaceURI);
+				size = Buffer.byteLength(opening, "utf8") +
+					Buffer.byteLength(`</${node.nodeName}>`, "utf8") +
+					children.reduce((total, child) => total + measure(child, childNamespaces), 0);
+			}
+			const uuid = node.getAttribute("uuid");
+			if (uuid) sizes.set(uuid, size);
+			return size;
+		};
+		measure(document.documentElement);
+	};
+	measureDocument(exportWBOL(portal, portal, true));
+	const visitLinkedRoots = element => {
+		if (linkedRoot(element)?.element === element)
+			measureDocument(exportWBOL(portal, element, true));
+		element.children.forEach(visitLinkedRoots);
+	};
+	visitLinkedRoots(portal);
+	return sizes;
+}
+
+export { initializeWBOLExport, registerWBOLExportSource, replaceWBOLExportSource, getWBOLExportSources, getWBOLOrigin, exportWBOL, getWBOLFragmentSizes, isWBOLModified };

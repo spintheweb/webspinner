@@ -8,6 +8,7 @@
 		<role id="developer"/>
 		<role id="leaddeveloper"/>
 		<role id="seo"/>
+		<role id="ai_agent"/>
 	</visibility>
 	<name>
 		<text xml:lang="en" slug="spin-the-web"><![CDATA[Spin the Web]]></text>
@@ -200,9 +201,9 @@
 					<name>
 						<text xml:lang="en" slug="api"><![CDATA[API]]></text>
 					</name>
-					<documentation>
-						<text xml:lang="en"><![CDATA[HTTP-only resource: open /contents/api directly; it is not rendered through WebSockets.]]></text>
-					</documentation>
+					<metadata>
+						<text xml:lang="en"><![CDATA[{"description": "HTTP-only resource: open /contents/api directly; it is not rendered through WebSockets."}]]></text>
+					</metadata>
 					<query connector="json"><![CDATA[{"mime":"application/json; charset=utf-8","content":"{\"message\":\"Hello from the API content\"}"}]]></query>
 				</content>
 				<content uuid="c5xrbYWaugeHxtN5y93OgQ5" origin="w4xSP56cYx8n53DB5oxNXXH" type="bpmn">
@@ -252,9 +253,9 @@
 					<name>
 						<text xml:lang="en" slug="error"><![CDATA[Error]]></text>
 					</name>
-					<documentation>
-						<text xml:lang="en" format="text"><![CDATA[Internal developer-facing error renderer. Direct embedding has no failed-content context and produces a diagnostic for developers, hidden from other visitors.]]></text>
-					</documentation>
+					<metadata>
+						<text xml:lang="en"><![CDATA[{"description": "Internal developer-facing error renderer. Direct embedding has no failed-content context and produces a diagnostic for developers, hidden from other visitors."}]]></text>
+					</metadata>
 				</content>
 				<content uuid="c59LSCjEVC1kcOk1CVuK8FZ" origin="w4xSP56cYx8n53DB5oxNXXH" type="geomap">
 					<name>

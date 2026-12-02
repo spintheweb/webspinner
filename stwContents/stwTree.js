@@ -31,41 +31,87 @@ class STWTree extends STWContent {
 		if (!this.isHierarchicalData(records.rows) && !fields.includes(pathField))
 			throw new Error("In order to construct a tree from flat data, 'key' must be set to a valid field name containing path information&mdash;the path separator must be /.");
 		const treeData = this.isHierarchicalData(records.rows) ? records.rows[0] : this.buildTreeFromPaths(records.rows, pathField);
-		const renderNode = async (node, depth = 0) => {
+		const escapeAttribute = value => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+		const renderNode = async (node, depth = 0, key = "") => {
 			const placeholders = new Map(session.placeholders);
 			placeholders.set("@@stworigin", this.uuid);
 			for (const [key, value] of Object.entries(node))
 				if (value === null || typeof value !== "object")
 					placeholders.set(`@@${key.toLowerCase()}`, String(value ?? ""));
 			const hasChildren = node.children?.length > 0;
-			const toggle = depth ? `<span style="display:inline-block;width:${0.75 * depth}rem"></span>${hasChildren ? `<i class="fa-light fa-angle-down"></i> ` : ""}` : "";
+			// Branches below the root start collapsed; the client restores previously opened ones
+			const toggle = depth ? `<span style="display:inline-block;width:${0.75 * depth}rem"></span>${hasChildren ? `<i class="fa-light fa-angle-right"></i> ` : ""}` : "";
 			const html = (await layout.render(fields, placeholders, session, "", this.uuid)).HTML;
 			let children = "";
 			if (hasChildren) {
-				for (const child of node.children) children += await renderNode(child, depth + 1);
-				children = `<ul>${children}</ul>`;
+				const siblings = new Set();
+				for (const [index, child] of node.children.entries()) {
+					let segment = String(child.uuid ?? child.id ?? child.path ?? child.name ?? index);
+					if (siblings.has(segment)) segment += `#${index}`;
+					siblings.add(segment);
+					children += await renderNode(child, depth + 1, `${key}/${segment}`);
+				}
+				children = `<ul${depth ? ' style="display:none"' : ""}>${children}</ul>`;
 			}
-			return `<li><div>${toggle} ${html}</div>${children}</li>`;
+			return `<li data-stw-key="${escapeAttribute(key)}"><div>${toggle} ${html}</div>${children}</li>`;
 		};
 		let body = "";
 		if (treeData)
 			body = `<ul>${await renderNode(treeData)}</ul>
 <script name="STWTree" onload="fnSTWTree(this)">
  function fnSTWTree(script) {
-	script.closest("article").addEventListener("click", event => {
-    event.stopImmediatePropagation();
-    const li = event.target.closest("li");
-    if (!li) return;
-    const i = li.querySelector("i");
-    event.currentTarget.querySelector("div.stwSelected")?.classList.remove("stwSelected");
-    li.firstElementChild?.classList.add("stwSelected");
-    if (event.target.tagName !== "I") return;
-    if (li.querySelector("ul") && i) {
-		event.preventDefault();
-		li.querySelector("ul").style.display = i.classList.contains("fa-angle-down") ? "none" : "block";
-		i.classList.toggle("fa-angle-down");
-		i.classList.toggle("fa-angle-right");
-    }
+	const article = script.closest("article");
+	if (!article) return;
+	const storageKey = "stwTree:" + article.id;
+	const toggleOf = li => li.firstElementChild?.querySelector(":scope > i.fa-angle-down, :scope > i.fa-angle-right");
+	const expand = (li, open) => {
+		const list = li.querySelector(":scope > ul");
+		const toggle = toggleOf(li);
+		if (!list || !toggle) return;
+		list.style.display = open ? "block" : "none";
+		toggle.classList.toggle("fa-angle-down", open);
+		toggle.classList.toggle("fa-angle-right", !open);
+	};
+	const scroller = (() => {
+		for (let node = script.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement)
+			if (/(auto|scroll)/.test(getComputedStyle(node).overflowY)) return node;
+		return null;
+	})();
+	const save = () => {
+		if (!article.isConnected) return;
+		const state = {
+			open: [...article.querySelectorAll("li[data-stw-key]")].filter(li => toggleOf(li)?.classList.contains("fa-angle-down")).map(li => li.dataset.stwKey),
+			selected: article.querySelector("div.stwSelected")?.parentElement?.dataset.stwKey ?? null,
+			scroll: scroller?.scrollTop ?? 0
+		};
+		try { sessionStorage.setItem(storageKey, JSON.stringify(state)); } catch { }
+	};
+	let state = null;
+	try { state = JSON.parse(sessionStorage.getItem(storageKey)); } catch { }
+	if (state) {
+		const open = new Set(state.open);
+		for (const li of article.querySelectorAll("li[data-stw-key]")) {
+			if (open.has(li.dataset.stwKey)) expand(li, true);
+			if (state.selected !== null && li.dataset.stwKey === state.selected) li.firstElementChild?.classList.add("stwSelected");
+		}
+		if (scroller) scroller.scrollTop = state.scroll || 0;
+	}
+	scroller?.addEventListener("scroll", () => {
+		clearTimeout(scroller._stwTreeSave);
+		scroller._stwTreeSave = setTimeout(save, 100);
+	}, { passive: true });
+	article.addEventListener("click", event => {
+		event.stopImmediatePropagation();
+		const li = event.target.closest("li");
+		if (!li) return;
+		event.currentTarget.querySelector("div.stwSelected")?.classList.remove("stwSelected");
+		li.firstElementChild?.classList.add("stwSelected");
+		const toggle = toggleOf(li);
+		if (toggle && event.target === toggle) {
+			event.preventDefault();
+			expand(li, toggle.classList.contains("fa-angle-right"));
+		}
+		save();
 	});
  }
 <\/script>`;

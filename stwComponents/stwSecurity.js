@@ -28,12 +28,13 @@ import { isNotFoundError } from "./stwNode.js";
 import { STWElement } from "../stwElements/stwElement.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 
-const mandatoryRoles = ["root", "administrator", "guest", "user", "developer", "leaddeveloper", "seo"];
+const mandatoryRoles = ["root", "administrator", "guest", "user", "developer", "leaddeveloper", "seo", "ai_agent"];
 const roleImplications = new Map([
 	["root", ["user", "leaddeveloper", "administrator"]],
 	["administrator", ["user"]],
 	["developer", ["user"]],
 	["seo", ["user"]],
+	["ai_agent", ["user"]],
 	["leaddeveloper", ["developer", "seo"]]
 ]);
 const developmentRoles = new Set(["developer", "leaddeveloper", "seo"]);
@@ -312,7 +313,7 @@ const STWSecurity = new class {
 		this.validateRole(role);
 		if (mandatoryRoles.includes(role) || portal.visibility.has(role)) throw new Error("Role already exists");
 		portal.visibility.set(role, false);
-		portal.modified = Date.now();
+		portal.markModified();
 	}
 
 	/**
@@ -337,7 +338,7 @@ const STWSecurity = new class {
 		const visible = portal.visibility.get(role);
 		portal.visibility.delete(role);
 		portal.visibility.set(newRole, visible);
-		portal.modified = Date.now();
+		portal.markModified();
 	}
 
 	/**
@@ -355,7 +356,7 @@ const STWSecurity = new class {
 		}
 		await this.writeUsers(users);
 		portal.visibility.delete(role);
-		portal.modified = Date.now();
+		portal.markModified();
 	}
 
 	/**
