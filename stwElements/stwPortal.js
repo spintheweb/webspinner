@@ -27,7 +27,7 @@ import { debugLog, envGet, readBooleanSetting } from "../stwComponents/stwConfig
 import { registerWebbaselet } from "../stwComponents/stwWebbaselets.js";
 import { WBOL } from "../stwComponents/stwWBOL.js";
 import { initializeWBOLExport, registerWBOLExportSource, exportWBOL } from "../stwComponents/stwWBOLExport.js";
-import { initializeWebbaseSave } from "../stwComponents/stwWBOLSave.js";
+import { initializeWebbaseSave, initializeWebbaseletSave } from "../stwComponents/stwWBOLSave.js";
 import { readFileSync } from "node:fs";
 
 // Accepts an array or a space- or comma-separated list, as submitted by forms.
@@ -108,13 +108,15 @@ class STWPortal extends STWElement {
 				}).then((text) => load(WBOL(text))).catch((error) => {
 					console.error(`${error.name}: ${error.message}`);
 				});
-			else
-				load(WBOL(filepath));
+			else {
+				const source = filepath.trimStart().startsWith("<") ? filepath : readFileSync(filepath, "utf8");
+				load(WBOL(source), filepath.trimStart().startsWith("<") ? "" : filepath, source);
+			}
 		} catch (error) {
 			console.error(`${error.name}: ${error.message}`);
 		}
 		
-		function load(webbaselet) {
+		function load(webbaselet, path = "", source = "") {
 			const loaded = STWPortal.index.get(webbaselet.uuid);
 			if (loaded)
 				STWPortal.#instance.remove(loaded.uuid);
@@ -124,6 +126,7 @@ class STWPortal extends STWElement {
 			STWPortal.index.set(area.uuid, area);
 			STWPortal.#instance.children.push(area);
 			registerWBOLExportSource(STWPortal.#instance, area, webbaselet, undefined, true, filepath);
+			if (kind && path) initializeWebbaseletSave(STWPortal.#instance, area, kind, path, source);
 		}
 	}
 

@@ -141,7 +141,7 @@ class STWContent extends STWElement {
 			settings = (await layout.render(records.fields, placeholders, session)).settings;
 			if (settings.get("visible") === "false")
 				return secureResponse(null, { status: 204 });
-			HTML = await this.render(request, session, records, placeholders, ref);
+			HTML = await this.render(request, session, records, placeholders, ref, settings);
 			if (HTML?.includes("data-stw-action-token") && !/<form\b/i.test(HTML)) {
 				HTML = `<form id="stwFA${this.uuid}"><input type="hidden" name="stwOrigin" value="${this.uuid}"></form>${HTML}`;
 			}
@@ -181,7 +181,7 @@ class STWContent extends STWElement {
 		});
 	}
 
-	async render(_request, _session, _record) {
+	async render(_request, _session, _records, _placeholders, _ref, _settings) {
 		return `Render ${this.constructor.name}`;
 	}
 

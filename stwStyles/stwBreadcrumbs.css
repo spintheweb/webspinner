@@ -1,7 +1,54 @@
 .stwBreadcrumbs {
 	display: grid;
-	grid-template-columns: auto 1fr auto;
-	grid-gap: 1rem;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	gap: 1rem;
 	line-height: 2rem;
 	padding: var(--padding);
+}
+
+.stwBreadcrumbs > h1 {
+	grid-column: 1 / -1;
+}
+
+.stwBreadcrumbs > header {
+	grid-column: 1;
+}
+
+.stwBreadcrumbs > section {
+	grid-column: 2;
+}
+
+.stwBreadcrumbs > footer {
+	grid-column: 3;
+}
+
+.stwBreadcrumbs:not(:has(> header, > footer)) > section {
+	grid-column: 1 / -1;
+}
+
+.stwBreadcrumbsNav {
+	display: flex;
+	align-items: center;
+	gap: 1rem;
+}
+
+.stwBreadcrumbsNav > span {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.stwBreadcrumbsNav > button {
+	background: none;
+	border: 0;
+	color: inherit;
+	cursor: pointer;
+	font-size: inherit;
+	padding: 0;
+}
+
+@media (max-width: 1024px) {
+	body:not(.stwStudioPage) .stwBreadcrumbsNav > button {
+		display: none;
+	}
 }

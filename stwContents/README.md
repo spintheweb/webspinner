@@ -26,7 +26,7 @@ Implements the `STWAccordion` content type. Displays localized, expandable secti
 
 ## stwBreadcrumbs.js
 
-Implements the `STWBreadcrumbs` content type. Displays breadcrumb navigation based on the current element’s position in the hierarchy, helping users understand and navigate their location.
+Implements the `STWBreadcrumbs` content type. Displays breadcrumb navigation based on the current element’s position in the hierarchy, helping users understand and navigate their location. Left and right panel toggles are included by default; set `\s('mode="none"')` to omit them.
 
 ---
 
@@ -142,6 +142,12 @@ Implements the `STWMenus` content type. Displays navigation menus, supporting ne
 Non-clickable options with no visible actionable children are hidden. Empty
 horizontal top-level options remain spacers; menus after a spacer align their
 dropdowns to the right and open nested flyouts to the left.
+At viewport widths of 1024px or less, menus use the hamburger presentation,
+both side panels collapse, and breadcrumb panel toggles are hidden. Resizing
+above 1024px restores the configured layouts and panel state.
+Studio keeps its own panel layout; its portal preview adapts independently.
+The Menus content supplies its own interaction and responsive script; observers
+and listeners are stopped when the last menu is removed.
 
 ---
 

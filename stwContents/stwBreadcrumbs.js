@@ -15,12 +15,16 @@ import { STWContent } from "../stwElements/stwContent.js";
 
 class STWBreadcrumbs extends STWContent {
 	icon = "chevrons-right";
-	async render(request, session, _records) {
+	async render(request, session, records, placeholders = session.placeholders, _ref, settings) {
+		settings ??= (await this.getLayout(session).render(records.fields, placeholders, session, "", this.uuid)).settings;
 		let body = "";
 		for (let element = session.portal.find(session, new URL(request.url).pathname); element; element = element.parent)
 			if ((element.isVisible(session) & 1) && element.pathname(session))
 				body = `/<a href="${element.pathname(session)}">${element.localize(session, "name")}</a>` + body;
-		return `<nav>${body}</nav>`;
+		const trail = `<span>${body}</span>`;
+		if (settings.get("mode") === "none")
+			return `<nav class="stwBreadcrumbsNav">${trail}</nav>`;
+		return `<nav class="stwBreadcrumbsNav"><button type="button" class="fa-light fa-sidebar" aria-label="Toggle left panel" aria-controls="leftPanel" onclick="toggleSidebar(event)"></button>${trail}<button type="button" class="fa-light fa-sidebar-flip" aria-label="Toggle right panel" aria-controls="rightPanel" onclick="toggleSidebar(event)"></button></nav>`;
 	}
 }
 

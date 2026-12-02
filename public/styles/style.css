@@ -112,6 +112,16 @@ aside {
 	grid-column: 5;
 }
 
+@media (max-width: 1024px) {
+	body:not(.stwStudioPage) #frame {
+		grid-template-columns: 0 0 minmax(0, 1fr) 0 0 !important;
+	}
+
+	body:not(.stwStudioPage) #frame > :is(#leftPanel, #rightPanel, #leftPanel + div, #main + div) {
+		display: none !important;
+	}
+}
+
 article>h1,
 article>header,
 article>footer {

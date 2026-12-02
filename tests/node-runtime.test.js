@@ -37,6 +37,7 @@ import { STWLanguages } from "../stwContents/stwLanguages.js";
 import { STWForm } from "../stwContents/stwForm.js";
 import { STWGeomap } from "../stwContents/stwGeomap.js";
 import { STWCalendar } from "../stwContents/stwCalendar.js";
+import { STWBreadcrumbs } from "../stwContents/stwBreadcrumbs.js";
 import { STWKeypad } from "../stwContents/stwKeypad.js";
 import { STWChart } from "../stwContents/stwChart.js";
 import { STWBPMN } from "../stwContents/stwBPMN.js";
@@ -48,7 +49,7 @@ import { STWTree } from "../stwContents/stwTree.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { handleWbolApi, releaseSessionBlocks } from "../stwComponents/stwWBOLApi.js";
 import { changedWebbaselets, isProtectedWebbaselet, registerWebbaselet } from "../stwComponents/stwWebbaselets.js";
-import { initializeWebbaseSave, saveWebbase } from "../stwComponents/stwWBOLSave.js";
+import { initializeWebbaseSave, initializeWebbaseletSave, saveWebbase } from "../stwComponents/stwWBOLSave.js";
 import { approveLinkedWebbaselet, linkedRoot, loadLinkedWebbaselets } from "../stwComponents/stwLinkedWebbaselets.js";
 import { getWBOLExportSources, getWBOLFragmentSizes, exportWBOL, registerWBOLExportSource } from "../stwComponents/stwWBOLExport.js";
 import { applyPersistentChanges, captureRevision } from "../stwComponents/stwAssistantPersistence.js";
@@ -1306,6 +1307,147 @@ test("modal menus render empty and dash options as separators, including through
 	}
 });
 
+async function menuClientSource() {
+	const html = await new STWMenus({
+		uuid: "responsive-menu", subtype: "Menus", options: [{ name: { en: "Home" }, ref: "#home" }]
+	}).render(new Request("http://localhost/"), {
+		roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]), portal: { find: () => undefined }
+	});
+	return html.match(/<script name="STWMenus" onload="stwInitMenus\(this\)">([\s\S]*?)<\/script>/)[1];
+}
+
+test("menus use the 1024px viewport breakpoint and restore authored modes", async () => {
+	const source = await menuClientSource();
+	const classes = (...initial) => {
+		const values = new Set(initial);
+		return {
+			contains: name => values.has(name),
+			add: name => values.add(name),
+			remove: name => values.delete(name),
+			toggle(name, force = !values.has(name)) {
+				if (force) values.add(name);
+				else values.delete(name);
+				return force;
+			}
+		};
+	};
+	const menu = (mode = "horizontal") => {
+		const arrow = { classList: classes(mode === "vertical" ? "fa-angle-right" : "fa-angle-down") };
+		const trigger = { expanded: "false", setAttribute(_name, value) { this.expanded = value; } };
+		const root = {
+			classList: classes(), querySelectorAll: selector => selector === "[aria-expanded]" ? [trigger] : []
+		};
+		const separator = { hidden: false, hasAttribute: name => name === "data-stw-menu-spacer" };
+		const action = { hasAttribute: () => false };
+		const list = { children: [separator, action] };
+		const result = {
+			dataset: { stwMenu: mode }, classList: classes(...(mode === "vertical" ? ["stwVerticalMenu"] : [])),
+			arrow, trigger, root, separator,
+			querySelector: () => root,
+			querySelectorAll: selector => selector === "menu" ? [list] : [arrow]
+		};
+		trigger.closest = () => root;
+		return result;
+	};
+	const horizontal = menu(), vertical = menu("vertical");
+	const context = {
+		window: {
+			innerWidth: 1025, location: { pathname: "/home" },
+			matchMedia(query) {
+				assert.equal(query, "(max-width: 1024px)");
+				return { matches: this.innerWidth <= 1024 };
+			}
+		}
+	};
+	runInNewContext(source, context);
+	const update = () => context._stwUpdatePortalLayout([horizontal, vertical]);
+	update();
+	assert.equal(horizontal.classList.contains("stwVerticalMenu"), false);
+	assert.equal(vertical.classList.contains("stwVerticalMenu"), true);
+	assert.equal(horizontal.separator.hidden, false);
+
+	context.window.innerWidth = 1024;
+	update();
+	assert.equal(horizontal.classList.contains("stwVerticalMenu"), true);
+	assert.equal(horizontal.arrow.classList.contains("fa-angle-right"), true);
+	assert.equal(horizontal.separator.hidden, true);
+	context.window.innerWidth = 1023;
+	update();
+	assert.equal(horizontal.classList.contains("stwVerticalMenu"), true);
+
+	context.stwToggleMenu({ type: "keydown", key: "Enter", currentTarget: horizontal.trigger, preventDefault() {} });
+	assert.equal(horizontal.root.classList.contains("stwMenuOpen"), true);
+	assert.equal(horizontal.trigger.expanded, "true");
+	context.stwToggleMenu({ type: "keydown", key: " ", currentTarget: horizontal.trigger, preventDefault() {} });
+	assert.equal(horizontal.root.classList.contains("stwMenuOpen"), false);
+
+	context.window.innerWidth = 1025;
+	update();
+	assert.equal(horizontal.classList.contains("stwVerticalMenu"), false);
+	assert.equal(vertical.classList.contains("stwVerticalMenu"), true);
+	assert.equal(horizontal.arrow.classList.contains("fa-angle-down"), true);
+	assert.equal(horizontal.separator.hidden, false);
+
+	context.window.innerWidth = 1024;
+	context.window.location.pathname = "/stws";
+	update();
+	assert.equal(horizontal.classList.contains("stwVerticalMenu"), false);
+});
+
+test("menu scripts observe only while menu contents are present and restart without duplication", async () => {
+	const source = await menuClientSource();
+	const listeners = new Set(), observers = [], frames = [], updates = [];
+	let present = false;
+	const menu = {};
+	const events = prefix => ({
+		addEventListener: type => listeners.add(`${prefix}:${type}`),
+		removeEventListener: type => listeners.delete(`${prefix}:${type}`)
+	});
+	const observer = class {
+		constructor(callback) {
+			this.callback = callback;
+			observers.push(this);
+		}
+		observe() {}
+		disconnect() { this.disconnected = true; }
+	};
+	const screen = { ...events("screen"), matches: false };
+	const context = {
+		window: { location: { pathname: "/home" }, matchMedia: () => screen },
+		document: {
+			body: {}, ...events("document"),
+			querySelector: () => present ? menu : null,
+			querySelectorAll: () => present ? [menu] : []
+		},
+		MutationObserver: observer,
+		requestAnimationFrame: callback => frames.push(callback)
+	};
+	runInNewContext(source, context);
+	context._stwUpdatePortalLayout = menus => updates.push(menus.length);
+	context.stwInitMenus();
+	assert.equal(observers.length, 0);
+
+	present = true;
+	context.stwInitMenus();
+	context.stwInitMenus();
+	assert.equal(observers.length, 1);
+	assert.equal(frames.length, 1);
+	frames.shift()();
+	assert.equal(listeners.size, 3);
+
+	present = false;
+	observers[0].callback();
+	frames.shift()();
+	assert.ok(observers.every(instance => instance.disconnected));
+	assert.equal(listeners.size, 0);
+
+	present = true;
+	context.stwInitMenus();
+	assert.equal(observers.length, 2);
+	frames.shift()();
+	assert.deepEqual(updates, [1, 0, 1]);
+});
+
 test("Ace multiline editors synchronize their textarea and form reset", async () => {
 	const source = await readFile("./public/scripts/stwClient.js", "utf8");
 	const form = new EventTarget();
@@ -1548,6 +1690,43 @@ test("modal menus dismiss on Escape or an outside click without changing other d
 	assert.equal(dialogs[1].handlers.keydown, undefined);
 });
 
+test("Escape closes the focused or modal dialog unless handled or its cancel event is prevented", async () => {
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
+	const listeners = [];
+	let openModal = null;
+	const document = {
+		addEventListener: (type, handler) => { if (type === "keydown") listeners.push(handler); },
+		querySelector: selector => selector === "dialog[open]:modal" ? openModal : null
+	};
+	const window = { addEventListener() {}, location: { protocol: "http:", host: "localhost" } };
+	window.self = window.top = window;
+	runInNewContext(source, { window, document, Event, sessionStorage: { getItem: () => "x1" } });
+	const dialog = (keep = false) => ({
+		open: true,
+		dispatchEvent(event) { if (keep) event.preventDefault(); return !event.defaultPrevented; },
+		close() { this.open = false; }
+	});
+	const press = (target, defaultPrevented = false) => {
+		const event = { key: "Escape", target, defaultPrevented, preventDefault() { this.defaultPrevented = true; } };
+		for (const listener of listeners) listener(event);
+		return event;
+	};
+	const modeless = dialog();
+	const field = { closest: selector => selector === "dialog[open]" ? modeless : null };
+	press(field, true);
+	assert.equal(modeless.open, true, "handled Escape keys are left alone");
+	assert.equal(press(field).defaultPrevented, true);
+	assert.equal(modeless.open, false);
+	const kept = dialog(true);
+	press({ closest: () => kept });
+	assert.equal(kept.open, true, "a prevented cancel event keeps the dialog open");
+	openModal = dialog();
+	press({ closest: () => null });
+	assert.equal(openModal.open, false, "the open modal closes when focus is outside it");
+	openModal = null;
+	assert.equal(press({}).defaultPrevented, false);
+});
+
 test("dialog headings drag within the viewport without intercepting controls", async () => {
 	const source = await readFile("./public/scripts/stwClient.js", "utf8");
 	const handlers = {};
@@ -1760,13 +1939,19 @@ test("assistant reviews and persistently applies authorized changes with conflic
 		process.env.ALLOW_AI = "true";
 		const portal = new STWPortal(WBOL(source));
 		const session = { roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]), states: new Map() };
+		const feedback = [];
+		let proposals = 0;
 		const mock = async (url, options) => {
-			assert.equal(url, "http://127.0.0.1:11435/chat");
 			const body = JSON.parse(options.body);
+			if (url === "http://127.0.0.1:11435/feedback") {
+				feedback.push(body);
+				return new Response(null, { status: 204 });
+			}
+			assert.equal(url, "http://127.0.0.1:11435/chat");
 			assert.equal(body.element.uuid, "ctest");
 			assert.ok(["Old", "New"].includes(body.element.name));
 			assert.equal(body.element.children, undefined);
-			return Response.json({ answer: "Suggested edit", changes: { name: "New", layout: "New layout", query: '{"value":"new"}' } });
+			return Response.json({ answer: "Suggested edit", changes: { name: "New", layout: "New layout", query: '{"value":"new"}' }, proposalId: `prop-${++proposals}` });
 		};
 		const chat = { consent: "yes", uuid: "ctest", message: "Change it" };
 		const run = (user, resource, method, fields) => executeAssistant(user, resource, method, fields, mock);
@@ -1787,6 +1972,7 @@ test("assistant reviews and persistently applies authorized changes with conflic
 		assert.equal(await readFile(file, "utf8"), source);
 		process.env.ALLOW_AI = "true";
 		await run(session, "/apply", "POST");
+		assert.deepEqual(feedback, [{ id: "prop-1", outcome: "accepted" }]);
 		const loaded = WBOL(await readFile(file, "utf8")).children[0];
 		assert.equal(loaded.name.en, "New");
 		assert.equal(loaded.name.it, "Vecchio");
@@ -1802,6 +1988,11 @@ test("assistant reviews and persistently applies authorized changes with conflic
 		await assert.rejects(run(session, "/apply", "POST"), /changed/);
 		const viaConnector = await STWConnectors.executeAction(session, "assistant", "/history", "GET");
 		assert.equal(viaConnector.rows.length, 5);
+		// A new exchange supersedes the pending, never-applied proposal.
+		await run(session, "/chat", "POST", chat);
+		assert.deepEqual(feedback, [
+			{ id: "prop-1", outcome: "accepted" }, { id: "prop-2", outcome: "rejected" }
+		]);
 	} finally {
 		STWIndex.delete("ctest");
 		STWIndex.delete("wtest");
@@ -4185,6 +4376,61 @@ test("saving a Studio editor closes only that editor and refreshes the tree", as
 	assert.equal(refreshed, 1);
 });
 
+test("breadcrumbs include panel controls by default and omit them in none mode", async () => {
+	const root = { parent: null, isVisible: () => 1, pathname: () => "" };
+	const section = { parent: root, isVisible: () => 1, pathname: () => "/section", localize: () => "Section" };
+	const hidden = { parent: section, isVisible: () => 0, pathname: () => "/section/private", localize: () => "Private" };
+	const page = { parent: hidden, isVisible: () => 1, pathname: () => "/section/private/page", localize: () => "Page" };
+	const session = {
+		roles: ["guest"],
+		placeholders: new Map([["@@stwlanguage", "en"]]),
+		portal: { find: (_session, path) => path === "/section/private/page" ? page : null }
+	};
+	const request = new Request("http://localhost/section/private/page");
+	const render = async options => {
+		const content = new STWBreadcrumbs({
+			uuid: "breadcrumb-test", subtype: "Breadcrumbs", visibility: { guest: true }, ...options
+		});
+		const response = await content.serve(request, session);
+		assert.equal(response.status, 200);
+		const result = await response.json();
+		assert.equal(result.error, false);
+		return result.body;
+	};
+	const trail = '/<a href="/section">Section</a>/<a href="/section/private/page">Page</a>';
+	const defaultHtml = await render({});
+	assert.match(defaultHtml, /<button type="button" class="fa-light fa-sidebar" aria-label="Toggle left panel" aria-controls="leftPanel" onclick="toggleSidebar\(event\)"><\/button>/);
+	assert.match(defaultHtml, /<button type="button" class="fa-light fa-sidebar-flip" aria-label="Toggle right panel" aria-controls="rightPanel" onclick="toggleSidebar\(event\)"><\/button>/);
+	assert.ok(defaultHtml.indexOf("leftPanel") < defaultHtml.indexOf(trail));
+	assert.ok(defaultHtml.indexOf(trail) < defaultHtml.indexOf("rightPanel"));
+	assert.doesNotMatch(defaultHtml, />Private<\/a>/);
+
+	const noneHtml = await render({ layout: { en: `\\s('mode="none" header="Header" footer="Footer"')` } });
+	assert.ok(noneHtml.includes(trail));
+	assert.match(noneHtml, /<header>Header<\/header>/);
+	assert.match(noneHtml, /<footer>Footer<\/footer>/);
+	assert.doesNotMatch(noneHtml, /fa-sidebar|toggleSidebar/);
+
+	const recordHtml = await render({
+		connector: "json", query: '[{"display":"none"}]',
+		layout: { en: `\\s('mode="@@display"')` }
+	});
+	assert.ok(recordHtml.includes(trail));
+	assert.doesNotMatch(recordHtml, /fa-sidebar|toggleSidebar/);
+
+	session.placeholders.set("@@stwlanguage", "it");
+	const localizedHtml = await render({ layout: { en: "", it: `\\s('mode="none"')` } });
+	assert.doesNotMatch(localizedHtml, /fa-sidebar|toggleSidebar/);
+	session.placeholders.set("@@stwlanguage", "en");
+
+	session.placeholders.set("@@display", "show");
+	const onceHtml = await render({ layout: { en: `\\s('mode="@@display"')k('display;none')` } });
+	assert.match(onceHtml, /class="fa-light fa-sidebar"/);
+
+	const direct = new STWBreadcrumbs({ uuid: "breadcrumb-direct", subtype: "Breadcrumbs", layout: { en: `\\s('mode="none"')` } });
+	assert.doesNotMatch(await direct.render(request, session, { fields: [], rows: [] }), /fa-sidebar|toggleSidebar/);
+});
+
 test("breadcrumb controls toggle only their own portal panels, including in the Studio preview", async () => {
 	const source = await readFile("./public/scripts/client.js", "utf8");
 	const portalPanels = { leftPanel: { style: {} }, rightPanel: { style: {} } };
@@ -4771,8 +5017,59 @@ test("linked webbaselet loader resolves local overrides and preserves references
 	}
 });
 
-test("linked webbaselets preserve unavailable links and save edited HTTPS sources locally", async () => {
-	const directory = await mkdtemp(join(tmpdir(), "stw-linked-remote-"));
+test("project webbaselets save to their source files when not deployed", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-webbaselet-save-"));
+	const main = join(directory, "webbase.wbol");
+	const studioPath = join(directory, "studio.wbol");
+	const source = `<webbase uuid="w-wblsave" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name></webbase>`;
+	const module = `<webbaselet uuid="a-wblsave" langs="en" version="1.0"><name><text xml:lang="en" slug="studio">Studio</text></name></webbaselet>`;
+	await writeFile(main, source);
+	await writeFile(studioPath, module);
+	const previous = { WEBBASE: process.env.WEBBASE, PORTAL_URL: process.env.PORTAL_URL, DEPLOYED: process.env.DEPLOYED };
+	process.env.WEBBASE = main;
+	delete process.env.PORTAL_URL;
+	process.env.DEPLOYED = "false";
+	const portal = new STWPortal(WBOL(source));
+	try {
+		initializeWebbaseSave(portal, main, source);
+		// Register the webbaselet the way STWPortal.addWebbaselet does.
+		const definition = WBOL(module);
+		const area = new STWArea(definition);
+		area.parent = portal;
+		registerWebbaselet(area, "studio");
+		portal.children.push(area);
+		registerWBOLExportSource(portal, area, definition, undefined, true, studioPath);
+		initializeWebbaseletSave(portal, area, "studio", studioPath, module);
+
+		area.name.set("en", "Edited studio");
+		assert.deepEqual(changedWebbaselets(portal), ["studio"]);
+		process.env.DEPLOYED = "true";
+		assert.throws(() => saveWebbase(portal), /unsaved changes: studio/);
+		process.env.DEPLOYED = "false";
+		saveWebbase(portal);
+		assert.equal(WBOL(await readFile(studioPath, "utf8")).name.en, "Edited studio");
+		assert.doesNotMatch(await readFile(main, "utf8"), /a-wblsave/);
+		assert.deepEqual(changedWebbaselets(portal), []);
+
+		area.name.set("en", "Edited twice");
+		saveWebbase(portal);
+		assert.equal(WBOL(await readFile(studioPath, "utf8")).name.en, "Edited twice");
+
+		area.name.set("en", "Edited again");
+		await writeFile(studioPath, module);
+		assert.throws(() => saveWebbase(portal), /changed on disk/);
+	} finally {
+		for (const [key, value] of Object.entries(previous)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		STWIndex.delete("w-wblsave");
+		STWIndex.delete("a-wblsave");
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("linked webbaselets preserve unavailable links and save edited HTTPS sources locally", async () => {	const directory = await mkdtemp(join(tmpdir(), "stw-linked-remote-"));
 	const main = join(directory, "webbase.wbol");
 	const source = `<webbase uuid="w-link-remote" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
 <webbaselet uuid="a-missing" src="missing.wbol"/><webbaselet uuid="a-remote" src="https://example.invalid/module.wbol"/>

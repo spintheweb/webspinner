@@ -11,7 +11,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { envGet } from "./stwConfig.js";
 import { WBOL } from "./stwWBOL.js";
 import { exportWBOL, initializeWBOLExport, replaceWBOLExportSource } from "./stwWBOLExport.js";
-import { changedWebbaselets } from "./stwWebbaselets.js";
+import { changedWebbaselets, isDeployed, registerWebbaselet } from "./stwWebbaselets.js";
 import { captureLinkedBaseline, linkedEntries, linkedReferenceSource, linkedRoot } from "./stwLinkedWebbaselets.js";
 
 const saves = new WeakMap();
@@ -21,6 +21,14 @@ class WebbaseSaveConflict extends Error {}
 
 function initializeWebbaseSave(portal, path, source) {
 	saves.set(portal, { path: realpathSync(resolve(path)), hash: hash(source), downloaded: Boolean(envGet("PORTAL_URL")) });
+}
+
+const webbaseletSaves = new WeakMap();
+
+function initializeWebbaseletSave(portal, element, kind, path, source) {
+	const entries = (webbaseletSaves.get(portal) || []).filter(entry => entry.kind !== kind);
+	entries.push({ element, kind, path: realpathSync(resolve(path)), hash: hash(source) });
+	webbaseletSaves.set(portal, entries);
 }
 
 function belongsToPortal(element, portal) {
@@ -37,8 +45,12 @@ function saveWebbase(portal) {
 	if (realpathSync(resolve(envGet("WEBBASE") || "./.data/webbase.wbol")) !== state.path)
 		throw new WebbaseSaveConflict("The configured webbase file has changed");
 	const changed = changedWebbaselets(portal);
-	if (changed.length)
-		throw new WebbaseSaveConflict(`Separately loaded webbaselets have unsaved changes: ${changed.join(", ")}`);
+	// When not deployed, changed project webbaselets save back to their own source files.
+	const savable = isDeployed() ? [] : (webbaseletSaves.get(portal) || [])
+		.filter(entry => entry.element.parent === portal && portal.children.includes(entry.element));
+	const unsavable = changed.filter(kind => !savable.some(entry => entry.kind === kind));
+	if (unsavable.length)
+		throw new WebbaseSaveConflict(`Separately loaded webbaselets have unsaved changes: ${unsavable.join(", ")}`);
 	const current = readFileSync(state.path);
 	if (hash(current) !== state.hash) throw new WebbaseSaveConflict("The webbase file changed on disk; restart Webspinner before saving");
 	const contents = portal.export();
@@ -67,6 +79,12 @@ function saveWebbase(portal) {
 		if (relocated || !entry.path ? previous !== null : !previous || hash(previous) !== entry.sourceHash)
 			throw new WebbaseSaveConflict(`Linked webbaselet file changed or already exists: ${path}`);
 		writes.push({ path, contents: linkedContents, previous, expected: entry.sourceHash, entry, definition: WBOL(linkedContents) });
+	}
+	for (const entry of savable.filter(entry => changed.includes(entry.kind))) {
+		if (!existsSync(entry.path) || hash(readFileSync(entry.path)) !== entry.hash)
+			throw new WebbaseSaveConflict(`Webbaselet file changed on disk; restart Webspinner before saving: ${entry.path}`);
+		const webbaseletContents = exportWBOL(portal, entry.element);
+		writes.push({ path: entry.path, contents: webbaseletContents, previous: readFileSync(entry.path), expected: entry.hash, webbaselet: entry, definition: WBOL(webbaseletContents) });
 	}
 	if (new Set(writes.map(item => resolve(item.path))).size !== writes.length)
 		throw new WebbaseSaveConflict("Multiple webbase sources resolve to the same file");
@@ -103,6 +121,12 @@ function saveWebbase(portal) {
 		for (const item of staged) if (existsSync(item.temporary)) unlinkSync(item.temporary);
 	}
 	for (const item of writes) {
+		if (item.webbaselet) {
+			replaceWBOLExportSource(portal, item.webbaselet.element, item.definition);
+			registerWebbaselet(item.webbaselet.element, item.webbaselet.kind);
+			item.webbaselet.hash = hash(item.contents);
+			continue;
+		}
 		if (!item.entry) continue;
 		item.entry.path = item.path;
 		item.entry.sourceHash = hash(item.contents);
@@ -125,4 +149,4 @@ function saveWebbase(portal) {
 	}
 }
 
-export { initializeWebbaseSave, saveWebbase, WebbaseSaveConflict };
+export { initializeWebbaseSave, initializeWebbaseletSave, saveWebbase, WebbaseSaveConflict };

@@ -235,6 +235,16 @@ function _stwPrepareModalMenu(dialog) {
 	});
 }
 
+// Close the focused dialog, or the open modal one, on Escape. Modeless dialogs opened with show()
+// never close natively, and some embedded browsers skip the native modal close request too.
+document.addEventListener("keydown", event => {
+	if (event.key !== "Escape" || event.defaultPrevented) return;
+	const dialog = event.target.closest?.("dialog[open]") || document.querySelector("dialog[open]:modal");
+	if (!dialog) return;
+	event.preventDefault();
+	if (dialog.dispatchEvent(new Event("cancel", { cancelable: true })) && dialog.open) dialog.close();
+});
+
 function _stwMakeDialogDraggable(dialog) {
 	let drag;
 	dialog.addEventListener("pointerdown", event => {
