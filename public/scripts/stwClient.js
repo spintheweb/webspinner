@@ -20,6 +20,26 @@ const stwPendingStudioDeletions = new Set();
 let stwPendingStudioTreeChange = false;
 let stwStudioReady;
 
+function toggleSidebar(event) {
+	const panelId = event.currentTarget.classList.contains("fa-sidebar-flip") ? "rightPanel" : "leftPanel";
+	const sidebar = document.getElementById(panelId);
+	if (!sidebar) {
+		console.error(`Cannot toggle missing panel: ${panelId}`);
+		return;
+	}
+	sidebar.style.display = sidebar.style.display === "none" ? "" : "none";
+}
+
+function stwToggleCollapse(event) {
+	event.preventDefault();
+	const el = event.currentTarget;
+	el.classList.replace("stwCollapsed", "stwExpanded") || el.classList.replace("stwExpanded", "stwCollapsed");
+	if (el.classList.contains("stwCollapsed"))
+		el.closest("article").querySelectorAll(":scope>:not(h1)").forEach(child => child.classList.add("stwHide"));
+	else
+		el.closest("article").querySelectorAll(":scope>:not(h1)").forEach(child => child.classList.remove("stwHide"));
+}
+
 function _isStudioPage() {
 	return /^\/stws(?:\/|$)/.test(window.location.pathname);
 }
@@ -41,23 +61,83 @@ function _stwStudioFrame() {
 		: document.getElementById("stwStudioPreview");
 }
 
-function _disableStudio() {
-	const wasEnabled = _isStudioPage();
-	let destination = window.stwStudioPreviewUrl || _stwStudioReturnUrl() || window.location.href;
+function _stwStudioPageDestination() {
+	let destination = window.stwStudioPreviewUrl || _stwStudioReturnUrl() || new URL("/", window.location.origin).href;
 	const preview = _stwStudioFrame();
-	if (wasEnabled && preview?.contentWindow) {
+	if (_isStudioPage() && preview?.contentWindow) {
 		try {
 			const previewUrl = new URL(preview.contentWindow.location.href);
-			if (previewUrl.origin === window.location.origin) destination = previewUrl.href;
+			if (previewUrl.origin === window.location.origin && !_isStudioUrl(previewUrl)) destination = previewUrl.href;
 		} catch (error) {
 			if (!(error instanceof DOMException && error.name === "SecurityError")) throw error;
 		}
 	}
+	return destination;
+}
+
+function _disableStudio() {
+	const wasEnabled = _isStudioPage();
+	const destination = _stwStudioPageDestination();
+	stwCanStudio = false;
+	stwStudioReady = undefined;
+	stwPendingStudioBlocks.clear();
+	stwPendingStudioDeletions.clear();
+	stwPendingStudioTreeChange = false;
+	sessionStorage.removeItem(stwStudioReturnUrlKey);
 	if (wasEnabled) {
-		sessionStorage.removeItem(stwStudioReturnUrlKey);
 		window.location.assign(destination);
 	}
 }
+
+function _stwActionTarget(button, form, action = "") {
+	const currentUrl = action === "stwlogoff" && _isStudioPage() && !stwIsEmbedded
+		? _stwStudioPageDestination()
+		: window.location.href;
+	const target = button.dataset.stwCurrentUrl === "true"
+		? new URL(currentUrl)
+		: new URL(
+			button.getAttribute?.("formaction") || button.formAction || form?.getAttribute?.("action") || form?.action || currentUrl,
+			currentUrl
+		);
+	for (const [key, value] of JSON.parse(button.dataset.stwParams || "[]")) {
+		target.searchParams.set(key, value);
+	}
+	return target;
+}
+
+function _stwNavigateAction(destination, button, returnUrl = window.location.href) {
+	const destUrl = new URL(destination, window.location.href);
+	if (_isStudioUrl(destUrl)) {
+		if (stwIsEmbedded) {
+			const fallback = new URL(returnUrl, window.location.href);
+			if (!_isStudioUrl(fallback)) {
+				_stwNavigateAction(fallback.href, button, fallback.href);
+				return;
+			}
+		} else if (!_isStudioPage()) {
+			const returnDestination = new URL(returnUrl, window.location.href);
+			if (returnDestination.origin === window.location.origin && !_isStudioUrl(returnDestination)) {
+				sessionStorage.setItem(stwStudioReturnUrlKey, returnDestination.href);
+			}
+		}
+	}
+	const currentBase = window.location.href.split("#", 1)[0];
+	if (destination === window.location.href || (button.dataset.stwCurrentUrl === "true" && destination === currentBase)) {
+		window.location.reload();
+	} else {
+		window.location.assign(destination);
+	}
+}
+
+document.addEventListener("click", (event) => {
+	const button = event.target?.closest?.('button[type="reset"][value="stwreset"][data-stw-action-token]');
+	if (!button) return;
+	const form = button.form || button.closest("form");
+	const target = _stwActionTarget(button, form);
+	event.preventDefault();
+	form?.reset?.();
+	_stwNavigateAction(target.href, button);
+});
 
 document.addEventListener("submit", async (event) => {
 	const form = event.target;
@@ -79,32 +159,31 @@ document.addEventListener("submit", async (event) => {
 		: action === "stwinsert" ? "PUT"
 			: action === "stwupdate" ? "PATCH"
 				: action === "stwdelete" ? "DELETE" : "POST";
-	const target = button.dataset.stwCurrentUrl === "true"
-		? new URL(window.location.href)
-		: new URL(button.formAction || form.action || window.location.href, window.location.href);
 
 	try {
-		for (const [key, value] of JSON.parse(button.dataset.stwParams || "[]")) {
-			target.searchParams.set(key, value);
-		}
+		const target = _stwActionTarget(button, form, action);
 		let formData = new FormData(form, button);
-		const tableActions = button.closest(".stwTableRowActions, .stwTableInsertActions");
+		const tableActions = button.closest("[data-stw-editing-actions], .stwTableRowActions, .stwTableInsertActions");
 		if (form.id.startsWith("stwFE") && tableActions) {
-			const row = button.closest("tr");
-			const tableFormData = new FormData();
-			for (const control of row.querySelectorAll("input,select,textarea")) {
-				if (control.disabled || !control.name || ["button", "submit", "reset"].includes(control.type)) continue;
-				if (["checkbox", "radio"].includes(control.type) && !control.checked) continue;
-				if (control instanceof HTMLSelectElement && control.multiple) {
-					for (const option of control.selectedOptions) tableFormData.append(control.name, option.value);
-				} else if (control instanceof HTMLInputElement && control.type === "file") {
-					for (const file of control.files) tableFormData.append(control.name, file);
-				} else {
-					tableFormData.append(control.name, control.value);
+			const row = tableActions.hasAttribute("data-stw-editing-actions")
+				? tableActions.previousElementSibling
+				: button.closest("tr");
+			if (row) {
+				const tableFormData = new FormData();
+				for (const control of row.querySelectorAll("input,select,textarea")) {
+					if (control.disabled || !control.name || ["button", "submit", "reset"].includes(control.type)) continue;
+					if (["checkbox", "radio"].includes(control.type) && !control.checked) continue;
+					if (control instanceof HTMLSelectElement && control.multiple) {
+						for (const option of control.selectedOptions) tableFormData.append(control.name, option.value);
+					} else if (control instanceof HTMLInputElement && control.type === "file") {
+						for (const file of control.files) tableFormData.append(control.name, file);
+					} else {
+						tableFormData.append(control.name, control.value);
+					}
 				}
+				if (formData.has("stwOrigin")) tableFormData.set("stwOrigin", formData.get("stwOrigin"));
+				formData = tableFormData;
 			}
-			if (formData.has("stwOrigin")) tableFormData.set("stwOrigin", formData.get("stwOrigin"));
-			formData = tableFormData;
 		}
 		formData.set("stwAction", action);
 		formData.set("stwActionToken", token);
@@ -115,6 +194,7 @@ document.addEventListener("submit", async (event) => {
 		let url = new URL(target);
 		const request = { method, redirect: "follow" };
 		if (method === "GET") {
+			url.search = "";
 			for (const [key, value] of formData.entries()) {
 				if (!(value instanceof File)) url.searchParams.append(key, value);
 			}
@@ -136,7 +216,29 @@ document.addEventListener("submit", async (event) => {
 			if (typeof _stwRefreshStudioTree === "function") _stwRefreshStudioTree();
 			return;
 		}
-		window.location.assign(response.url || target.href);
+		if (action === "stwlogoff") {
+			stwCanStudio = false;
+			stwStudioReady = undefined;
+			stwPendingStudioBlocks.clear();
+			stwPendingStudioDeletions.clear();
+			stwPendingStudioTreeChange = false;
+			sessionStorage.removeItem(stwStudioReturnUrlKey);
+			const destination = response.url || target.href;
+			if (stwIsEmbedded) {
+				try {
+					if (window.top.location.origin === window.location.origin && /^\/stws(?:\/|$)/.test(window.top.location.pathname)) {
+						window.top.sessionStorage?.removeItem(stwStudioReturnUrlKey);
+						window.top.location.assign(destination);
+						return;
+					}
+				} catch (error) {
+					if (!(error instanceof DOMException && error.name === "SecurityError")) throw error;
+				}
+			}
+			_stwNavigateAction(destination, button, target.href);
+			return;
+		}
+		_stwNavigateAction(response.url || target.href, button, target.href);
 	} catch (error) {
 		window.alert(error instanceof Error ? error.message : String(error));
 	}
@@ -340,6 +442,10 @@ function stwStartWebsocket() {
 		const data = JSON.parse(event.data);
 
 		if (data.method === "REDIRECT") {
+			if (!stwIsEmbedded && _isStudioPage() && data.url === "/") {
+				_disableStudio();
+				return;
+			}
 			window.location.assign(data.url);
 			return;
 		}

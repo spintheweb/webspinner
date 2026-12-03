@@ -41,6 +41,7 @@ import { STWBreadcrumbs } from "../stwContents/stwBreadcrumbs.js";
 import { STWKeypad } from "../stwContents/stwKeypad.js";
 import { STWChart } from "../stwContents/stwChart.js";
 import { STWBPMN } from "../stwContents/stwBPMN.js";
+import { STWPivot } from "../stwContents/stwPivot.js";
 import { STWShortcut } from "../stwContents/stwShortcut.js";
 import { STWAPI } from "../stwContents/stwAPI.js";
 import { STWScript, STWStyle } from "../stwContents/stwScript.js";
@@ -666,6 +667,327 @@ test("chart maps axis symbols to connector fields in order and preserves series 
 	assert.equal(data.z.numberFormat.options.minimumFractionDigits, 2);
 	assert.equal(data.zType, "number");
 	assert.deepEqual(data.rows, [{ x: 1, y: [0.4, 3.5], z: 12 }, { x: 2, y: [0.8, 5], z: 24 }]);
+});
+
+test("pivot renders recordset payload, infers field types, and parses WBLL settings", async () => {
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const records = {
+		fields: ["Region", "Year", "Sales", "Units"],
+		rows: [
+			{ Region: "North", Year: 2024, Sales: "120.5", Units: 3 },
+			{ Region: "South", Year: 2025, Sales: 80, Units: 2 }
+		]
+	};
+
+	const emptyPivot = new STWPivot({ uuid: "piv-empty", subtype: "Pivot" });
+	assert.equal(await emptyPivot.render(null, session, { fields: ["Region"], rows: [] }), "");
+
+	// WBLL \s(...) injects a default numeric rows=25 for tables; pivot must ignore it when rows is omitted.
+	const captionOnly = new STWPivot({ uuid: "piv-cap", subtype: "Pivot", layout: { en: `\\s('caption="Sales Pivot"')` } });
+	const capHtml = await captionOnly.render(null, session, records);
+	const capPayload = JSON.parse(Buffer.from(capHtml.match(/data-stw-pivot="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.deepEqual(capPayload.config.rows, []);
+
+	const pivot = new STWPivot({
+		uuid: "piv-cfg",
+		subtype: "Pivot",
+		layout: { en: `\\s('rows="region" cols="year" values="sales:sum,units:avg" filters="region" totals="false" heatmap="row" sortRows="value-desc" mode="compact"')` }
+	});
+	const html = await pivot.render(null, session, records);
+	assert.match(html, /class="stwPivotHost"/);
+	assert.match(html, /<script name="STWPivot" onload="fnSTWPivot\(this\)">/);
+	const payload = JSON.parse(Buffer.from(html.match(/data-stw-pivot="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(payload.id, "piv-cfg");
+	assert.equal(payload.locale, "en");
+	assert.deepEqual(payload.fields, ["Region", "Year", "Sales", "Units"]);
+	assert.deepEqual(payload.fieldTypes, { Region: "string", Year: "number", Sales: "number", Units: "number" });
+	assert.deepEqual(payload.rows, [["North", 2024, "120.5", 3], ["South", 2025, 80, 2]]);
+	assert.deepEqual(payload.config, {
+		mode: "compact",
+		rows: ["Region"],
+		cols: ["Year"],
+		values: [{ field: "Sales", agg: "sum" }, { field: "Units", agg: "avg" }],
+		filters: ["Region"],
+		totals: false,
+		heatmap: "row",
+		sortRows: "value-desc",
+		sortCols: "label-asc",
+		defaultAggregator: "sum"
+	});
+});
+
+test("pivot validates settings and rejects unknown fields or unsupported modes", async () => {
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const records = { fields: ["Region", "Sales"], rows: [{ Region: "North", Sales: 10 }] };
+	const create = settings => new STWPivot({ uuid: "piv-err", subtype: "Pivot", layout: { en: `\\s('${settings}')` } });
+
+	await assert.rejects(() => create(`mode="chart"`).render(null, session, records), /Unsupported pivot mode/);
+	await assert.rejects(() => create(`heatmap="diagonal"`).render(null, session, records), /Unsupported pivot heatmap/);
+	await assert.rejects(() => create(`aggregator="median"`).render(null, session, records), /Unsupported pivot aggregator/);
+	await assert.rejects(() => create(`rows="MissingField"`).render(null, session, records), /Pivot field not found: MissingField/);
+	await assert.rejects(() => create(`values="Sales:bogus"`).render(null, session, records), /Unsupported pivot aggregator: bogus/);
+});
+
+test("pivot client runtime builds interactive matrix, aggregates, filters, swaps, drills down, and exports CSV", async () => {
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const records = {
+		fields: ["Region", "Category", "Year", "Sales"],
+		rows: [
+			{ Region: "North", Category: "A", Year: "2024", Sales: 100 },
+			{ Region: "North", Category: "B", Year: "2024", Sales: 50 },
+			{ Region: "North", Category: "A", Year: "2025", Sales: 200 },
+			{ Region: "South", Category: "A", Year: "2024", Sales: 80 },
+			{ Region: "South", Category: "B", Year: "2025", Sales: 120 }
+		]
+	};
+	const pivot = new STWPivot({
+		uuid: "piv-ui",
+		subtype: "Pivot",
+		layout: { en: `\\s('rows="Region" cols="Year" values="Sales:sum"')` }
+	});
+	const html = await pivot.render(null, session, records);
+	const source = html.match(/<script name="STWPivot"[^>]*>([\s\S]*?)<\/script>/)[1];
+	const encoded = html.match(/data-stw-pivot="([^"]+)"/)[1];
+
+	// Minimal DOM implementation sufficient to exercise fnSTWPivot end-to-end
+	class MiniNode {
+		constructor(tag, text) {
+			this.tagName = tag ? tag.toUpperCase() : "#text";
+			this._text = text ?? "";
+			this.children = [];
+			this.parentElement = null;
+			this.attributes = new Map();
+			this.dataset = {};
+			this.style = {};
+			this.listeners = new Map();
+			this.hidden = false;
+			this.checked = false;
+			this.selected = false;
+			this.value = "";
+			this.isConnected = true;
+			this.classList = {
+				add: (...cls) => {
+					const cur = new Set((this.className || "").split(/\s+/).filter(Boolean));
+					cls.forEach(c => cur.add(c));
+					this.className = [...cur].join(" ");
+				},
+				remove: (...cls) => {
+					const cur = new Set((this.className || "").split(/\s+/).filter(Boolean));
+					cls.forEach(c => cur.delete(c));
+					this.className = [...cur].join(" ");
+				},
+				toggle: (c, force) => {
+					const has = (this.className || "").split(/\s+/).includes(c);
+					const next = force === undefined ? !has : Boolean(force);
+					if (next) this.classList.add(c); else this.classList.remove(c);
+					return next;
+				},
+				contains: c => (this.className || "").split(/\s+/).includes(c)
+			};
+		}
+		get className() { return this.attributes.get("class") || ""; }
+		set className(v) { this.attributes.set("class", String(v)); }
+		get childNodes() { return this.children; }
+		get textContent() {
+			if (this.tagName === "#text") return this._text;
+			return this.children.length ? this.children.map(c => c.textContent).join("") : this._text;
+		}
+		set textContent(v) { this.children = []; this._text = String(v ?? ""); }
+		setAttribute(k, v) {
+			this.attributes.set(k, String(v));
+			if (k.startsWith("data-")) {
+				const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+				this.dataset[camel] = String(v);
+			}
+			if (k === "value") this.value = String(v);
+		}
+		getAttribute(k) { return this.attributes.get(k) ?? null; }
+		append(...nodes) {
+			for (const n of nodes) {
+				if (!n) continue;
+				n.parentElement = this;
+				this.children.push(n);
+			}
+		}
+		replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+		remove() {
+			if (this.parentElement) {
+				const i = this.parentElement.children.indexOf(this);
+				if (i >= 0) this.parentElement.children.splice(i, 1);
+				this.parentElement = null;
+			}
+			this.isConnected = false;
+		}
+		contains(target) {
+			let cur = target;
+			while (cur) { if (cur === this) return true; cur = cur.parentElement; }
+			return false;
+		}
+		addEventListener(type, fn) {
+			if (!this.listeners.has(type)) this.listeners.set(type, []);
+			this.listeners.get(type).push(fn);
+		}
+		dispatch(type, event = {}) {
+			event.target ||= this;
+			event.currentTarget = this;
+			event.stopPropagation ||= () => {};
+			event.preventDefault ||= () => {};
+			for (const fn of this.listeners.get(type) || []) fn(event);
+		}
+		click() { this.dispatch("click"); }
+		focus() {}
+		getBoundingClientRect() { return { top: 0, bottom: 20, left: 0, right: 100, width: 600, height: 300 }; }
+		matches(sel) {
+			if (sel.startsWith(".")) return this.classList.contains(sel.slice(1));
+			if (sel.startsWith("[") && sel.endsWith("]")) {
+				const inner = sel.slice(1, -1);
+				const eq = inner.indexOf("=");
+				if (eq < 0) return this.attributes.has(inner);
+				return this.attributes.get(inner.slice(0, eq)) === inner.slice(eq + 1).replace(/^"|"$/g, "");
+			}
+			return this.tagName.toLowerCase() === sel.toLowerCase();
+		}
+		querySelectorAll(sel) {
+			const out = [];
+			const walk = node => {
+				for (const child of node.children) {
+					if (child.tagName !== "#text") {
+						if (child.matches(sel)) out.push(child);
+						walk(child);
+					}
+				}
+			};
+			walk(this);
+			return out;
+		}
+		querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+		closest(sel) {
+			let cur = this;
+			while (cur) { if (cur.tagName !== "#text" && cur.matches(sel)) return cur; cur = cur.parentElement; }
+			return null;
+		}
+	}
+
+	const storage = new Map();
+	let exportedCsv = "";
+	const body = new MiniNode("body");
+	const host = new MiniNode("div");
+	host.setAttribute("data-stw-pivot", encoded);
+	body.append(host);
+
+	const context = {
+		atob: str => Buffer.from(str, "base64").toString("binary"),
+		TextDecoder,
+		Uint8Array,
+		Intl,
+		setTimeout,
+		Blob: class FakeBlob { constructor(parts) { exportedCsv = parts.join(""); } },
+		URL: { createObjectURL: () => "blob:pivot", revokeObjectURL: () => {} },
+		sessionStorage: {
+			getItem: k => storage.get(k) ?? null,
+			setItem: (k, v) => storage.set(k, v),
+			removeItem: k => storage.delete(k)
+		},
+		document: {
+			body,
+			createElement: tag => new MiniNode(tag),
+			createTextNode: text => new MiniNode(null, text),
+			addEventListener: () => {},
+			removeEventListener: () => {}
+		}
+	};
+	runInNewContext(source, context);
+	context.fnSTWPivot({ parentElement: host });
+
+	const readTable = () => {
+		const table = host.querySelector(".stwPivotTable");
+		const rows = table.querySelectorAll("tr");
+		return rows.map(tr => tr.children.map(cell => cell.textContent));
+	};
+
+	// Verify initial pivot table (Region x Year, Sum(Sales) + Totals)
+	assert.deepEqual(readTable(), [
+		["Region", "2024", "2025", "Total"],
+		["North", "150", "200", "350"],
+		["South", "80", "120", "200"],
+		["Total", "230", "320", "550"]
+	]);
+
+	// Verify cell drill-down on North / 2024 (2 underlying records)
+	const firstDataCell = host.querySelector("tbody").children[0].children[1];
+	firstDataCell.click();
+	const drill = host.querySelector(".stwPivotDrill");
+	assert.equal(drill.hidden, false);
+	assert.match(drill.querySelector(".stwPivotDrillHead").textContent, /Region = North · Year = 2024 \(2 records\)/);
+	assert.equal(drill.querySelector(".stwPivotDrillTable").querySelector("tbody").children.length, 2);
+
+	// Verify CSV export captures the current rendered matrix
+	const csvBtn = host.querySelector(".stwPivotToolbar").querySelectorAll("button").find(b => b.textContent.includes("CSV"));
+	csvBtn.click();
+	assert.equal(exportedCsv, "Region,2024,2025,Total\r\nNorth,150,200,350\r\nSouth,80,120,200\r\nTotal,230,320,550");
+
+	// Verify Swap transposes Rows <-> Columns
+	const swapBtn = host.querySelector(".stwPivotToolbar").querySelectorAll("button").find(b => b.textContent.includes("Swap"));
+	swapBtn.click();
+	assert.deepEqual(readTable(), [
+		["Year", "North", "South", "Total"],
+		["2024", "150", "80", "230"],
+		["2025", "200", "120", "320"],
+		["Total", "350", "200", "550"]
+	]);
+
+	// Verify changing aggregator to pctTotal
+	const aggSelect = host.querySelector(".stwPivotAggSelect");
+	aggSelect.value = "pctTotal";
+	aggSelect.dispatch("change", { target: aggSelect });
+	assert.equal(readTable()[3][3], "100.0%");
+
+	// Verify state persisted in sessionStorage and Reset restores original config
+	assert.ok(storage.has("stwPivot:piv-ui"));
+	const resetBtn = host.querySelector(".stwPivotToolbar").querySelectorAll("button").find(b => b.textContent.includes("Reset"));
+	resetBtn.click();
+	assert.equal(storage.has("stwPivot:piv-ui"), false);
+	assert.deepEqual(readTable(), [
+		["Region", "2024", "2025", "Total"],
+		["North", "150", "200", "350"],
+		["South", "80", "120", "200"],
+		["Total", "230", "320", "550"]
+	]);
+
+	// Verify multi-level rows (add Category to Rows via quick-assign) and multi-measure (add Sales to Values)
+	const poolChips = host.querySelector(".stwPivotPool").querySelectorAll(".stwPivotChip");
+	const categoryChip = poolChips.find(c => c.dataset.pivotField === "Category");
+	categoryChip.querySelector(".stwPivotQuickAssign").children[0].click(); // R
+	const salesChip = poolChips.find(c => c.dataset.pivotField === "Sales");
+	salesChip.querySelector(".stwPivotQuickAssign").children[2].click(); // V (second Sales measure)
+	const aggSelects = host.querySelectorAll(".stwPivotAggSelect");
+	assert.equal(aggSelects.length, 2);
+	aggSelects[1].value = "count";
+	aggSelects[1].dispatch("change", { target: aggSelects[1] });
+	const multiTable = readTable();
+	assert.deepEqual(multiTable[0], ["", "2024", "2025", "Total"]);
+	assert.equal(multiTable[1][0], "Region");
+	assert.equal(multiTable[1][1], "Category");
+	assert.equal(multiTable[1][2], "Sum(Sales)");
+	assert.equal(multiTable[1][3], "Count(Sales)");
+
+	// Verify per-field value filtering via popover
+	const regionFilterBtn = host.querySelector("[data-pivot-filter=\"Region\"]");
+	regionFilterBtn.click();
+	const popover = host.querySelector(".stwPivotPopover");
+	assert.ok(popover);
+	const items = popover.querySelectorAll(".stwPivotPopoverItem");
+	const northCheckbox = items.find(i => i.textContent.includes("North")).querySelector("input");
+	northCheckbox.checked = false;
+	northCheckbox.dispatch("change", { target: northCheckbox });
+	assert.match(host.querySelector(".stwPivotCount").textContent, /2 \/ 5 rows/);
+
+	// Verify heatmap shading sets backgroundColor on numeric cells
+	const heatSelect = host.querySelectorAll(".stwPivotSelect")[0];
+	heatSelect.value = "all";
+	heatSelect.dispatch("change", { target: heatSelect });
+	const shadedCells = host.querySelectorAll(".stwPivotVal").filter(td => Boolean(td.style.backgroundColor));
+	assert.ok(shadedCells.length > 0);
 });
 
 test("chart text respects the portal font size as the chart resizes", async () => {
@@ -3132,22 +3454,298 @@ test("WBLL buttons carry signed server action metadata and method semantics", as
 	}
 });
 
+test("action button destination handles blank reload, relative paths, and absolute URLs", async () => {
+	const placeholders = new Map([["@@stwlanguage", "en"]]);
+	const session = { sessionId: "dest-session", placeholders, baseurl: "localhost", tz: "UTC" };
+
+	const blankHTML = (await new STWLayout("b(';stwupdate')").render([], placeholders, session, "", "c-blank")).HTML;
+	assert.match(blankHTML, /data-stw-current-url="true"/);
+	assert.match(blankHTML, /formaction=""/);
+	const blankToken = /data-stw-action-token="([^"]+)"/.exec(blankHTML)?.[1];
+	assert.deepEqual(verifyAction(blankToken, session.sessionId), {
+		action: "stwupdate",
+		args: [],
+		currentUrl: true,
+		redirect: "",
+		origin: "c-blank",
+		params: []
+	});
+
+	const relHTML = (await new STWLayout("b('details;stwupdate')p('id;7')").render([], placeholders, session, "", "c-rel")).HTML;
+	assert.doesNotMatch(relHTML, /data-stw-current-url/);
+	assert.match(relHTML, /formaction="details\?id=7"/);
+
+	const parentRelHTML = (await new STWLayout("b('../list;stwupdate')").render([], placeholders, session, "", "c-up")).HTML;
+	assert.match(parentRelHTML, /formaction="\.\.\/list"/);
+
+	const absHTML = (await new STWLayout("b('https://example.test/done;stwupdate')").render([], placeholders, session, "", "c-abs")).HTML;
+	assert.doesNotMatch(absHTML, /data-stw-current-url/);
+	assert.match(absHTML, /formaction="https:\/\/example\.test\/done"/);
+
+	// Verify browser client reloads current page for blank destination and resolves relative destinations.
+	const clientSource = await readFile("./public/scripts/stwClient.js", "utf8");
+	const submitListeners = [];
+	const clickListeners = [];
+	const fetched = [];
+	let reloaded = 0;
+	let assigned = null;
+	const location = {
+		href: "https://example.test/shop/items?cat=toys#row2",
+		origin: "https://example.test",
+		pathname: "/shop/items",
+		search: "?cat=toys",
+		reload() { reloaded++; },
+		assign(url) { assigned = url; }
+	};
+	const storage = new Map();
+	const context = {
+		window: {
+			location,
+			addEventListener() {},
+			alert(msg) { throw new Error(`Unexpected alert: ${msg}`); }
+		},
+		document: {
+			addEventListener(type, fn) {
+				if (type === "submit") submitListeners.push(fn);
+				if (type === "click") clickListeners.push(fn);
+			}
+		},
+		sessionStorage: {
+			getItem(k) { return storage.get(k) ?? null; },
+			setItem(k, v) { storage.set(k, String(v)); },
+			removeItem(k) { storage.delete(k); }
+		},
+		crypto,
+		File,
+		FormData: class MockFormData extends Map {
+			constructor() { super(); }
+			entries() { return super.entries(); }
+		},
+		URL,
+		fetch: async (url, request) => {
+			fetched.push({ url: String(url), method: request.method, redirect: request.body?.get("stwRedirect") });
+			return { ok: true, status: 200, url: String(url).split("#", 1)[0] };
+		}
+	};
+	context.window.self = context.window;
+	context.window.top = context.window;
+	runInNewContext(clientSource, context);
+
+	const makeForm = () => ({
+		id: "stwFEc-blank",
+		resets: 0,
+		reset() { this.resets++; },
+		querySelector() { return null; },
+		getAttribute() { return ""; },
+		closest() { return null; }
+	});
+	// All 10 actions produce identical blank/relative/absolute destination attributes.
+	for (const action of ["stwinsert", "stwupdate", "stwdelete", "stwsearch", "stwfilter", "stwsubmit", "stwlogon", "stwlogoff", "stwpwdreset", "stwreset"]) {
+		const bBlank = (await new STWLayout(`b(';${action}')`).render([], placeholders, session, "", "c-all")).HTML;
+		assert.match(bBlank, /data-stw-current-url="true"/, action);
+		assert.match(bBlank, /formaction=""/, action);
+		const bRel = (await new STWLayout(`b('sub/page;${action}')`).render([], placeholders, session, "", "c-all")).HTML;
+		assert.doesNotMatch(bRel, /data-stw-current-url/, action);
+		assert.match(bRel, /formaction="sub\/page"/, action);
+	}
+
+	// Blank destination reloads current page instead of navigating to "/".
+	await submitListeners[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwupdate",
+			dataset: { stwActionToken: blankToken, stwCurrentUrl: "true", stwParams: "[]", stwOrigin: "c-blank" },
+			getAttribute(name) { return name === "formaction" ? "" : null; },
+			closest() { return null; }
+		}
+	});
+	assert.equal(fetched[0].redirect, "https://example.test/shop/items?cat=toys#row2");
+	assert.equal(reloaded, 1);
+	assert.equal(assigned, null);
+
+	// Relative destination resolves against current URL path.
+	await submitListeners[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwupdate",
+			dataset: { stwActionToken: blankToken, stwParams: "[]", stwOrigin: "c-rel" },
+			getAttribute(name) { return name === "formaction" ? "details" : null; },
+			closest() { return null; }
+		}
+	});
+	assert.equal(fetched[1].redirect, "https://example.test/shop/details");
+	assert.equal(assigned, "https://example.test/shop/details");
+
+	// GET search does not duplicate stale current-page query params into form submission URL.
+	await submitListeners[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwsearch",
+			dataset: { stwActionToken: blankToken, stwCurrentUrl: "true", stwParams: "[]", stwOrigin: "c-search" },
+			getAttribute(name) { return name === "formaction" ? "" : null; },
+			closest() { return null; }
+		}
+	});
+	const searchReqUrl = new URL(fetched[2].url);
+	assert.equal(searchReqUrl.searchParams.has("cat"), false);
+	assert.equal(searchReqUrl.searchParams.get("stwRedirect"), "https://example.test/shop/items?cat=toys#row2");
+
+	// stwreset shares the same blank reload and relative/absolute destination behavior.
+	const resetForm = makeForm();
+	const blankResetBtn = {
+		form: resetForm,
+		dataset: { stwActionToken: blankToken, stwCurrentUrl: "true", stwParams: "[]" },
+		getAttribute(name) { return name === "formaction" ? "" : null; },
+		closest(sel) { return sel.includes("stwreset") ? this : null; }
+	};
+	clickListeners[0]({ target: blankResetBtn, preventDefault() {} });
+	assert.equal(resetForm.resets, 1);
+	assert.equal(reloaded, 2);
+
+	assigned = null;
+	const relResetBtn = {
+		form: resetForm,
+		dataset: { stwActionToken: blankToken, stwParams: "[]" },
+		getAttribute(name) { return name === "formaction" ? "/shop/items" : null; },
+		closest(sel) { return sel.includes("stwreset") ? this : null; }
+	};
+	clickListeners[0]({ target: relResetBtn, preventDefault() {} });
+	assert.equal(resetForm.resets, 2);
+	assert.equal(assigned, "https://example.test/shop/items");
+
+	// Developer logon redirecting to /stws preserves the current page in stwStudioReturnUrl so Studio opens on that page.
+	assigned = null;
+	context.fetch = async (url, request) => {
+		fetched.push({ url: String(url), method: request.method, redirect: request.body?.get("stwRedirect") });
+		return { ok: true, status: 200, url: "https://example.test/stws" };
+	};
+	await submitListeners[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwlogon",
+			dataset: { stwActionToken: blankToken, stwCurrentUrl: "true", stwParams: "[]", stwOrigin: "c-logon" },
+			getAttribute(name) { return name === "formaction" ? "" : null; },
+			closest() { return null; }
+		}
+	});
+	assert.equal(storage.get("stwStudioReturnUrl"), "https://example.test/shop/items?cat=toys#row2");
+	assert.equal(assigned, "https://example.test/stws");
+
+	// Logoff from top-level /stws deactivates developer mode and opens the previewed page directly.
+	location.href = "https://example.test/stws";
+	location.pathname = "/stws";
+	location.search = "";
+	context.window.stwStudioPreviewUrl = "https://example.test/shop/items?cat=toys";
+	context.document.getElementById = () => ({
+		isConnected: true,
+		contentWindow: { location: { href: "https://example.test/shop/items?cat=toys" } }
+	});
+	assigned = null;
+	context.fetch = async (url, request) => {
+		fetched.push({ url: String(url), method: request.method, redirect: request.body?.get("stwRedirect") });
+		return { ok: true, status: 200, url: request.body?.get("stwRedirect") || String(url) };
+	};
+	await submitListeners[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwlogoff",
+			dataset: { stwActionToken: blankToken, stwCurrentUrl: "true", stwParams: "[]", stwOrigin: "c-logoff" },
+			getAttribute(name) { return name === "formaction" ? "" : null; },
+			closest() { return null; }
+		}
+	});
+	assert.equal(storage.has("stwStudioReturnUrl"), false);
+	assert.equal(assigned, "https://example.test/shop/items?cat=toys");
+
+	// Logoff from inside the Studio preview iframe exits Studio immediately on window.top and lands on the current page.
+	const embeddedSubmits = [];
+	const topStorage = new Map([["stwStudioReturnUrl", "https://example.test/shop/items?cat=toys"]]);
+	const embeddedStorage = new Map([["stwStudioReturnUrl", "https://example.test/shop/items?cat=toys"]]);
+	let topAssigned = null;
+	const embeddedContext = {
+		window: {
+			location: {
+				href: "https://example.test/shop/items?cat=toys",
+				origin: "https://example.test",
+				pathname: "/shop/items",
+				search: "?cat=toys",
+				reload() {},
+				assign() { throw new Error("Expected top-level navigation to exit Studio"); }
+			},
+			top: {
+				location: {
+					origin: "https://example.test",
+					pathname: "/stws",
+					assign(url) { topAssigned = url; }
+				},
+				sessionStorage: {
+					removeItem(k) { topStorage.delete(k); }
+				}
+			},
+			addEventListener() {},
+			alert(msg) { throw new Error(`Unexpected alert: ${msg}`); }
+		},
+		document: {
+			addEventListener(type, fn) { if (type === "submit") embeddedSubmits.push(fn); }
+		},
+		sessionStorage: {
+			getItem(k) { return embeddedStorage.get(k) ?? null; },
+			setItem(k, v) { embeddedStorage.set(k, String(v)); },
+			removeItem(k) { embeddedStorage.delete(k); }
+		},
+		crypto,
+		File,
+		FormData: class MockFormData extends Map {
+			constructor() { super(); }
+			entries() { return super.entries(); }
+		},
+		URL,
+		fetch: async (url, request) => ({ ok: true, status: 200, url: request.body?.get("stwRedirect") || String(url) })
+	};
+	embeddedContext.window.self = embeddedContext.window;
+	runInNewContext(clientSource, embeddedContext);
+	await embeddedSubmits[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwlogoff",
+			dataset: { stwActionToken: blankToken, stwCurrentUrl: "true", stwParams: "[]", stwOrigin: "c-logoff" },
+			getAttribute(name) { return name === "formaction" ? "" : null; },
+			closest() { return null; }
+		}
+	});
+	assert.equal(topAssigned, "https://example.test/shop/items?cat=toys");
+	assert.equal(topStorage.has("stwStudioReturnUrl"), false);
+	assert.equal(embeddedStorage.has("stwStudioReturnUrl"), false);
+});
+
 test("table actions use shared table forms and reveal row or insert controls on edit", async () => {
-	const placeholders = new Map([["@@name", "Ada"], ["@@stwlanguage", "en"]]);
+	const placeholders = new Map([["@@id", "1"], ["@@name", "Ada"], ["@@stwlanguage", "en"]]);
 	const session = { sessionId: "table-session", placeholders, baseurl: "localhost", tz: "UTC" };
-	const rowLayout = new STWLayout("l('Name')e b('/;stwupdate')b('/;stwdelete')");
+	const rowLayout = new STWLayout("\\s('key=\"id\"') l('Name')e b('/;stwupdate')b('/;stwdelete')");
 	const rowHTML = (await rowLayout.render(["name"], placeholders, session, "tbody", "table-id")).HTML;
+	assert.match(rowHTML, /fa-light fa-square-pen stwTableEditRow/);
+	assert.match(rowHTML, /<template class="stwTableEditTemplate">/);
+	assert.match(rowHTML, /data-stw-editing-row/);
+	assert.match(rowHTML, /data-stw-editing-actions/);
 	assert.match(rowHTML, /form="stwFEtable-id"/);
-	assert.match(rowHTML, /class="stwTableEditRow"/);
-	assert.match(rowHTML, /class="stwTableRowActions" hidden/);
+	assert.match(rowHTML, /<input type="hidden" name="id" value="1" form="stwFEtable-id">/);
+	assert.match(rowHTML, /<\/template><\/td><td>Ada<\/td><\/tr>$/);
 	assert.doesNotMatch(rowHTML, /stwFER/);
 
-	const insertLayout = new STWLayout("l('Name')e b('/;stwinsert')");
-	const insertHTML = (await insertLayout.render(["name"], placeholders, session, "thead", "table-id")).HTML;
-	assert.match(insertHTML, /class="stwTableEditInsert"/);
-	assert.match(insertHTML, /data-stw-insert-row hidden/);
-	assert.match(insertHTML, /class="stwTableInsertActions" hidden/);
-	assert.match(insertHTML, /form="stwFEtable-id"/);
+	const insertLayout = new STWLayout("\\s('key=\"id\"') l('Name')e b('/;stwinsert')");
+	const insertResult = await insertLayout.render(["name"], placeholders, session, "thead", "table-id");
+	assert.equal(insertResult.HTML, "<tr><th></th><th>Name</th></tr>");
+	assert.match(insertResult.insertRow, /^<tr data-stw-insert-row><td><i class="fa-light fa-square-pen stwTableEditRow"/);
+	assert.match(insertResult.insertRow, /<td colspan="1">&hellip;<\/td><\/tr>$/);
+	assert.match(insertResult.insertRow, /data-stw-editing-row/);
+	assert.match(insertResult.insertRow, /data-stw-editing-actions><td colspan="2">[\s\S]*value="stwinsert"/);
+	assert.match(insertResult.insertRow, /form="stwFEtable-id"/);
 
 	const searchLayout = new STWLayout("l('Name')e b('/;stwsearch')");
 	const searchHTML = (await searchLayout.render(["name"], placeholders, session, "thead", "table-id")).HTML;
@@ -3156,14 +3754,337 @@ test("table actions use shared table forms and reveal row or insert controls on 
 	const table = new STWTable({
 		uuid: "table-id",
 		subtype: "Table",
-		layout: { en: "l('Name')e b('/;stwupdate')b('/;stwdelete')b('/;stwinsert')" }
+		layout: { en: "\\s('key=\"id\"') l('Name')e b('/;stwupdate')b('/;stwdelete')b('/;stwinsert')" }
 	});
 	const tableHTML = await table.render(null, session, { fields: ["name"], rows: [{ name: "Ada" }] });
 	assert.match(tableHTML, /id="stwFEtable-id"/);
 	assert.match(tableHTML, /id="stwFStable-id"/);
-	assert.match(tableHTML, /class="stwTableEditRow"/);
-	assert.match(tableHTML, /class="stwTableEditInsert"/);
+	assert.match(tableHTML, /<tbody><tr data-stw-insert-row>/);
+	assert.equal((tableHTML.match(/fa-square-pen stwTableEditRow/g) || []).length, 2);
 	assert.doesNotMatch(tableHTML, /stwFERtable-id/);
+
+	// Without a key setting, CUD controls are not enabled in the table.
+	const unkeyed = new STWLayout("l('Name')e b('/;stwupdate')b('/;stwdelete')b('/;stwinsert')");
+	const unkeyedHead = await unkeyed.render(["name"], placeholders, session, "thead", "table-nokey");
+	assert.equal(unkeyedHead.insertRow, "");
+	const unkeyedBody = (await unkeyed.render(["name"], placeholders, session, "tbody", "table-nokey")).HTML;
+	assert.equal(unkeyedBody, "<tr><td>Ada</td></tr>");
+});
+
+test("table search and filter add two thead rows with only editable fields and search/filter buttons", async () => {
+	const placeholders = new Map([
+		["@@code", "A001"],
+		["@@name", "Ada"],
+		["@@role", "Admin"],
+		["@@tags", "a"],
+		["@@notes", "Secret notes"],
+		["@@secret", "pw"],
+		["@@doc", "file.txt"],
+		["@@key", "42"],
+		["@@status", "1"],
+		["@@stwlanguage", "en"]
+	]);
+	const session = { sessionId: "search-table-session", placeholders, baseurl: "localhost", tz: "UTC" };
+	const fields = ["code", "name", "role", "tags", "notes", "secret", "doc", "key", "status"];
+	const layout = new STWLayout([
+		"l('Code')a('/item')f",
+		"l('Name')f<e",
+		"l('Role')d(';;1;Admin;User')",
+		"l('Tags')c(';;2;a;Alpha;b;Beta')",
+		"l('Notes')m",
+		"l('Secret')w",
+		"l('Doc')u",
+		"l('Key')h",
+		"l('Status')n('1;Open;Closed')i(';1;open.png;closed.png')t('raw')\\r",
+		"b('.;stwsearch')"
+	].join(" "));
+
+	const theadHTML = (await layout.render(fields, placeholders, session, "thead", "tbl-search")).HTML;
+	const rows = [...theadHTML.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((match) => match[0]);
+	assert.equal(rows.length, 3);
+	assert.doesNotMatch(rows[0], /<tr\b[^>]*>[\s\S]*<tr\b/);
+
+	// Row 1: column headers only.
+	assert.equal((rows[0].match(/<th\b/g) || []).length, fields.length);
+
+	// Row 2: one cell per column with only editable fields (e, d, c, m), blank defaults, and form="stwFS...".
+	const cells = [...rows[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
+	assert.equal(cells.length, fields.length);
+	assert.equal(cells[0], "");
+	assert.match(cells[1], /^<input\b[^>]*name="name"[^>]*form="stwFStbl-search"[^>]*value="">$/);
+	assert.doesNotMatch(cells[1], /\bhidden\b|Ada/);
+	assert.match(cells[2], /^<select\b[^>]*name="role"[^>]*form="stwFStbl-search"/);
+	assert.doesNotMatch(cells[2], /\bselected\b/);
+	assert.match(cells[3], /^<input type="hidden"[^>]*name="tags"[^>]*form="stwFStbl-search"[^>]*value=""><fieldset class="stwChoices"/);
+	assert.match(cells[4], /^<textarea\b[^>]*name="notes"[^>]*form="stwFStbl-search"[^>]*><\/textarea>$/);
+	assert.equal(cells[5], "");
+	assert.equal(cells[6], "");
+	assert.equal(cells[7], "");
+	assert.equal(cells[8], "");
+
+	// Row 3: spans all columns and contains only the stwsearch button bound to stwFS.
+	assert.match(rows[2], /^<tr><td colspan="9"><button\b[^>]*form="stwFStbl-search"[^>]*value="stwsearch"[^>]*>Search<\/button><\/td><\/tr>$/);
+
+	// Data rows must not include the search button.
+	const tbodyHTML = (await layout.render(fields, placeholders, session, "tbody", "tbl-search")).HTML;
+	assert.doesNotMatch(tbodyHTML, /value="stwsearch"/);
+});
+
+test("table search/filter coexists cleanly with insert, update, delete, and preceding buttons", async () => {
+	const placeholders = new Map([
+		["@@id", "9"],
+		["@@first", "Ada"],
+		["@@last", "Lovelace"],
+		["@@stwlanguage", "en"]
+	]);
+	const session = { sessionId: "combo-table-session", placeholders, baseurl: "localhost", tz: "UTC" };
+	const fields = ["first", "last"];
+	const layout = new STWLayout(
+		"\\s('key=\"id\"') b('.;stwfilter') b(';stwreset') l('First')e l('Last')e b('/;stwupdate') b('/;stwdelete') b('/;stwinsert')"
+	);
+
+	const theadResult = await layout.render(fields, placeholders, session, "thead", "tbl-combo");
+	const rows = [...theadResult.HTML.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((match) => match[0]);
+	assert.equal(rows.length, 3); // header + filter inputs + filter button row
+	assert.equal(rows[0], "<tr><th></th><th>First</th><th>Last</th></tr>");
+
+	// Filter inputs row: leading empty key cell + both columns advance FldIndex properly.
+	const filterCells = [...rows[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
+	assert.equal(filterCells.length, 3);
+	assert.equal(filterCells[0], "");
+	assert.match(filterCells[1], /name="first"[^>]*form="stwFStbl-combo"[^>]*value=""/);
+	assert.match(filterCells[2], /name="last"[^>]*form="stwFStbl-combo"[^>]*value=""/);
+
+	// Filter button row spans 1 + N columns and includes stwfilter and stwreset.
+	assert.match(rows[2], /^<tr><td colspan="3">[\s\S]*value="stwfilter"[\s\S]*value="stwreset"[\s\S]*<\/td><\/tr>$/);
+	assert.match(rows[2], /form="stwFStbl-combo"[^>]*type="reset"[^>]*value="stwreset"/);
+	assert.doesNotMatch(rows[2], /value="stw(?:update|delete|insert)"/);
+
+	// Insert trigger row starts with fa-square-pen, has colspan - 1 ellipsis, and template with Option 1 insert rows.
+	assert.match(theadResult.insertRow, /^<tr data-stw-insert-row><td><i class="fa-light fa-square-pen stwTableEditRow"/);
+	assert.match(theadResult.insertRow, /<td colspan="2">&hellip;<\/td><\/tr>$/);
+	const insertTemplate = /<template class="stwTableEditTemplate">([\s\S]*)<\/template>/.exec(theadResult.insertRow)?.[1] || "";
+	assert.match(insertTemplate, /<tr data-stw-editing-row><td><i class="fa-light fa-xmark stwTableCancelRow"/);
+	assert.match(insertTemplate, /name="first"[^>]*form="stwFEtbl-combo"[^>]*value=""/);
+	assert.match(insertTemplate, /name="last"[^>]*form="stwFEtbl-combo"[^>]*value=""/);
+	assert.match(insertTemplate, /<tr data-stw-editing-actions><td colspan="3">[\s\S]*value="stwreset"[\s\S]*value="stwinsert"[\s\S]*<\/td><\/tr>$/);
+	assert.doesNotMatch(insertTemplate, /value="stw(?:filter|update|delete)"/);
+
+	// Data row shows read-only values in view mode, and Option 1 edit template with prefilled fields, hidden key, and update/delete/reset.
+	const tbodyHTML = (await layout.render(fields, placeholders, session, "tbody", "tbl-combo")).HTML;
+	assert.match(tbodyHTML, /<\/template><\/td><td>Ada<\/td><td>Lovelace<\/td><\/tr>$/);
+	const editTemplate = /<template class="stwTableEditTemplate">([\s\S]*)<\/template>/.exec(tbodyHTML)?.[1] || "";
+	assert.match(editTemplate, /<input type="hidden" name="id" value="9" form="stwFEtbl-combo">/);
+	assert.match(editTemplate, /name="first"[^>]*form="stwFEtbl-combo"[^>]*value="Ada"/);
+	assert.match(editTemplate, /name="last"[^>]*form="stwFEtbl-combo"[^>]*value="Lovelace"/);
+	assert.match(editTemplate, /<tr data-stw-editing-actions><td colspan="3">[\s\S]*value="stwreset"[\s\S]*value="stwupdate"[\s\S]*value="stwdelete"[\s\S]*<\/td><\/tr>$/);
+	assert.doesNotMatch(editTemplate, /value="stw(?:filter|insert)"/);
+});
+
+test("table ape renders as editable input in editing contexts and as apf link otherwise, and stwreset renders without creating a tbody action column", async () => {
+	const placeholders = new Map([
+		["@@code", "A001"],
+		["@@price", "12"],
+		["@@stwlanguage", "en"]
+	]);
+	const session = { sessionId: "ape-table-session", placeholders, baseurl: "localhost", tz: "UTC" };
+	const fields = ["code", "price"];
+	const searchOnlyLayout = new STWLayout(
+		"l('Code')a('/product')p('code;@@code')e l('Price')a('/price')p('code;@@code')e('number;price') b('.;stwsearch') b(';stwreset')"
+	);
+
+	const theadHTML = (await searchOnlyLayout.render(fields, placeholders, session, "thead", "tbl-ape")).HTML;
+	const rows = [...theadHTML.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((match) => match[0]);
+	assert.equal(rows.length, 3);
+
+	// Search editing row: both ape columns render as inputs, not anchors.
+	const searchCells = [...rows[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
+	assert.equal(searchCells.length, 2);
+	assert.match(searchCells[0], /^<input\b[^>]*name="code"[^>]*form="stwFStbl-ape"[^>]*value="">$/);
+	assert.match(searchCells[1], /^<input\b[^>]*type="number"[^>]*name="price"[^>]*form="stwFStbl-ape"[^>]*value="">$/);
+	assert.doesNotMatch(rows[1], /<a\b/);
+
+	// Search button row renders both Search and Reset bound to stwFS.
+	assert.match(rows[2], /^<tr><td colspan="2">[\s\S]*value="stwsearch"[\s\S]*type="reset"[\s\S]*value="stwreset"[\s\S]*<\/td><\/tr>$/);
+
+	// Non-editing tbody row: ape renders like apf links, and stwreset alone does not create an action column.
+	const tbodyHTML = (await searchOnlyLayout.render(fields, placeholders, session, "tbody", "tbl-ape")).HTML;
+	const bodyCells = [...tbodyHTML.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
+	assert.equal(bodyCells.length, 2);
+	assert.equal(bodyCells[0], `<a href="/product?code=A001">A001</a>`);
+	assert.equal(bodyCells[1], `<a href="/price?code=A001">12</a>`);
+	assert.doesNotMatch(tbodyHTML, /<input\b|<button\b/);
+
+	// Insert & row-edit editing contexts: ape renders as an input in templates and as an apf link in view rows.
+	const cudLayout = new STWLayout("\\s('key=\"code\"') l('Code')a('/product')p('code;@@code')e b('/;stwinsert') b('/;stwupdate') b(';stwreset')");
+	const cudHead = await cudLayout.render(["code"], placeholders, session, "thead", "tbl-ape-ins");
+	const insertTpl = /<template class="stwTableEditTemplate">([\s\S]*)<\/template>/.exec(cudHead.insertRow)?.[1] || "";
+	assert.match(insertTpl, /<input\b[^>]*name="code"[^>]*form="stwFEtbl-ape-ins"[^>]*value="">/);
+	assert.doesNotMatch(insertTpl, /<a\b/);
+	assert.match(insertTpl, /value="stwinsert"[\s\S]*value="stwreset"/);
+
+	const cudBody = (await cudLayout.render(["code"], placeholders, session, "tbody", "tbl-ape-ins")).HTML;
+	assert.match(cudBody, /<\/template><\/td><td><a href="\/product\?code=A001">A001<\/a><\/td><\/tr>$/);
+	const editTpl = /<template class="stwTableEditTemplate">([\s\S]*)<\/template>/.exec(cudBody)?.[1] || "";
+	assert.match(editTpl, /<input\b[^>]*name="code"[^>]*form="stwFEtbl-ape-ins"[^>]*value="A001">/);
+	assert.doesNotMatch(editTpl, /<a\b/);
+	assert.doesNotMatch(editTpl, /<input type="hidden" name="code"/);
+});
+
+test("keyed insert-only table aligns data rows with empty leading cell and fnSTWTable edits one row at a time", async () => {
+	const placeholders = new Map([
+		["@@id", "7"],
+		["@@name", "Ada"],
+		["@@role", "Admin"],
+		["@@stwlanguage", "en"]
+	]);
+	const session = { sessionId: "keyed-table-session", placeholders, baseurl: "localhost", tz: "UTC" };
+	const fields = ["id", "name", "role"];
+
+	const insertOnly = new STWLayout("\\s('key=\"id\"') l('ID')f l('Name')e l('Role')d(';;1;Admin;User') b('/;stwinsert')");
+	const headResult = await insertOnly.render(fields, placeholders, session, "thead", "tbl-ins-only");
+	assert.equal(headResult.HTML, "<tr><th></th><th>ID</th><th>Name</th><th>Role</th></tr>");
+	assert.match(headResult.insertRow, /<td colspan="3">&hellip;<\/td><\/tr>$/);
+	const bodyHTML = (await insertOnly.render(fields, placeholders, session, "tbody", "tbl-ins-only")).HTML;
+	assert.equal(bodyHTML, "<tr><td></td><td>7</td><td>Ada</td><td>Admin</td></tr>");
+
+	// Verify client-side fnSTWTable open/switch/cancel lifecycle.
+	const table = new STWTable({
+		uuid: "tbl-interactive",
+		subtype: "Table",
+		layout: { en: "\\s('key=\"id\"') l('Name')e b('/;stwinsert') b('/;stwupdate')" }
+	});
+	const rendered = await table.render(null, session, { fields: ["name"], rows: [{ id: "1", name: "Ada" }] });
+	const scriptMatch = /<script[^>]*>([\s\S]*)<\/script>/.exec(rendered);
+	assert.ok(scriptMatch);
+
+	const listeners = new Map();
+	let activeEditRow = null;
+	let activeActionsRow = null;
+	let focused = false;
+	const makeRow = (name) => {
+		const row = {
+			name,
+			hidden: false,
+			attrs: new Map(),
+			setAttribute(k, v) { this.attrs.set(k, v); },
+			removeAttribute(k) { this.attrs.delete(k); },
+			after(fragment) {
+				activeEditRow = fragment.editRow;
+				activeActionsRow = fragment.actionsRow;
+			},
+			querySelector(sel) {
+				if (sel === "template.stwTableEditTemplate") {
+					return {
+						content: {
+							cloneNode() {
+								const editRow = {
+									owner: row,
+									removed: false,
+									remove() { this.removed = true; if (activeEditRow === this) activeEditRow = null; },
+									querySelectorAll() { return []; },
+									querySelector() { return { focus() { focused = true; } }; }
+								};
+								const actionsRow = {
+									removed: false,
+									remove() { this.removed = true; if (activeActionsRow === this) activeActionsRow = null; }
+								};
+								return {
+									editRow,
+									actionsRow,
+									querySelector(s) { return s === "tr[data-stw-editing-row]" ? editRow : null; }
+								};
+							}
+						}
+					};
+				}
+				return null;
+			}
+		};
+		return row;
+	};
+	const row1 = makeRow("insert");
+	const row2 = makeRow("data");
+	const tableEl = {
+		addEventListener(type, fn) { listeners.set(type, fn); },
+		querySelector(sel) {
+			if (sel === "tr[data-stw-editing-row]") return activeEditRow;
+			return null;
+		},
+		querySelectorAll(sel) {
+			if (sel === "tr[data-stw-editing-row], tr[data-stw-editing-actions]")
+				return [activeEditRow, activeActionsRow].filter(Boolean);
+			if (sel === "tr[data-stw-edit-hidden]")
+				return [row1, row2].filter((r) => r.attrs.has("data-stw-edit-hidden"));
+			return [];
+		}
+	};
+	const context = { self: { document: { getElementById: () => tableEl } } };
+	runInNewContext(scriptMatch[1], context);
+	context.fnSTWTable("tbl-interactive");
+
+	const makeTrigger = (row, cls) => ({
+		closest(sel) {
+			if (sel === cls) return this;
+			if (sel === "tr") return row;
+			return null;
+		}
+	});
+	// Click insert trigger -> hides row1, mounts edit + actions rows, focuses input.
+	listeners.get("click")({ target: makeTrigger(row1, ".stwTableEditRow") });
+	assert.equal(row1.hidden, true);
+	assert.equal(activeEditRow.owner, row1);
+	assert.equal(focused, true);
+
+	// Click data row trigger -> cancels row1 first, opens row2.
+	listeners.get("click")({ target: makeTrigger(row2, ".stwTableEditRow") });
+	assert.equal(row1.hidden, false);
+	assert.equal(row2.hidden, true);
+	assert.equal(activeEditRow.owner, row2);
+
+	// Press Escape -> cancels row2 and restores view row.
+	let prevented = false;
+	listeners.get("keydown")({ key: "Escape", preventDefault() { prevented = true; } });
+	assert.equal(prevented, true);
+	assert.equal(row2.hidden, false);
+	assert.equal(activeEditRow, null);
+	assert.equal(activeActionsRow, null);
+});
+
+test("table rows and WBPL preserve numeric key value 0 for view, update, and delete", async () => {
+	const placeholders = new Map([["@@stwlanguage", "en"]]);
+	const session = { sessionId: "zero-key-session", placeholders, baseurl: "localhost", tz: "UTC" };
+
+	assert.equal(WBPL("WHERE id = @@id", new Map([["@@id", 0]])), "WHERE id = 0");
+	assert.equal(WBPL("SELECT * FROM items {WHERE [id = @@id]}", new Map([["@@id", 0]])), "SELECT * FROM items WHERE id = 0");
+
+	const table = new STWTable({
+		uuid: "tbl-zero",
+		subtype: "Table",
+		layout: { en: "\\s('key=\"id\"') l('ID')f l('Name')e b(';stwupdate') b(';stwdelete')" }
+	});
+	const html = await table.render(null, session, {
+		fields: ["id", "name"],
+		rows: [{ id: 0, name: "Zero" }, { id: 1, name: "One" }]
+	});
+	const templates = [...html.matchAll(/<template class="stwTableEditTemplate">([\s\S]*?)<\/template>/g)].map((m) => m[1]);
+	assert.equal(templates.length, 2);
+	assert.match(templates[0], /<input type="hidden" name="id" value="0" form="stwFEtbl-zero">/);
+	assert.match(templates[1], /<input type="hidden" name="id" value="1" form="stwFEtbl-zero">/);
+	assert.match(html, /<\/template><\/td><td>0<\/td><td>Zero<\/td><\/tr>/);
+
+	const editableKeyTable = new STWTable({
+		uuid: "tbl-zero-ed",
+		subtype: "Table",
+		layout: { en: "\\s('key=\"id\"') l('ID')e l('Name')e b(';stwupdate') b(';stwdelete')" }
+	});
+	const editableHtml = await editableKeyTable.render(null, session, {
+		fields: ["id", "name"],
+		rows: [{ id: 1, name: "One" }, { id: 0, name: "Zero" }]
+	});
+	const editableTemplates = [...editableHtml.matchAll(/<template class="stwTableEditTemplate">([\s\S]*?)<\/template>/g)].map((m) => m[1]);
+	assert.match(editableTemplates[1], /name="id"[^>]*form="stwFEtbl-zero-ed"[^>]*value="0"/);
+	assert.match(editableHtml, /<\/template><\/td><td>0<\/td><td>Zero<\/td><\/tr>/);
 });
 
 test("search and filter actions redirect with the expected query-string behavior", async () => {
@@ -3459,6 +4380,127 @@ test("Studio search result records retain order and exclude inaccessible element
 		STWIndex.delete(hidden.uuid);
 		STWIndex.delete(area.uuid);
 		STWIndex.delete(portal.uuid);
+	}
+});
+
+test("WBOL search endpoint searches accessible elements in memory with case, word, regex, and role boundaries", async () => {
+	const portal = new STWPortal({
+		uuid: "w-search-portal",
+		langs: ["en", "fr"],
+		name: { en: "Search Portal", fr: "Portail" },
+		slug: { en: "", fr: "" }
+	});
+	const area = new STWArea({
+		uuid: "a-search-area",
+		name: { en: "Catalog", fr: "Catalogue" },
+		slug: { en: "catalog", fr: "catalogue" },
+		visibility: { developer: true, seo: true }
+	});
+	area.parent = portal;
+	const devItem = new STWText({
+		uuid: "c-search-dev",
+		subtype: "Text",
+		name: { en: "Widget List", fr: "Liste" },
+		slug: { en: "widget-list", fr: "liste" },
+		query: "SELECT * FROM SecretTable WHERE code = 'Alpha42'",
+		layout: { en: "Hello widget" },
+		visibility: { developer: true, seo: true }
+	});
+	devItem.parent = area;
+	const hiddenItem = new STWText({
+		uuid: "c-search-hidden",
+		subtype: "Text",
+		name: { en: "Hidden Widget", fr: "Cache" },
+		slug: { en: "hidden-widget", fr: "cache" },
+		visibility: { developer: false, seo: false }
+	});
+	hiddenItem.parent = area;
+	area.children.push(devItem, hiddenItem);
+	portal.children.push(area);
+	STWIndex.set(portal.uuid, portal);
+	STWIndex.set(area.uuid, area);
+	STWIndex.set(devItem.uuid, devItem);
+	STWIndex.set(hiddenItem.uuid, hiddenItem);
+
+	const devSession = { roles: ["developer"], placeholders: new Map([["@@stwlanguage", "en"]]), portal };
+	const seoSession = { roles: ["seo"], placeholders: new Map([["@@stwlanguage", "en"]]), portal };
+	const guestSession = { roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]), portal };
+	const search = (params, requestSession = devSession) =>
+		handleWbolApi(new Request(`http://localhost/wbol/search?${new URLSearchParams(params)}`), requestSession);
+
+	try {
+		// Developer finds query text inside developer-visible content; hidden element is excluded.
+		const queryMatch = await search({ q: "SecretTable", locale: "en" });
+		assert.equal(queryMatch.status, 200);
+		assert.deepEqual(await queryMatch.json(), [
+			{ name: "Widget List", uuid: devItem.uuid, type: "Content", subtype: "Text", icon: "align-left" }
+		]);
+
+		// Case sensitivity and whole-word matching.
+		assert.deepEqual(await (await search({ q: "secrettable", locale: "en", case: "true" })).json(), []);
+		assert.deepEqual(await (await search({ q: "Widget", locale: "en", word: "true" })).json(), [
+			{ name: "Widget List", uuid: devItem.uuid, type: "Content", subtype: "Text", icon: "align-left" }
+		]);
+		assert.deepEqual(await (await search({ q: "Widg", locale: "en", word: "true" })).json(), []);
+
+		// Regular expression search and invalid regex reporting.
+		assert.equal((await (await search({ q: "Alpha\\d+", locale: "en", regex: "true" })).json()).length, 1);
+		assert.equal((await search({ q: "[invalid", locale: "en", regex: "true" })).status, 400);
+
+		// SEO role matches SEO fields (localized name/slug/metadata) without leaking developer queries.
+		assert.deepEqual(await (await search({ q: "Catalogue", locale: "fr" }, seoSession)).json(), [
+			{ name: "Catalogue", uuid: area.uuid, type: "Area", subtype: "Area", icon: "folder" }
+		]);
+		assert.deepEqual(await (await search({ q: "SecretTable", locale: "en" }, seoSession)).json(), []);
+
+		// Empty query returns [], guest is forbidden, invalid locale is rejected.
+		assert.deepEqual(await (await search({ q: "", locale: "en" })).json(), []);
+		assert.equal((await search({ q: "Widget", locale: "en" }, guestSession)).status, 403);
+		assert.equal((await search({ q: "Widget", locale: "xx" })).status, 400);
+	} finally {
+		STWIndex.delete(devItem.uuid);
+		STWIndex.delete(hiddenItem.uuid);
+		STWIndex.delete(area.uuid);
+		STWIndex.delete(portal.uuid);
+	}
+});
+
+test("getWBOLFragmentSizes caches unchanged trees and invalidates automatically on element edits", () => {
+	const xml = `<?xml version="1.0" encoding="utf-8"?>
+<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="w-cache-test" langs="en" mainpage="p-cache-test">
+	<name><text xml:lang="en">Cache Portal</text></name>
+	<children>
+		<area uuid="a-cache-test" origin="w-cache-test">
+			<name><text xml:lang="en" slug="area">Area</text></name>
+			<children>
+				<page uuid="p-cache-test" origin="w-cache-test">
+					<name><text xml:lang="en" slug="page">Page</text></name>
+					<children>
+						<content uuid="c-cache-test" origin="w-cache-test" type="text">
+							<name><text xml:lang="en" slug="item">Item</text></name>
+							<layout><text xml:lang="en">Short</text></layout>
+						</content>
+					</children>
+				</page>
+			</children>
+		</area>
+	</children>
+</webbase>`;
+	const portal = new STWPortal(WBOL(xml));
+	const content = STWIndex.get("c-cache-test");
+	try {
+		const first = getWBOLFragmentSizes(portal);
+		const second = getWBOLFragmentSizes(portal);
+		assert.ok(first instanceof Map);
+		assert.equal(first, second);
+		const initialSize = first.get("c-cache-test");
+
+		content.layout.set("en", "A much longer text layout to increase serialized byte size");
+		const third = getWBOLFragmentSizes(portal);
+		assert.notEqual(third, second);
+		assert.ok(third.get("c-cache-test") > initialSize);
+	} finally {
+		for (const id of ["c-cache-test", "p-cache-test", "a-cache-test", "w-cache-test"]) STWIndex.delete(id);
 	}
 });
 

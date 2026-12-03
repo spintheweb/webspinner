@@ -77,6 +77,7 @@ import { WBOL, WBOL_SOURCE } from "./stwWBOL.js";
 import { newId } from "./stwIds.js";
 
 const MAX_BODY_SIZE = 2 * 1024 * 1024;
+const MAX_SEARCH_QUERY_LENGTH = 1000;
 const elementBlocks = new Map();
 const editorReservations = new Map();
 const optionIds = new WeakMap();
@@ -190,6 +191,53 @@ async function handleWbolApi(request, session) {
 	if (segments.length === 2 && segments[1] === "session") {
 		if (request.method !== "GET") return jsonResponse({ error: "Method not allowed" }, 405, { Allow: "GET" });
 		return jsonResponse({ roles: session.roles }, 200, { "Cache-Control": "private, no-store" });
+	}
+	if (segments.length === 2 && segments[1] === "search") {
+		if (!session.roles.some(role => role === "developer" || role === "seo"))
+			return jsonResponse({ error: "Forbidden" }, 403);
+		if (request.method !== "GET") return jsonResponse({ error: "Method not allowed" }, 405, { Allow: "GET" });
+		const query = url.searchParams.get("q") || "";
+		if (query.length > MAX_SEARCH_QUERY_LENGTH)
+			return jsonResponse({ error: "Search query is too long" }, 400);
+		let locale, matcher;
+		try {
+			locale = resolveEditingLocale(url, session);
+			if (!query) return jsonResponse([]);
+			matcher = buildSearchMatcher(
+				query,
+				url.searchParams.get("regex") === "true",
+				url.searchParams.get("case") === "true",
+				url.searchParams.get("word") === "true"
+			);
+		} catch (error) {
+			if (error instanceof SyntaxError)
+				return jsonResponse({ error: `Invalid regular expression: ${error.message}` }, 400);
+			if (error instanceof TypeError)
+				return jsonResponse({ error: error.message }, 400);
+			throw error;
+		}
+		const portal = session.portal instanceof STWPortal ? session.portal : STWPortal.instance;
+		const localizedSession = withLocale(session, locale);
+		const hasSeoRole = session.roles.includes("seo");
+		const results = [];
+		const visit = (element, root = false) => {
+			if (isDeployed() && webbaseletKind(element) === "studio") return;
+			const developerVisible = canEditElement(session, element);
+			const seoVisible = hasSeoRole && Boolean(element.isVisible(session, "seo") & 1);
+			if (!root && !developerVisible && !seoVisible) return;
+			if ((developerVisible || seoVisible) && elementMatchesSearch(element, matcher, locale, localizedSession, developerVisible)) {
+				results.push({
+					name: localizedValue(element, "name", localizedSession) || element.uuid,
+					uuid: element.uuid,
+					type: element instanceof STWContent ? "Content" : element.type,
+					subtype: element.subtype || element.type,
+					icon: element.icon
+				});
+			}
+			for (const child of element.children) visit(child, false);
+		};
+		visit(portal, true);
+		return jsonResponse(results, 200, { "Cache-Control": "private, no-store" });
 	}
 	if (segments.length === 2 && segments[1] === "search-results") {
 		if (!session.roles.some(role => role === "developer" || role === "seo"))
@@ -540,6 +588,65 @@ async function handleWbolApi(request, session) {
 		console.error("WBOL API request failed:", error);
 		return jsonResponse({ error: "Internal server error" }, 500);
 	}
+}
+
+function buildSearchMatcher(query, regex, matchCase, wholeWord) {
+	const pattern = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const source = wholeWord ? `(?<![\\p{L}\\p{N}_])(?:${pattern})(?![\\p{L}\\p{N}_])` : pattern;
+	return new RegExp(source, matchCase ? "u" : "iu");
+}
+
+function elementMatchesSearch(element, matcher, locale, localizedSession, developerVisible) {
+	const testText = (value) => value !== null && value !== undefined && matcher.test(String(value));
+	if (testText(element.name?.get(locale)) || testText(element.slug?.get(locale)) || testText(element.metadata?.get(locale)))
+		return true;
+	if (!developerVisible) return false;
+	if (element instanceof STWContent) {
+		const layout = resolveLocalizedValue(element.layout, localizedSession);
+		const layoutText = typeof layout === "string" ? layout : layout?.wbll || "";
+		if (testText(layoutText)) return true;
+	}
+	for (const value of [
+		element.subtype || (element instanceof STWContent ? element.type : undefined),
+		element.section, element.sequence, element.cssClass, element.connector,
+		element.query, element.params, element.contentType, element.ref,
+		element.template, element.mainpage, element.version, element.inheritContents
+	]) {
+		if (testText(value)) return true;
+	}
+	if (Array.isArray(element.langs) && element.langs.some(testText)) return true;
+	if (element.visibility instanceof Map) {
+		for (const [role, visible] of element.visibility) {
+			if (testText(role) || testText(visible)) return true;
+		}
+	}
+	if (element.connectors instanceof Map) {
+		for (const [id, value] of element.connectors) {
+			if (testText(id) || testText(value)) return true;
+		}
+	}
+	const matchesNested = (value, key) => {
+		if (value === null || value === undefined) return false;
+		if (typeof value !== "object") return testText(value);
+		if (value instanceof Map) {
+			if (key === "name") return testText(value.get(locale));
+			for (const [k, v] of value) {
+				if ((key === "visibility" || key === "connectors") && testText(k)) return true;
+				if (matchesNested(v, k)) return true;
+			}
+			return false;
+		}
+		if (Array.isArray(value)) return value.some((item) => matchesNested(item));
+		if (key === "name") return testText(value[locale]);
+		for (const [k, v] of Object.entries(value)) {
+			if ((key === "visibility" || key === "connectors") && testText(k)) return true;
+			if (matchesNested(v, k)) return true;
+		}
+		return false;
+	};
+	if (element.options && matchesNested(element.options, "options")) return true;
+	if (element.extra !== undefined && matchesNested(element.extra, "extra")) return true;
+	return false;
 }
 
 function canEditElement(session, element) {

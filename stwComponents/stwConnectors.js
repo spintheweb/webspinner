@@ -661,7 +661,7 @@ async function executeMongoCrud(connection, command, operation, submittedFields,
 		return {
 			fields,
 			affectedRows: result.acknowledged ? 1 : 0,
-			keyValue: recordKey && recordKey !== "" ? recordKey : result.insertedId
+			keyValue: recordKey !== void 0 && recordKey !== "" ? recordKey : result.insertedId
 		};
 	}
 	if (recordKey === void 0 || recordKey === "") throw new TypeError(`Missing key field: ${keyField}`);

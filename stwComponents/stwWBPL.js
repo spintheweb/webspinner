@@ -47,7 +47,10 @@ function WBPL(text, placeholders) {
 	);
 	result = result.replace(
 		/(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])/gm,
-		(ph) => placeholders.get(ph.toLowerCase()) ?? "" ? VALUED + placeholders.get(ph.toLowerCase()) : EMPTY
+		(ph) => {
+			const val = placeholders.get(ph.toLowerCase())?.toString() ?? "";
+			return val ? VALUED + val : EMPTY;
+		}
 	);
 	result = result.replace(/\{([^{}]*)\}/gm, (match, inner) => {
 		if (!inner.includes(VALUED) && !inner.includes(EMPTY))

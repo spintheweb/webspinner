@@ -49,3 +49,13 @@
 	min-width: 7rem;
 	margin: var(--padding) 0;
 }
+
+.stwTable .stwTableEditRow,
+.stwTable .stwTableCancelRow {
+	cursor: pointer;
+}
+
+.stwTable table:has(.stwTableEditRow, .stwTableCancelRow) tr > th:first-child:not([colspan]),
+.stwTable table:has(.stwTableEditRow, .stwTableCancelRow) tr > td:first-child:not([colspan]) {
+	width: 1rem;
+}

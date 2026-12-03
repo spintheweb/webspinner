@@ -31,6 +31,57 @@ const FLAGS = {
 	stwcud: 7,
 	stwany: -1
 };
+const SEARCH_FILTER_FLAGS = FLAGS.stwsearch | FLAGS.stwfilter;
+const ROW_EDIT_FLAGS = FLAGS.stwupdate | FLAGS.stwdelete;
+const BLANK_DEFAULT_FLAGS = SEARCH_FILTER_FLAGS | FLAGS.stwinsert;
+const EDITING_FLAGS = BLANK_DEFAULT_FLAGS | ROW_EDIT_FLAGS;
+const ROW_ACTION_EXCLUDED_FLAGS = EDITING_FLAGS | FLAGS.stwreset;
+
+function isSearchFilterMode(runtime) {
+	return Boolean(runtime.Mode & SEARCH_FILTER_FLAGS);
+}
+
+function isEditingContext(runtime) {
+	return Boolean(runtime.Mode & EDITING_FLAGS);
+}
+
+function isTableViewMode(runtime) {
+	return runtime.RenderIn === "tbody" && runtime.Mode === FLAGS.stwnone;
+}
+
+function hasTableKey(runtime) {
+	const key = runtime.Settings.get("key");
+	return typeof key === "string" && key.trim().length > 0;
+}
+
+function isEditableField(symbol) {
+	if (!(symbol instanceof FormSymbol) || symbol instanceof ButtonSymbol) return false;
+	if (symbol instanceof TextAreaSymbol) return true;
+	if (symbol instanceof ChoiceSymbol) {
+		if (symbol.tagName === "select") return true;
+		const type = String(symbol.attrs.get("type") || "").toLowerCase();
+		return symbol.tagName === "checkbox" && (type === "checkbox" || type === "radio");
+	}
+	if (symbol.tagName === "input") {
+		const type = String(symbol.attrs.get("type") || "text").toLowerCase();
+		return !["hidden", "file", "password"].includes(type);
+	}
+	return false;
+}
+
+function isInsertableField(symbol) {
+	if (isEditableField(symbol)) return true;
+	return symbol instanceof FormSymbol && !(symbol instanceof ButtonSymbol) && symbol.tagName === "input";
+}
+
+function tableEditIcon(label) {
+	return `<i class="fa-light fa-square-pen stwTableEditRow" role="button" tabindex="0" aria-label="${label}" title="${label}"></i>`;
+}
+
+function tableCancelIcon() {
+	return `<i class="fa-light fa-xmark stwTableCancelRow" role="button" tabindex="0" aria-label="Cancel" title="Cancel"></i>`;
+}
+
 function escapeAttribute(value) {
 	return String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
@@ -121,46 +172,94 @@ class STWLayout {
 			Scripts: [],
 			Actions: "", // Filtering, CRUD, Summary
 			ContentId: contentId,
-			Cols: 1,
+			Cols: 0,
 			Index: 0,
 			Downgrade: false, // From table to form
 			Mode: FLAGS.stwnone,
+			HasRowActions: false,
+			HasKeyInput: false,
 			HasEmbeddedContent: false
 		};
 		try {
 			await this.renderer(WBLL, WBPL, runtime);
 
 			// Tables are rendered particularly
-			if (renderIn === "thead" && runtime.Flags & (FLAGS.stwsearch | FLAGS.stwfilter)) {
-				runtime.RenderIn = "tbody";
-				runtime.FormFields = 0;
-				runtime.FldIndex = 0;
-				runtime.Actions = "";
-				runtime.Mode = runtime.Flags & (FLAGS.stwsearch | FLAGS.stwfilter);
-				await this.renderer(WBLL, WBPL, runtime);
-				runtime.HTML += `<tr><td colspan="${runtime.Cols}">${runtime.Actions}</td></tr>`;
+			const hasKey = hasTableKey(runtime);
+			const hasInsert = hasKey && Boolean(runtime.Flags & FLAGS.stwinsert);
+			const hasRowEdit = hasKey && Boolean(runtime.Flags & ROW_EDIT_FLAGS);
+			const keyColumn = hasInsert || hasRowEdit;
+			let insertRow = "";
+			if (renderIn === "thead" && keyColumn) {
+				runtime.HTML = runtime.HTML.replace(/<tr(?=[\s>])[^>]*>/, "$&<th></th>");
 			}
-			if (renderIn === "thead" && runtime.Flags & FLAGS.stwinsert) {
+			if (renderIn === "thead" && runtime.Flags & SEARCH_FILTER_FLAGS) {
 				const precedingHTML = runtime.HTML;
+				const hasActionColumn = runtime.HasRowActions;
 				runtime.RenderIn = "tbody";
 				runtime.FormFields = 0;
 				runtime.FldIndex = 0;
+				runtime.Cols = 0;
+				runtime.Actions = "";
+				runtime.HTML = "";
+				runtime.Mode = runtime.Flags & SEARCH_FILTER_FLAGS;
+				await this.renderer(WBLL, WBPL, runtime);
+				const searchCols = Math.max(runtime.Cols, 1) + (keyColumn ? 1 : 0) + (hasActionColumn ? 1 : 0);
+				let searchFieldsRow = keyColumn
+					? runtime.HTML.replace(/<tr(?=[\s>])[^>]*>/, "$&<td></td>")
+					: runtime.HTML;
+				if (hasActionColumn)
+					searchFieldsRow = searchFieldsRow.replace("</tr>", "<td></td></tr>");
+				runtime.HTML = `${precedingHTML}${searchFieldsRow}<tr><td colspan="${searchCols}">${runtime.Actions}</td></tr>`;
+			}
+			if (renderIn === "thead" && hasInsert) {
+				const precedingHTML = runtime.HTML;
+				const hasActionColumn = runtime.HasRowActions;
+				runtime.RenderIn = "tbody";
+				runtime.FormFields = 0;
+				runtime.FldIndex = 0;
+				runtime.Cols = 0;
 				runtime.Actions = "";
 				runtime.HTML = "";
 				runtime.Mode = FLAGS.stwinsert;
-				runtime.Flags = FLAGS.stwinsert;
 				await this.renderer(WBLL, WBPL, runtime);
-				const actionMarkup = runtime.Actions;
-				const insertRow = runtime.HTML.replace("</tr>", `<td><span class="stwTableInsertActions" hidden>${actionMarkup}</span></tr>`)
-					.replace(/<tr(?=[\s>])/, "<tr data-stw-insert-row hidden");
-				runtime.HTML = `${precedingHTML}<tr class="stwTableInsertCommand"><th colspan="${runtime.Cols}"><button type="button" class="stwTableEditInsert">Edit</button></th></tr>${insertRow}`;
+				const totalCols = Math.max(runtime.Cols, 1) + 1 + (hasActionColumn ? 1 : 0);
+				let editRow = runtime.HTML.replace(/<tr(?=[\s>])[^>]*>/, `<tr data-stw-editing-row><td>${tableCancelIcon()}</td>`);
+				if (hasActionColumn)
+					editRow = editRow.replace("</tr>", "<td></td></tr>");
+				const actionsRow = `<tr data-stw-editing-actions><td colspan="${totalCols}">${runtime.Actions}</td></tr>`;
+				insertRow = `<tr data-stw-insert-row><td>${tableEditIcon("Insert")}<template class="stwTableEditTemplate">${editRow}${actionsRow}</template></td><td colspan="${totalCols - 1}">&hellip;</td></tr>`;
+				runtime.HTML = precedingHTML;
 			}
-			if (renderIn === "tbody" && runtime.Actions) {
-				const rowActions = runtime.Actions;
-				const canEdit = /\bvalue="stw(?:update|delete)"/.test(rowActions);
-				const actionCell = canEdit
-					? `<td><button type="button" class="stwTableEditRow">Edit</button><span class="stwTableRowActions" hidden>${rowActions}</span></td>`
-					: `<td>${rowActions}</td>`;
+			if (renderIn === "tbody" && hasRowEdit) {
+				const viewHTML = runtime.HTML;
+				const viewActions = runtime.Actions;
+				const hasActionColumn = runtime.HasRowActions;
+				runtime.RenderIn = "tbody";
+				runtime.FormFields = 0;
+				runtime.FldIndex = 0;
+				runtime.Cols = 0;
+				runtime.Actions = "";
+				runtime.HTML = "";
+				runtime.HasKeyInput = false;
+				runtime.Mode = runtime.Flags & ROW_EDIT_FLAGS;
+				await this.renderer(WBLL, WBPL, runtime);
+				const totalCols = Math.max(runtime.Cols, 1) + 1 + (hasActionColumn ? 1 : 0);
+				const keyName = runtime.Settings.get("key").trim();
+				const keyValue = placeholders.get(`@@${keyName.toLowerCase()}`) ?? "";
+				const hiddenKey = runtime.HasKeyInput
+					? ""
+					: `<input type="hidden" name="${escapeAttribute(keyName)}" value="${escapeAttribute(keyValue)}"${runtime.ContentId ? ` form="stwFE${escapeAttribute(runtime.ContentId)}"` : ""}>`;
+				let editRow = runtime.HTML.replace(/<tr(?=[\s>])[^>]*>/, `<tr data-stw-editing-row><td>${tableCancelIcon()}${hiddenKey}</td>`);
+				if (hasActionColumn)
+					editRow = editRow.replace("</tr>", "<td></td></tr>");
+				const actionsRow = `<tr data-stw-editing-actions><td colspan="${totalCols}">${runtime.Actions}</td></tr>`;
+				runtime.HTML = viewHTML.replace(/<tr(?=[\s>])[^>]*>/, `$&<td>${tableEditIcon("Edit")}<template class="stwTableEditTemplate">${editRow}${actionsRow}</template></td>`);
+				runtime.Actions = viewActions;
+			} else if (renderIn === "tbody" && keyColumn) {
+				runtime.HTML = runtime.HTML.replace(/<tr(?=[\s>])[^>]*>/, "$&<td></td>");
+			}
+			if (renderIn === "tbody" && runtime.HasRowActions && runtime.Actions) {
+				const actionCell = `<td>${runtime.Actions}</td>`;
 				runtime.HTML = runtime.HTML.replace("</tr>", `${actionCell}</tr>`);
 			}
 			if (renderIn === "tfoot" && !(runtime.Flags & FLAGS.stwsummary))
@@ -170,6 +269,7 @@ class STWLayout {
 			return {
 				settings: runtime.Settings,
 				HTML: runtime.HTML + scripts,
+				insertRow,
 				scripts,
 				chartAxes: runtime.ChartAxes,
 				hasEmbeddedContent: runtime.HasEmbeddedContent,
@@ -216,8 +316,17 @@ class RootSymbol {
 		else if (this.runtime.RenderIn === "thead") {
 			if (this instanceof LabelSymbol)
 				this.runtime.HTML += this.toString();
-		} else if (this.runtime.RenderIn !== "tfoot")
-			this.runtime.HTML += this.toString();
+		} else if (this.runtime.RenderIn !== "tfoot") {
+			if (isSearchFilterMode(this.runtime)) {
+				if (this instanceof LabelSymbol || this instanceof ButtonSymbol || isEditableField(this))
+					this.runtime.HTML += this.toString();
+			} else if (this.runtime.Mode & FLAGS.stwinsert) {
+				if (this instanceof LabelSymbol || this instanceof ButtonSymbol || isInsertableField(this))
+					this.runtime.HTML += this.toString();
+			} else {
+				this.runtime.HTML += this.toString();
+			}
+		}
 	}
 }
 class BaseSymbol extends RootSymbol {
@@ -322,7 +431,9 @@ class AnchorSymbol extends BaseSymbol {
 		return this;
 	}
 	e(args, index, runtime) {
-		const symbol = WBLL.f(args, index, runtime);
+		if (isEditingContext(runtime))
+			return WBLL.e(args, index, runtime);
+		const symbol = WBLL.f(void 0, index, runtime);
 		this.text = symbol.text;
 		return this;
 	}
@@ -394,15 +505,24 @@ class FormSymbol extends BaseSymbol {
 			this.attrs.set("name", this.args[1] || runtime.Fields[runtime.FldIndex] || `stwE${runtime.FormFields}`);
 		if (runtime.ContentId && ["thead", "tbody"].includes(runtime.RenderIn))
 			this.attrs.set("form", `stwF${runtime.Mode & (FLAGS.stwsearch | FLAGS.stwfilter) ? "S" : "E"}${runtime.ContentId}`);
-		if (runtime.ContentId && runtime.RenderIn === "tbody" && !(runtime.Mode & (FLAGS.stwsearch | FLAGS.stwfilter | FLAGS.stwinsert)))
-			this.attrs.set("hidden", true);
-		if (!this.attrs.has("value"))
-			this.attrs.set("value", this.attrs.get("name") !== runtime.Fields[runtime.FldIndex] || runtime.Flags & (FLAGS.stwsearch | FLAGS.stwfilter | FLAGS.stwinsert) ? this.args[2] ?? "" : Field(runtime));
+		const consumesField = !(this instanceof ButtonSymbol) && this.attrs.get("name") === runtime.Fields[runtime.FldIndex];
+		const noDefaultValue = Boolean(runtime.Mode & BLANK_DEFAULT_FLAGS);
+		if (!this.attrs.has("value")) {
+			const fieldValue = consumesField ? Field(runtime) : "";
+			this.attrs.set("value", !consumesField || noDefaultValue ? this.args[2] ?? "" : fieldValue);
+		}
+		if ((runtime.Mode & ROW_EDIT_FLAGS) && !(this instanceof ButtonSymbol) && hasTableKey(runtime)) {
+			if (String(this.attrs.get("name") ?? "").toLowerCase() === runtime.Settings.get("key").trim().toLowerCase())
+				runtime.HasKeyInput = true;
+		}
 		++runtime.FormFields;
 		if (this.runtime.Settings.has("disabled"))
 			this.attrs.set("disabled", this.runtime.Settings.get("disabled") ?? true);
 	}
 	toString() {
+		if (isTableViewMode(this.runtime) && !(this instanceof ButtonSymbol)) {
+			return isEditableField(this) ? escapeAttribute(this.attrs.get("value") ?? "") : "";
+		}
 		let fragment = "";
 		if (this.tagName === "input" && this.args[3]) {
 			this.attrs.set("list", `${this.attrs.get("id") ?? "Fld0"}_options`);
@@ -427,14 +547,18 @@ class TextAreaSymbol extends FormSymbol {
 		this.attrs.delete("value");
 	}
 	toString() {
+		if (isTableViewMode(this.runtime))
+			return escapeAttribute(this.text);
 		const htmlAttrs = [...this.attrs.entries()].map(([key, value]) => value === true ? ` ${key}` : ` ${key}="${escapeAttribute(value)}"`).join("");
 		return `<${this.tagName}${htmlAttrs}>${escapeAttribute(this.text)}</${this.tagName}>`;
 	}
 }
 class ButtonSymbol extends FormSymbol {
+	action;
 	url;
 	currentUrl;
 	relativeUrl;
+	relativePath = "";
 	params = new Map();
 	constructor(args, tagName = "button", runtime) {
 		super(args, tagName, runtime);
@@ -442,15 +566,18 @@ class ButtonSymbol extends FormSymbol {
 		this.attrs.delete("value");
 		const rawArgs = [...this.args];
 		this.args[0] = WBPL(this.args[0] || "", runtime.Placeholders);
-		this.relativeUrl = !/^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/)/.test(this.args[0]);
+		const destination = this.args[0].trim();
+		this.currentUrl = !destination || rawArgs[0].trim() === ".";
+		this.relativeUrl = !/^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/)/.test(destination);
 		if (!this.relativeUrl) {
-			this.url = new URL(this.args[0]);
+			this.url = new URL(destination);
 		} else {
-			this.url = new URL(this.args[0] || ".", "http://stw.invalid");
+			this.relativePath = this.currentUrl ? "" : destination.split(/[?#]/, 1)[0];
+			this.url = new URL(destination || ".", "http://stw.invalid");
 		}
-		this.currentUrl = rawArgs[0] === ".";
 		const actionName = (this.args[1] || "stw").toLocaleLowerCase();
 		const action = FLAGS[actionName] ?? FLAGS.stwnone;
+		this.action = action;
 		const argsForAction = rawArgs.slice(2);
 		const token = signAction({
 			action: actionName,
@@ -495,6 +622,8 @@ class ButtonSymbol extends FormSymbol {
 			this.attrs.set("formmethod", "POST");
 		}
 		runtime.Flags |= action;
+		if (!runtime.Settings.get("disabled") && !(action & ROW_ACTION_EXCLUDED_FLAGS))
+			runtime.HasRowActions = true;
 	}
 	p(args, index, runtime) {
 		if (args === ".")
@@ -537,7 +666,19 @@ class ButtonSymbol extends FormSymbol {
 			return "";
 		const fragment = super.toString();
 		if (["thead", "tbody", "tfoot"].includes(this.runtime.RenderIn)) {
-			this.runtime.Actions += fragment;
+			if (isSearchFilterMode(this.runtime)) {
+				if (this.action & (SEARCH_FILTER_FLAGS | FLAGS.stwreset))
+					this.runtime.Actions += fragment;
+			} else if (this.runtime.Mode & FLAGS.stwinsert) {
+				if (this.action & (FLAGS.stwinsert | FLAGS.stwreset))
+					this.runtime.Actions += fragment;
+			} else if (this.runtime.Mode & ROW_EDIT_FLAGS) {
+				if (this.action & (ROW_EDIT_FLAGS | FLAGS.stwreset))
+					this.runtime.Actions += fragment;
+			} else if (this.runtime.RenderIn === "tbody") {
+				if (!(this.action & ROW_ACTION_EXCLUDED_FLAGS))
+					this.runtime.Actions += fragment;
+			}
 			return "";
 		}
 		return fragment;
@@ -549,14 +690,41 @@ class ButtonSymbol extends FormSymbol {
 		this.attrs.set("data-stw-action-token", signAction(payload, this.runtime.Session.sessionId));
 	}
 	urlValue() {
-		return this.relativeUrl ? `${this.url.pathname}${this.url.search}${this.url.hash}` : this.url.toString();
+		return this.relativeUrl ? `${this.relativePath}${this.url.search}${this.url.hash}` : this.url.toString();
 	}
 }
 class ChoiceSymbol extends FormSymbol {
 	constructor(args, tagName = "checkbox", runtime) {
 		super(args, tagName, runtime);
 	}
+	displayValue() {
+		const type = this.attrs.get("type");
+		const supportsGroups = this.tagName === "select" || type === "checkbox" || type === "radio";
+		const mode = supportsGroups && this.args[3] === "3" ? 3 : [, "1", "2"].indexOf(this.args[3]);
+		const raw = String(this.attrs.get("value") ?? "");
+		if (mode === -1) return escapeAttribute(raw);
+		const options = this.choiceItems(this.args, mode);
+		if (type === "checkbox" && mode === 1 && !this.options) {
+			const bits = Number(raw);
+			if (!Number.isFinite(bits) || !bits) return "";
+			return options
+				.filter((_, index) => bits & (1 << index))
+				.map((option) => escapeAttribute(option.label))
+				.join(", ");
+		}
+		const multiple = this.attrs.has("multiple") || type === "checkbox";
+		if (multiple) {
+			const selected = raw ? raw.split(",") : [];
+			if (!selected.length) return "";
+			const labels = new Map(options.map((option) => [option.value, option.label]));
+			return selected.map((value) => escapeAttribute(labels.get(value) ?? value)).join(", ");
+		}
+		const match = options.find((option) => option.value === raw);
+		return escapeAttribute(match ? match.label : raw);
+	}
 	toString() {
+		if (isTableViewMode(this.runtime) && isEditableField(this))
+			return this.displayValue();
 		const type = this.attrs.get("type");
 		const supportsGroups = this.tagName === "select" || type === "checkbox" || type === "radio";
 		const mode = supportsGroups && this.args[3] === "3" ? 3 : [, "1", "2"].indexOf(this.args[3]);
@@ -748,7 +916,7 @@ class EmbedSymbol extends BaseSymbol {
 		return this;
 	}
 	async $() {
-		if (this.runtime.Downgrade)
+		if (this.runtime.Downgrade || (this.runtime.Mode & BLANK_DEFAULT_FLAGS))
 			return;
 		if (this.tagName === "article") {
 			const portal = this.runtime.Session.portal;
@@ -874,7 +1042,7 @@ function i(args, index, runtime) {
 function j(args, index, runtime) {
 	runtime.Index = index;
 	const code = WBPL(args || Field(runtime), runtime.Placeholders);
-	if (code && !["thead", "tfoot"].includes(runtime.TableSection))
+	if (code && !["thead", "tfoot"].includes(runtime.TableSection) && !isEditingContext(runtime))
 		runtime.Scripts.push(`<script>${code.replace(/<\/script/gi, "<\\/script")}</script>`);
 }
 function k(args, index, runtime) {
@@ -1018,6 +1186,8 @@ function $r(attrs, index, runtime) {
 }
 function $n(attrs, index, runtime) {
 	runtime.Index = index;
+	if (runtime.Mode & BLANK_DEFAULT_FLAGS)
+		return new RootSymbol("", "", runtime);
 	closeAllBlocks(runtime);
 	attrs = WBPL(attrs, runtime.Placeholders);
 	if (!["thead", "tbody", "tfoot"].includes(runtime.RenderIn)) {
@@ -1036,6 +1206,8 @@ function $n(attrs, index, runtime) {
 }
 function $t(attrs, index, runtime) {
 	runtime.Index = index;
+	if (runtime.Mode & BLANK_DEFAULT_FLAGS)
+		return new RootSymbol("", "", runtime);
 	attrs = WBPL(`class="stwTab"${attrs || ""}`, runtime.Placeholders);
 	if (runtime.RenderIn !== "tbody") {
 		if (runtime.Wrappers.at(-1) === "span" || runtime.Wrappers.at(-1) === "label")

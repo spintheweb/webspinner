@@ -155,7 +155,23 @@ and listeners are stopped when the last menu is removed.
 
 ## stwPivot.js
 
-Implements the `STWPivot` content type. Renders pivot tables for interactive data analysis and aggregation.
+Implements the `STWPivot` content type. Renders an interactive pivot table builder and matrix from connector records with drag-and-drop and click-to-assign zones for **Filters**, **Columns**, **Rows**, and **Values**.
+
+Configure optional initial settings in WBLL `\s(...)`, for example:
+
+```text
+\s('rows="region,country" cols="year" values="sales:sum,orders:count" filters="channel" totals="true" heatmap="all" mode="interactive"')
+```
+
+- `rows`, `cols` (or `columns`), `filters`: comma-separated field names (matched case-insensitively against connector fields).
+- `values` (or `vals`): comma-separated `field` or `field:aggregator` entries. Supported aggregators are `sum`, `count`, `countUnique` (`distinct`), `avg`, `min`, `max`, `first`, `last`, `pctRow`, `pctCol`, and `pctTotal`. When omitted, the pivot aggregates record counts.
+- `aggregator` (or `agg`): default aggregator for values without an explicit suffix (numeric fields default to `sum`, text fields default to `count`).
+- `totals`: `true` (default) or `false` to display row and column grand totals.
+- `heatmap`: `none` (default), `all`, `row`, or `col`.
+- `sortRows` / `sortCols`: `label-asc` (default), `label-desc`, `value-asc`, or `value-desc`.
+- `mode`: `interactive` (default, field builder expanded), `compact` (field builder starts collapsed and can be toggled), or `view` (read-only pivot table with CSV export).
+
+Users can filter per-field values, reorder or swap axes, add multiple aggregations of the same field, click any aggregated cell to inspect its underlying records, and export the rendered pivot as CSV. Interactive state persists per content in `sessionStorage` until reset. Empty recordsets use the content's `nodata` behavior; unknown fields or unsupported settings produce a content error.
 
 ---
 

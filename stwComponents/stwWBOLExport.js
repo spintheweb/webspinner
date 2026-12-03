@@ -5,6 +5,7 @@
  * @module stwWBOLExport
  * @license Apache-2.0
  */
+import { createHash } from "node:crypto";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { snapshotSTWElement } from "../stwElements/stwElement.js";
 import { webbaseletKind, isWebbaseletElementModified } from "./stwWebbaselets.js";
@@ -47,7 +48,7 @@ function initializeWBOLExport(portal, definition) {
 	};
 	collect(portal);
 	const missing = [...nodes.keys()].filter(uuid => !baseline.has(uuid));
-	states.set(portal, { source, nodes, baseline, sourceBaseline: new Map(baseline), missing, sourceError, externalSources, sourceMissing: new Map() });
+	states.set(portal, { source, nodes, baseline, sourceBaseline: new Map(baseline), missing, sourceError, externalSources, sourceMissing: new Map(), fragmentSizesCache: null });
 	for (const { element, definition: external } of externalSources) {
 		if (element.parent?.children.includes(element) && !nodes.has(element.uuid))
 			registerWBOLExportSource(portal, element, external);
@@ -58,6 +59,7 @@ function registerWBOLExportSource(portal, root, definition, sourceNode = definit
 	const state = states.get(portal);
 	const source = sourceNode;
 	if (!state || !source) throw new Error("WBOL source is unavailable");
+	state.fragmentSizesCache = null;
 	if (external) state.externalSources.push({ element: root, definition, filePath });
 	const visit = (element, node) => {
 		state.nodes.set(element.uuid, node);
@@ -86,9 +88,11 @@ function getWBOLExportSources(portal) {
 }
 
 function replaceWBOLExportSource(portal, element, definition) {
-	const entry = states.get(portal)?.externalSources.find(source => source.element === element);
+	const state = states.get(portal);
+	const entry = state?.externalSources.find(source => source.element === element);
 	if (!entry) throw new Error(`WBOL source is unavailable for ${element.uuid}`);
 	entry.definition = definition;
+	state.fragmentSizesCache = null;
 }
 
 function getWBOLOrigin(portal, element) {
@@ -348,6 +352,58 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 	return new XMLSerializer().serializeToString(result);
 }
 
+function fragmentSizesFingerprint(portal, state) {
+	const digest = createHash("sha256");
+	const feed = value => digest.update(String(value ?? "")).update("\0");
+	const feedMap = map => {
+		if (!(map instanceof Map)) {
+			feed("no-map");
+			return;
+		}
+		feed(map.size);
+		for (const [k, v] of map) {
+			feed(k);
+			feed(v && typeof v === "object" && typeof v.wbll === "string" ? v.wbll : v);
+		}
+	};
+	const visit = element => {
+		feed(element.uuid);
+		feed(element.type);
+		feed(element.subtype);
+		feed(element.modified);
+		feed(element.children.length);
+		feed(element.cssClass);
+		feed(element.section);
+		feed(element.sequence);
+		feed(element.connector);
+		feed(element.query);
+		feed(element.params);
+		feed(element.stateful);
+		feed(element.contentType);
+		feed(element.ref);
+		feed(element.template);
+		feed(element.mainpage);
+		feed(element.version);
+		feed(element.inheritContents);
+		feed(Array.isArray(element.langs) ? element.langs.join(",") : "");
+		feed(element.extra !== undefined);
+		feed(webbaseletKind(element));
+		const link = linkedRoot(element);
+		feed(link?.element === element ? `${link.source}|${link.path}` : "");
+		feedMap(element.name);
+		feedMap(element.slug);
+		feedMap(element.metadata);
+		feedMap(element.visibility);
+		feedMap(element.layout);
+		feedMap(element.connectors);
+		feed(element.options ? JSON.stringify(element.options, (_k, v) => v instanceof Map ? Object.fromEntries(v) : v) : "");
+		for (const child of element.children) visit(child);
+	};
+	feed(state.externalSources.length);
+	visit(portal);
+	return digest.digest("hex");
+}
+
 function getWBOLFragmentSizes(portal) {
 	const state = states.get(portal);
 	if (!state?.source || state.sourceError || state.missing.length) return null;
@@ -358,6 +414,9 @@ function getWBOLFragmentSizes(portal) {
 	const hasRuntimeOnlyData = element =>
 		element.extra !== undefined || element.children.some(hasRuntimeOnlyData);
 	if (hasRuntimeOnlyData(portal)) return null;
+	const fingerprint = fragmentSizesFingerprint(portal, state);
+	if (state.fragmentSizesCache?.fingerprint === fingerprint)
+		return state.fragmentSizesCache.sizes;
 	const sizes = new Map();
 	const serializer = new XMLSerializer();
 	const measureDocument = xml => {
@@ -409,6 +468,7 @@ function getWBOLFragmentSizes(portal) {
 		element.children.forEach(visitLinkedRoots);
 	};
 	visitLinkedRoots(portal);
+	state.fragmentSizesCache = { fingerprint, sizes };
 	return sizes;
 }
 

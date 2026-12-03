@@ -26,17 +26,23 @@ class STWTable extends STWContent {
 		if (placeholders.has(orderKey))
 			placeholders.set("@stworderby", placeholders.get(orderKey) || "");
 
-		records.fields.forEach((field) => placeholders.set(`@@${field.toLowerCase()}`, records.rows[0]?.[field] || ""));
+		const setRowPlaceholders = (record) => {
+			records.fields.forEach((field) => {
+				const value = record?.[field];
+				placeholders.set(`@@${field.toLowerCase()}`, value === 0 ? "0" : value ?? "");
+			});
+		};
+		setRowPlaceholders(records.rows[0]);
 		const layout = this.getLayout(session, "lf".repeat(records.fields.length));
-		let { settings, HTML: body } = await layout.render(records.fields, placeholders, session, "thead", this.uuid);
+		let { settings, HTML: body, insertRow = "" } = await layout.render(records.fields, placeholders, session, "thead", this.uuid);
 		let row = 0, rows = Number(settings.get("rows"));
 		rows = rows > 0 ? rows : 25;
-		body = `<thead>${body}</thead><tbody>`;
+		body = `<thead>${body}</thead><tbody>${insertRow}`;
 		while (row < records.rows.length) {
 			body += (await layout.render(records.fields, placeholders, session, "tbody", this.uuid)).HTML;
 			if (++row >= records.rows.length || row >= rows)
 				break;
-			records.fields.forEach((field) => placeholders.set(`@@${field.toLowerCase()}`, records.rows[row]?.[field] || ""));
+			setRowPlaceholders(records.rows[row]);
 		}
 		body += `</tbody><tfoot>${(await layout.render(records.fields, placeholders, session, "tfoot", this.uuid)).HTML}</tfoot>`;
 
@@ -44,24 +50,54 @@ class STWTable extends STWContent {
 <script name="STWTable" onload="fnSTWTable('${this.uuid}')">
  function fnSTWTable(id) {
 	const table = self.document.getElementById(id);
+	const cancelEditing = () => {
+		table.querySelectorAll("tr[data-stw-editing-row], tr[data-stw-editing-actions]").forEach(el => el.remove());
+		table.querySelectorAll("tr[data-stw-edit-hidden]").forEach(el => {
+			el.hidden = false;
+			el.removeAttribute("data-stw-edit-hidden");
+		});
+	};
+	const openEditor = (trigger) => {
+		const row = trigger.closest("tr");
+		const template = row?.querySelector("template.stwTableEditTemplate");
+		if (!row || !template) return;
+		cancelEditing();
+		row.hidden = true;
+		row.setAttribute("data-stw-edit-hidden", "");
+		const fragment = template.content.cloneNode(true);
+		const editRow = fragment.querySelector("tr[data-stw-editing-row]");
+		row.after(fragment);
+		if (editRow) {
+			if (typeof _stwInitializeEditor === "function")
+				editRow.querySelectorAll("textarea[data-stw-editor]").forEach(_stwInitializeEditor);
+			editRow.querySelector("input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled])")?.focus();
+		}
+	};
 	table.addEventListener("click", event => {
-		const insertCommand = event.target.closest(".stwTableEditInsert");
-		if (insertCommand) {
-			const row = table.querySelector("[data-stw-insert-row]");
-			if (row) {
-				row.hidden = false;
-				insertCommand.hidden = true;
-				row.querySelector(".stwTableInsertActions")?.removeAttribute("hidden");
-			}
+		const editTrigger = event.target.closest(".stwTableEditRow");
+		if (editTrigger) {
+			openEditor(editTrigger);
 			return;
 		}
-		const editCommand = event.target.closest(".stwTableEditRow");
-		if (editCommand) {
-			const row = editCommand.closest("tr");
-			row.classList.add("stwEditing");
-			editCommand.hidden = true;
-			row.querySelectorAll("input[hidden],select[hidden],textarea[hidden]").forEach(el => el.removeAttribute("hidden"));
-			row.querySelector(".stwTableRowActions")?.removeAttribute("hidden");
+		if (event.target.closest(".stwTableCancelRow")) {
+			cancelEditing();
+		}
+	});
+	table.addEventListener("keydown", event => {
+		if (event.key === "Escape" && table.querySelector("tr[data-stw-editing-row]")) {
+			event.preventDefault();
+			cancelEditing();
+			return;
+		}
+		if (event.key === "Enter" || event.key === " ") {
+			const editTrigger = event.target.closest(".stwTableEditRow");
+			if (editTrigger) {
+				event.preventDefault();
+				openEditor(editTrigger);
+			} else if (event.target.closest(".stwTableCancelRow")) {
+				event.preventDefault();
+				cancelEditing();
+			}
 		}
 	});
 	table.querySelector("thead .stwOrderBy")?.closest("tr").addEventListener("click", event => {
