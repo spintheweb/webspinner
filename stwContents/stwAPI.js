@@ -14,13 +14,25 @@ import { STWShortcut } from "./stwShortcut.js";
 
 class STWAPI extends STWContent {
 	icon = "server";
-	async serve(_request, session, ref) {
+	
+	async serveResource(_request, session, ref) {
 		if (!(this.isVisible(session) & 1) || (ref && !(ref.isVisible(session) & 1)))
 			return secureResponse("Forbidden", { status: 403 });
 		if (!this.connector)
 			throw new Error("API content requires a connector");
 
-		const { rows } = await STWConnectors.command(session, this);
+		return this.#responseFromRecords(await STWConnectors.command(session, this));
+	}
+
+	async render(_request, _session, records) {
+		const response = this.#responseFromRecords(records);
+		const text = await response.text();
+		return text ? `<pre>${text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</pre>` : "";
+	}
+
+	#responseFromRecords({ rows }) {
+		if (!this.connector)
+			throw new Error("API content requires a connector");
 		if (!Array.isArray(rows))
 			throw new TypeError("API connector must return a recordset");
 		if (!rows.length)

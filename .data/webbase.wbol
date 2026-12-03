@@ -15,6 +15,7 @@
 	</name>
 	<children>
 
+
 		
 		
 		
@@ -89,10 +90,17 @@
 			<name>
 				<text xml:lang="en" slug="log-on"><![CDATA[Log on]]></text>
 			</name>
-			<visibility><role id="guest" visibility="true"/><role id="user" visibility="false"/><role id="developer" visibility="true"/></visibility>
-		<metadata><text xml:lang="en">{
-	"modified": "2026-12-02T13:14:40.670Z"
-}</text></metadata></content><area uuid="a47tXeNOmP2wM11l88YdWco" origin="w4xSP56cYx8n53DB5oxNXXH" mainpage="p34LnCIbs7sXTmCjdkaLn34">
+			<visibility>
+				<role id="guest" visibility="true"/>
+				<role id="user" visibility="false"/>
+				<role id="developer" visibility="true"/>
+			</visibility>
+			<metadata>
+				<text xml:lang="en">{
+					"modified": "2026-12-02T13:14:40.670Z"
+					}</text>
+			</metadata>
+		</content><area uuid="a47tXeNOmP2wM11l88YdWco" origin="w4xSP56cYx8n53DB5oxNXXH" mainpage="p34LnCIbs7sXTmCjdkaLn34">
 			<name>
 				<text xml:lang="en" slug="quality"><![CDATA[Quality]]></text>
 			</name>
@@ -158,6 +166,8 @@
 				<role id="user" visibility="true"/>
 			</visibility>
 			<children>
+
+
 				
 				
 				
@@ -187,10 +197,35 @@
 					<name>
 						<text xml:lang="en" slug="types"><![CDATA[Content types]]></text>
 					</name>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="These are the types of contents " ')o('/contents/form')\to('/contents/table')\to('/contents/menus')\to('/contents/accordion')\to('/contents/api')\to('/contents/bpmn')\to('/contents/breadcrumbs')\to('/contents/calendar')\to('/contents/chart')\to('/contents/clientside')\to('/contents/error')\to('/contents/geomap')\to('/contents/graph')\to('/contents/imagemap')\to('/contents/keypad')\to('/contents/languages')\to('/contents/list')\to('/contents/pivot')\to('/contents/script')\to('/contents/shortcut')\to('/contents/style')\to('/contents/tabs')\to('/contents/text')\to('/contents/tree')]]></text>
-					</layout>
-				</content><content uuid="c5WH962xt5GIwQqNqmm6XpI" origin="w4xSP56cYx8n53DB5oxNXXH" type="form">
+					<layout><text xml:lang="en">\s('caption="These are the types of contents"')
+\n('style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;flex-basis:100%;"')
+o('/contents/form')\t
+o('/contents/table')\t
+o('/contents/menus')\t
+o('/contents/accordion')\t
+o('/contents/api')\t
+o('/contents/bpmn')\t
+o('/contents/breadcrumbs')\t
+o('/contents/calendar')\t
+o('/contents/chart')\t
+o('/contents/clientside')\t
+o('/contents/error')\t
+o('/contents/geomap')\t
+o('/contents/graph')\t
+o('/contents/imagemap')\t
+o('/contents/keypad')\t
+o('/contents/languages')\t
+o('/contents/list')\t
+o('/contents/pivot')\t
+o('/contents/script')\t
+o('/contents/shortcut')\t
+o('/contents/style')\t
+o('/contents/tabs')\t
+o('/contents/text')\t
+o('/contents/tree')</text></layout>
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-03T06:17:44.627Z"
+}</text></metadata></content><content uuid="c5WH962xt5GIwQqNqmm6XpI" origin="w4xSP56cYx8n53DB5oxNXXH" type="form">
 					<name>
 						<text xml:lang="en" slug="form"><![CDATA[Form]]></text>
 					</name>
@@ -205,19 +240,17 @@
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="Table"')l('Content type')fl('Purpose')f]]></text>
 					</layout>
-				</content><content uuid="c1iY10gYneCytT9jGciyKEb" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus">
-					<name>
-						<text xml:lang="en" slug="menus"><![CDATA[Menus]]></text>
-					</name>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Menus"')]]></text>
-					</layout>
+				</content><content uuid="c1iY10gYneCytT9jGciyKEb" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" sequence="0">
+					<name><text xml:lang="en" slug="menus">Menus</text><text xml:lang="it" slug="menus">Menus</text></name>
+					<layout><text xml:lang="en">\s('caption="Menus" mode="vertical"')</text><text xml:lang="it">\s('caption="Menus" mode="vertical"')</text></layout>
 					<options>
 						<option ref="/home"/>
 						<option ref="/contents/table"/>
 						<option ref="/contents/form"/>
 					</options>
-				</content><content uuid="c4Kucb5FlCd7Y4UCq6mhEOq" origin="w4xSP56cYx8n53DB5oxNXXH" type="accordion">
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-03T07:36:37.463Z"
+}</text></metadata></content><content uuid="c4Kucb5FlCd7Y4UCq6mhEOq" origin="w4xSP56cYx8n53DB5oxNXXH" type="accordion">
 					<name>
 						<text xml:lang="en" slug="accordion"><![CDATA[Accordion]]></text>
 					</name>
@@ -228,15 +261,14 @@
 						<option ref="/contents/text"/>
 						<option ref="/contents/list"/>
 					</options>
-				</content><content uuid="c7KjQst2ia4XlwIWZ3inRjD" origin="w4xSP56cYx8n53DB5oxNXXH" type="api">
-					<name>
-						<text xml:lang="en" slug="api"><![CDATA[API]]></text>
-					</name>
-					<metadata>
-						<text xml:lang="en"><![CDATA[{"description": "HTTP-only resource: open /contents/api directly; it is not rendered through WebSockets."}]]></text>
-					</metadata>
+				</content><content uuid="c7KjQst2ia4XlwIWZ3inRjD" origin="w4xSP56cYx8n53DB5oxNXXH" type="api" sequence="10" section="main">
+					<name><text xml:lang="en" slug="api">API</text><text xml:lang="it" slug="api">API</text></name>
+					<metadata><text xml:lang="en">{
+	"description": "HTTP-only resource: open /contents/api directly; it is not rendered through WebSockets.",
+	"modified": "2026-12-03T09:26:14.759Z"
+}</text></metadata>
 					<query connector="json"><![CDATA[{"mime":"application/json; charset=utf-8","content":"{\"message\":\"Hello from the API content\"}"}]]></query>
-				</content><content uuid="c5xrbYWaugeHxtN5y93OgQ5" origin="w4xSP56cYx8n53DB5oxNXXH" type="bpmn">
+				<layout><text xml:lang="it"/><text xml:lang="en"/></layout></content><content uuid="c5xrbYWaugeHxtN5y93OgQ5" origin="w4xSP56cYx8n53DB5oxNXXH" type="bpmn">
 					<name>
 						<text xml:lang="en" slug="bpmn"><![CDATA[BPMN]]></text>
 					</name>
@@ -370,15 +402,21 @@
 					<layout>
 						<text xml:lang="en"><![CDATA[This is a Text content. The Style content makes this sample italic; the Shortcut, Accordion and Tabs reuse it.]]></text>
 					</layout>
-				</content><content uuid="c7A16bg5XwJP0f0vGDGuEB1" origin="w4xSP56cYx8n53DB5oxNXXH" type="tree">
-					<name>
-						<text xml:lang="en" slug="tree"><![CDATA[Tree]]></text>
-					</name>
-					<query connector="json"><![CDATA[[{"path":"Contents"},{"path":"Contents/Data/Form"},{"path":"Contents/Data/Table"},{"path":"Contents/Navigation/Menus"},{"path":"Contents/Navigation/Breadcrumbs"}]]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Tree" key="path"')l('@@name')]]></text>
-					</layout>
-				</content></children>
+				</content><content uuid="c7A16bg5XwJP0f0vGDGuEB1" origin="w4xSP56cYx8n53DB5oxNXXH" type="tree" sequence="0">
+					<name><text xml:lang="en" slug="tree">Tree</text><text xml:lang="it" slug="tree">Tree</text></name>
+					<query connector="json">[
+{"name":"Contents","path":"Contents"},
+{"name":"Form","path":"Contents/Data/Form"},
+{"name":"Table","path":"Contents/Data/Table"},
+{"name":"Menus","path":"Contents/Navigation/Menus"},
+{"name":"Breadcrumbs","path":"Contents/Navigation/Breadcrumbs"}
+]</query>
+					<layout><text xml:lang="en">\s('caption="Tree" key="path"')
+f</text><text xml:lang="it">\s('caption="Tree" key="path"')
+f</text></layout>
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-03T07:14:08.920Z"
+}</text></metadata></content></children>
 		</page><page uuid="p6v9TviSz2iiLu9StaJrhVk" origin="w4xSP56cYx8n53DB5oxNXXH">
 			<name>
 				<text xml:lang="en" slug="customers"><![CDATA[Customers]]></text>
@@ -537,8 +575,13 @@
 			<name>
 				<text xml:lang="en" slug="sales"><![CDATA[Sales]]></text>
 			</name>
-			<visibility><role id="guest" visibility="true"/><role id="developer" visibility="true"/></visibility>
+			<visibility>
+				<role id="guest" visibility="true"/>
+				<role id="developer" visibility="true"/>
+			</visibility>
 			<children>
+
+
 				
 				
 				
@@ -592,9 +635,12 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 								l('Title;3')f]]></text>
 					</layout>
 				</content></children>
-		<metadata><text xml:lang="en">{
-	"modified": "2026-12-02T13:14:40.241Z"
-}</text></metadata></page><page uuid="p3WuDJeW9w92fR5KEf56f1D" origin="w4xSP56cYx8n53DB5oxNXXH">
+			<metadata>
+				<text xml:lang="en">{
+					"modified": "2026-12-02T13:14:40.241Z"
+					}</text>
+			</metadata>
+		</page><page uuid="p3WuDJeW9w92fR5KEf56f1D" origin="w4xSP56cYx8n53DB5oxNXXH">
 			<name>
 				<text xml:lang="en" slug="page"><![CDATA[Page]]></text>
 			</name>
@@ -602,6 +648,7 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 				<role id="guest" visibility="true"/>
 			</visibility>
 			<children>
+
 
 				
 			<content uuid="c3WV2hvixxUueoyhZTHRTgk" origin="w4xSP56cYx8n53DB5oxNXXH" type="tree" section="main" sequence="10">

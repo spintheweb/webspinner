@@ -1,7 +1,7 @@
 /**
  * Browser script and stylesheet contents.
  *
- * @module stwClientScript
+ * @module stwScript
  * @license Apache-2.0
  */
 import { registerElement } from "../stwComponents/stwFactory.js";

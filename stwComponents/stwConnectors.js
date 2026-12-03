@@ -26,6 +26,7 @@ import { executeImapQuery, executeSmtpAction } from "./stwMailConnector.js";
 import { isDeployed } from "./stwWebbaselets.js";
 
 const reservedConnectorIds = new Set(["json", "node", "wbol", "assistant", "names", "reconnect"]);
+const connectorLanguages = new Set(["text", "html", "css", "javascript", "json", "wbll", "sql"]);
 
 function connectorErrorMessage(error) {
 	if (error instanceof AggregateError && !error.message && error.errors.length)
@@ -52,6 +53,9 @@ function validateConnectorIdentities(configurations) {
 		if (typeof configuration.name !== "string" || !configuration.name.trim()) {
 			throw new TypeError(`Connector "${configuration.id}" requires a name`);
 		}
+		if (configuration.language !== void 0 && !connectorLanguages.has(configuration.language)) {
+			throw new TypeError(`Connector "${configuration.id}" has an unsupported language: ${configuration.language}`);
+		}
 		if (ids.has(configuration.id)) throw new TypeError(`Duplicate connector ID: ${configuration.id}`);
 		ids.add(configuration.id);
 	}
@@ -68,7 +72,10 @@ class STWConnectors {
 		try {
 			const configurations = JSON.parse(await readFile(path, "utf8"));
 			validateConnectorIdentities(configurations);
-			return configurations;
+			return configurations.map(configuration => ({
+				...configuration,
+				language: configuration.language ?? "text"
+			}));
 		} catch (error) {
 			if (isNotFoundError(error)) return [];
 			throw error;
@@ -821,5 +828,5 @@ async function executeAssistantConnector(session, command, method, fields = {}, 
 	};
 }
 export {
-	STWConnectors, assertConnectorId
+	STWConnectors, assertConnectorId, connectorLanguages
 };

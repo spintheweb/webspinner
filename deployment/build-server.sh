@@ -443,9 +443,13 @@ fi
 
 # Clean up temp directory
 rm -rf "$TEMP_EXTRACT"
+SERVICE_USER="${SUDO_USER:-root}"
 cd "$INSTALL_DIR"
 npm uninstall msnodesqlv8 --package-lock-only --ignore-scripts --offline --no-audit --no-fund
 npm ci --omit=dev
+if [ "$UPGRADE_MODE" = true ]; then
+  chown -R "$SERVICE_USER" "$INSTALL_DIR/node_modules"
+fi
 cd - >/dev/null
 
 # Function to generate nginx configuration
@@ -682,7 +686,6 @@ mkdir -p "$INSTALL_DIR/.data"
 
 # Install systemd service automatically (if root)
 if [ "$SERVICE_INSTALL" = true ]; then
-  SERVICE_USER="${SUDO_USER:-root}"
   if [ "$UPGRADE_MODE" = false ]; then
     chown -R "$SERVICE_USER" "$INSTALL_DIR"
   fi

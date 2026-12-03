@@ -6,7 +6,9 @@ This folder contains content modules. Each file defines a specific type of conte
 
 ## stwAPI.js
 
-Implements the `STWAPI` content type. A GET request executes its connector and returns the resource directly over HTTP, subject to content visibility. The connector must return no records (an empty 200 response) or one record with string fields `mime` and `content`. The optional `encoding` field is `utf8` (default) or `base64`; Base64 must use standard padded encoding. Invalid records and connector errors return 500 and are logged. Other HTTP methods return 405. API content is not rendered through WebSockets.
+Implements the `STWAPI` content type. A GET request executes its connector and returns the resource directly over HTTP, subject to content visibility. The connector must return no records (an empty 200 response) or one record with string fields `mime` and `content`. The optional `encoding` field is `utf8` (default) or `base64`; Base64 must use standard padded encoding. Invalid records and connector errors return 500 and are logged. Other HTTP methods return 405.
+
+Assign a section to display the generated response on a page as literal, whitespace-preserving text. HTML and XML are escaped, not interpreted; Base64 responses are decoded before being displayed as text. Captions, headers, footers, and content-error handling follow normal content rendering. Without a section, the API remains endpoint-only and is not executed through WebSockets. The HTTP response is unchanged regardless of the section, so WBLL `O()` can continue to consume the resource. A sectioned shortcut to an API can also display its response.
 
 For example, a Node connector command can return text:
 

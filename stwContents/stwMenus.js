@@ -42,17 +42,17 @@ class STWMenus extends STWContent {
 		const firstRender = await layout.render([], placeholders, session, "", this.uuid, `stwFA${this.uuid}`);
 		const settings = firstRender.settings;
 		const isModal = (ref || this).section === "modal";
+		const vertical = settings.get("mode") === "vertical";
 
 		const items = this.options.map(option => subrender(option, false, true)).filter(Boolean);
 		let body = items.map(item => item.html).join("");
 		body = body.replace(/(^(<li><hr><\/li>)+|(<li><hr><\/li>)+$)/g, "");
 		const actionable = items.some(item => item.actionable);
 		const scripts = (actionable ? menuScript : "") + (firstRender.scripts || "");
-		if (isModal && settings.has("vertical") && actionable)
+		if (isModal && vertical && actionable)
 			return `<nav><menu><li style="width:3rem"><div><i class="fa-light fa-bars"></i></div><menu>${body}</menu></li></menu></nav>${scripts}`;
 		if (!actionable || isModal)
 			return `<nav><menu>${body}</menu></nav>${scripts}`;
-		const vertical = settings.has("vertical");
 		return `<nav class="stwMenusNav${vertical ? " stwVerticalMenu" : ""}" data-stw-menu="${vertical ? "vertical" : "horizontal"}"><menu><li class="stwMenuRoot"><div><button type="button" aria-label="Menu" aria-expanded="false" onclick="stwToggleMenu(event)"><i class="fa-light fa-bars" aria-hidden="true"></i></button></div><menu class="stwMenuItems">${body}</menu></li></menu></nav>${scripts}`;
 
 		function subrender(option, iteration = false, inherited = false) {
@@ -80,7 +80,7 @@ class STWMenus extends STWContent {
 
 			const name = WBPL(localizedValue(option?.name, session) || element?.localize(session, "name") || href || "-", placeholders);
 
-			if (name === "-" && (settings.has("vertical") || isModal))
+			if (name === "-" && (vertical || isModal))
 				return { html: "<li><hr></li>", actionable: false };
 			if (name === "-")
 				return {
@@ -95,7 +95,7 @@ class STWMenus extends STWContent {
 			}
 			const children = (option.options || []).map(child => subrender(child, true, visible)).filter(Boolean);
 			if (children.some(child => child.actionable)) {
-				const arrow = iteration || settings.has("vertical") ? "right" : "down";
+				const arrow = iteration || vertical ? "right" : "down";
 				return { html: `<li><div role="button" tabindex="0" aria-expanded="false" onclick="stwToggleMenu(event)" onkeydown="stwToggleMenu(event)">${name} <i class="fa-light fa-angle-${arrow}"${iteration ? "" : " data-stw-menu-arrow"}></i></div><menu>${children.map(child => child.html).join("")}</menu></li>`, actionable: true };
 			}
 			if (href)

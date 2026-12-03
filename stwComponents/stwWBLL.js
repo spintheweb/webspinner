@@ -418,7 +418,7 @@ class TextAreaSymbol extends FormSymbol {
 	constructor(args, tagName = "textarea", runtime) {
 		super(args, tagName, runtime, true);
 		const format = this.args[0];
-		if (!["", "textarea", "wysiwyg", "javascript", "html", "css", "json"].includes(format))
+		if (!["", "text", "textarea", "wysiwyg", "javascript", "html", "css", "json", "wbll", "sql"].includes(format))
 			throw new EditorFormatError(`Unsupported multiline input format: ${format}`);
 		if (format && format !== "textarea")
 			this.attrs.set("data-stw-editor", format);

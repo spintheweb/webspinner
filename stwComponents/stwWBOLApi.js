@@ -61,7 +61,7 @@ import { STWArea } from "../stwElements/stwArea.js";
 import { STWPage } from "../stwElements/stwPage.js";
 import { STWPortal } from "../stwElements/stwPortal.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
-import { STWConnectors, assertConnectorId } from "./stwConnectors.js";
+import { STWConnectors, assertConnectorId, connectorLanguages } from "./stwConnectors.js";
 import { STWSecurity } from "./stwSecurity.js";
 import { envGet, readBooleanSetting } from "./stwConfig.js";
 import { canDevelopElement, isDeployed, isProtectedWebbaselet, webbaseletKind } from "./stwWebbaselets.js";
@@ -1365,13 +1365,13 @@ async function handleWbolAdminApi(request, session, segments) {
 		if (connectorNames) {
 			const configurations = await STWConnectors.getConfigurations();
 			const choices = [
-				{ id: "json", name: "json" },
-				{ id: "node", name: "node" },
-				{ id: "wbol", name: "wbol" },
-				...configurations.map(({ id, name }) => ({ id, name }))
+				{ id: "json", name: "json", language: "text" },
+				{ id: "node", name: "node", language: "text" },
+				{ id: "wbol", name: "wbol", language: "text" },
+				...configurations.map(({ id, name, language }) => ({ id, name, language }))
 			];
 			if (readBooleanSetting("ALLOW_AI")) {
-				choices.push({ id: "assistant", name: "assistant" });
+				choices.push({ id: "assistant", name: "assistant", language: "text" });
 			}
 			return jsonResponse(choices);
 		}
@@ -1671,6 +1671,11 @@ function validateConnector(value) {
 	const type = requireNonEmptyString(value.type, "type");
 	if (!connectorTypes.has(type)) throw new AdminApiError(400, `Unsupported connector type: ${type}`);
 	const result = { id, name, type };
+	const language = value.language === void 0 ? "text" : requireNonEmptyString(value.language, "language");
+	if (!connectorLanguages.has(language)) {
+		throw new AdminApiError(400, `Unsupported connector language: ${language}`);
+	}
+	result.language = language;
 	for (const key of ["host", "user", "password", "passwordEnv", "database", "contentType", "from"]) {
 		if (value[key] !== void 0) result[key] = requireString(value[key], key);
 	}
@@ -1729,14 +1734,18 @@ function validateConnector(value) {
 	return result;
 }
 function validateConnectorFields(value) {
-	const allowed = new Set(["id", "name", "type", "host", "user", "password", "passwordEnv", "database", "contentType", "port", "secure", "from", "windowsAuth", "odbcDriver"]);
+	const allowed = new Set(["id", "name", "type", "language", "host", "user", "password", "passwordEnv", "database", "contentType", "port", "secure", "from", "windowsAuth", "odbcDriver"]);
 	for (const key of Object.keys(value)) {
 		if (!allowed.has(key)) throw new AdminApiError(400, `Unsupported connector field: ${key}`);
 	}
 }
 function redactConnector(configuration) {
 	const { password, ...safe } = configuration;
-	return { ...safe, hasPassword: typeof password === "string" && password.length > 0 || typeof configuration.passwordEnv === "string" };
+	return {
+		...safe,
+		language: configuration.language ?? "text",
+		hasPassword: typeof password === "string" && password.length > 0 || typeof configuration.passwordEnv === "string"
+	};
 }
 async function readAdminJson(request) {
 	const text = await request.text();

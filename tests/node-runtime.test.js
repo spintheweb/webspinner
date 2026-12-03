@@ -43,7 +43,7 @@ import { STWChart } from "../stwContents/stwChart.js";
 import { STWBPMN } from "../stwContents/stwBPMN.js";
 import { STWShortcut } from "../stwContents/stwShortcut.js";
 import { STWAPI } from "../stwContents/stwAPI.js";
-import { STWScript, STWStyle } from "../stwContents/stwClientScript.js";
+import { STWScript, STWStyle } from "../stwContents/stwScript.js";
 import { STWText } from "../stwContents/stwText.js";
 import { STWTree } from "../stwContents/stwTree.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
@@ -250,7 +250,7 @@ test("API content returns connector resources over HTTP without a WebSocket", as
 	const portal = STWPortal.instance;
 	const previousFind = portal.find;
 	const hadOwnFind = Object.hasOwn(portal, "find");
-	const api = new STWAPI({ uuid: "api-test", subtype: "Api", connector: "json" });
+	const api = new STWAPI({ uuid: "api-test", subtype: "Api", section: "main", connector: "json" });
 	const shortcut = new STWShortcut({ uuid: "api-shortcut-test", subtype: "Shortcut", ref: api.uuid });
 	api.visibility.set("guest", true);
 	shortcut.visibility.set("guest", true);
@@ -395,7 +395,54 @@ test("API content and shortcuts enforce visibility before connector execution", 
 	}
 });
 
-test("WebSocket page and content refreshes do not execute API content or shortcuts", async () => {
+test("sectioned API content displays escaped response text without changing its HTTP resource", async () => {
+	const api = new STWAPI({
+		uuid: "api-page-text", subtype: "Api", section: "main", connector: "json",
+		layout: { en: "\\s('caption=\"Response\"')" }
+	});
+	api.visibility.set("guest", true);
+	const session = new STWSession("api-page-text-session", {}, STWPortal.instance);
+	const request = new Request("http://localhost/api-page-text");
+	for (const [mime, text, encoding] of [
+		["application/json", "{\n  \"value\": \"<&>\"\n}", "utf8"],
+		["text/html", "<script>alert(1)</script><b>Text & more</b>", "utf8"],
+		["text/csv", "name,value\none,2\n", "utf8"],
+		["application/xml", "<root>Text &amp; more</root>", "base64"]
+	]) {
+		api.query = JSON.stringify({
+			mime, content: encoding === "base64" ? Buffer.from(text).toString("base64") : text, encoding
+		});
+		const result = await (await api.serve(request, session)).json();
+		assert.equal(result.method, "PUT");
+		assert.equal(result.section, "main");
+		assert.equal(result.error, false);
+		assert.match(result.body, /<h1>Response<\/h1>/);
+		const document = new DOMParser().parseFromString(result.body, "text/html");
+		assert.equal(document.getElementsByTagName("pre")[0].textContent, text);
+		assert.equal(document.getElementsByTagName("script").length, 0);
+		const resource = await api.serveResource(request, session);
+		assert.equal(resource.headers.get("content-type").split(";")[0], mime);
+		assert.equal(await resource.text(), text);
+	}
+	api.query = "[]";
+	const empty = await (await api.serve(request, session)).json();
+	assert.equal(empty.error, false);
+	assert.equal(empty.body, "");
+	const consoleError = console.error;
+	const errors = [];
+	try {
+		console.error = (...args) => errors.push(args);
+		api.query = JSON.stringify({ mime: "text/plain", content: 42 });
+		const failed = await (await api.serve(request, session)).json();
+		assert.equal(failed.error, true);
+		assert.equal(failed.method, "DELETE");
+		assert.equal(errors.length, 1);
+	} finally {
+		console.error = consoleError;
+	}
+});
+
+test("WebSocket refreshes render only sectioned API content and shortcuts", async () => {
 	const portal = STWPortal.instance;
 	const previousFind = portal.find;
 	const hadOwnFind = Object.hasOwn(portal, "find");
@@ -424,6 +471,28 @@ test("WebSocket page and content refreshes do not execute API content or shortcu
 			{ method: "DELETE", id: api.uuid }, { method: "DELETE", id: shortcut.uuid },
 			{ method: "DELETE", id: api.uuid }, { method: "DELETE", id: shortcut.uuid }
 		]);
+		api.section = "main";
+		api.visibility.set("guest", true);
+		shortcut.section = "footer";
+		shortcut.visibility.set("guest", true);
+		STWConnectors.command = async () => {
+			calls++;
+			return { fields: ["mime", "content"], rows: [{ mime: "text/html", content: "<b>Literal</b>" }] };
+		};
+		messages.length = 0;
+		await handlers.get("message")(Buffer.from(JSON.stringify({ method: "PATCH", resource: "/page", options: {}, search: {} })));
+		assert.equal(calls, 2);
+		assert.deepEqual(messages.map(({ method, section, error }) => ({ method, section, error })), [
+			{ method: "PUT", section: "main", error: false },
+			{ method: "PUT", section: "footer", error: false }
+		]);
+		for (const message of messages)
+			assert.match(message.body, /<pre>&lt;b&gt;Literal&lt;\/b&gt;<\/pre>/);
+		api.visibility.set("guest", false);
+		messages.length = 0;
+		await handlers.get("message")(Buffer.from(JSON.stringify({ method: "PATCH", resource: "/page", options: {}, search: {} })));
+		assert.equal(calls, 2);
+		assert.ok(messages.every(message => message.method === "DELETE"));
 	} finally {
 		session.sockets.delete("api-socket");
 		handlers.get("close")();
@@ -1039,7 +1108,7 @@ test("WBLL multiline inputs select supported editor formats", async () => {
 		assert.match(html, /<textarea[^>]*name="body"[^>]*>&lt;tag&gt;&amp; text<\/textarea>/);
 		assert.doesNotMatch(html, /data-stw-editor/);
 	}
-	for (const format of ["wysiwyg", "javascript", "html", "css"])
+	for (const format of ["text", "wysiwyg", "javascript", "html", "css", "json", "wbll", "sql"])
 		assert.match(await render(format), new RegExp(`data-stw-editor="${format}"`));
 	await assert.rejects(render("python"), /Unsupported multiline input format: python/);
 });
@@ -1111,6 +1180,38 @@ test("WBLL scripts render per table data row and in settings-driven contents", a
 		layout: { en: `j('globalThis.tabs = true;')` }
 	});
 	assert.match(await tabs.render(new Request("http://localhost/"), session, { fields: [], rows: [] }), /<script>globalThis\.tabs = true;<\/script>/);
+});
+
+test("tabs check closable settings only on WBLL child layouts", async () => {
+	const text = new STWText({
+		uuid: "tabs-plain-text", subtype: "Text", name: { en: "Text" }, layout: { en: "Text body" }
+	});
+	const table = new STWTable({
+		uuid: "tabs-closable-table", subtype: "Table", name: { en: "Table" }, layout: { en: `\\s('closable')` }
+	});
+	text.isVisible = () => 1;
+	table.isVisible = () => 1;
+	STWIndex.set(text.uuid, text);
+	STWIndex.set(table.uuid, table);
+	const tabs = new STWTabs({
+		uuid: "tabs-raw-and-wbll-layouts",
+		subtype: "Tabs",
+		options: [{ ref: text.uuid }, { ref: table.uuid }],
+		layout: { en: "" }
+	});
+	const session = {
+		placeholders: new Map([["@@stwlanguage", "en"]]),
+		portal: { find: (_session, ref) => STWIndex.get(ref) }
+	};
+	try {
+		const html = await tabs.render(new Request("http://localhost/"), session, { fields: [] });
+		assert.match(html, new RegExp(`data-ref="${text.uuid}"`));
+		assert.match(html, new RegExp(`data-ref="${table.uuid}"[^>]*><span class="stwTabLabel">Table</span><i class="fa-light fa-xmark">`));
+		assert.equal((html.match(/<i class="fa-light fa-xmark"><\/i>/g) || []).length, 1);
+	} finally {
+		STWIndex.delete(text.uuid);
+		STWIndex.delete(table.uuid);
+	}
 });
 
 test("accordion option names expand session and first-record placeholders", async () => {
@@ -1258,10 +1359,29 @@ test("menus hide non-clickable groups without visible options while preserving s
 	assert.match(html, /<a href="\/fallback">Link fallback<\/a>/);
 	assert.match(html, /data-stw-menu-spacer><\/li>.*Visible group.*Visible link/);
 
-	menu.layout = new Map([["en", new STWLayout("\\s('vertical')")]]);
+	menu.layout = new Map([["en", new STWLayout("\\s('mode=\"vertical\"')")]]);
 	menu.options = menu.options.slice(0, 2);
 	const emptyVertical = await menu.render(new Request("http://localhost/"), session);
 	assert.doesNotMatch(emptyVertical, /fa-bars|Empty|Hidden children/);
+});
+
+test("menus honor the explicit vertical mode setting", async () => {
+	const menu = new STWMenus({
+		uuid: "vertical-mode-menu", subtype: "Menus",
+		options: [{
+			name: { en: "Group" },
+			options: [{ name: { en: "Home" }, ref: "/home" }]
+		}, { name: { en: "-" } }, { name: { en: "Other" }, ref: "/other" }]
+	});
+	menu.layout = new Map([["en", new STWLayout("\\s('caption=\"Menus\" mode=\"vertical\"')")]]);
+	const session = {
+		roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]),
+		portal: { find: () => undefined }
+	};
+	const html = await menu.render(new Request("http://localhost/"), session);
+	assert.match(html, /class="stwMenusNav stwVerticalMenu" data-stw-menu="vertical"/);
+	assert.match(html, /fa-angle-right" data-stw-menu-arrow/);
+	assert.match(html, /<li><hr><\/li>/);
 });
 
 test("modal menus render empty and dash options as separators, including through shortcuts", async () => {
@@ -1455,6 +1575,7 @@ test("Ace multiline editors synchronize their textarea and form reset", async ()
 		constructor() {
 			super();
 			this.dataset = { stwEditor: "html" };
+			this.tagName = "TEXTAREA";
 			this.value = "original";
 			this.style = {};
 			this.isConnected = true;
@@ -1466,6 +1587,7 @@ test("Ace multiline editors synchronize their textarea and form reset", async ()
 	let change;
 	let value;
 	let mode;
+	let wrapMode;
 	let destroyed = false;
 	const themes = [];
 	const listeners = new Set();
@@ -1477,6 +1599,7 @@ test("Ace multiline editors synchronize their textarea and form reset", async ()
 	const editor = {
 		session: {
 			setMode: next => { mode = next; },
+			setUseWrapMode: enabled => { wrapMode = enabled; },
 			on: (_event, handler) => { change = handler; }
 		},
 		setValue(next) { value = next; change?.(); },
@@ -1489,6 +1612,7 @@ test("Ace multiline editors synchronize their textarea and form reset", async ()
 	};
 	const window = {
 		addEventListener() {}, ace: { edit: () => editor },
+		stwStudioWBLLMode: () => "wbll-mode",
 		matchMedia: query => {
 			assert.equal(query, "(prefers-color-scheme: dark)");
 			return colorScheme;
@@ -1507,7 +1631,14 @@ test("Ace multiline editors synchronize their textarea and form reset", async ()
 	context._stwInitializeEditor(textarea);
 	const dispose = await runInNewContext("_stwEditors.get(textarea)", context);
 	assert.equal(mode, "ace/mode/html");
+	assert.equal(wrapMode, true);
 	assert.equal(value, "original");
+	await window.stwSetEditorLanguage(textarea, "sql");
+	assert.equal(mode, "ace/mode/sql");
+	assert.equal(textarea.dataset.stwEditor, "sql");
+	await window.stwSetEditorLanguage(textarea, "wbll");
+	assert.equal(mode, "wbll-mode");
+	assert.equal(textarea.dataset.stwEditor, "wbll");
 	assert.deepEqual(themes, ["ace/theme/tomorrow_night"]);
 	colorScheme.matches = false;
 	listeners.forEach(listener => listener());
@@ -6169,7 +6300,7 @@ test("Node connector runs WBPL-expanded queries and actions and reports failures
 			query: 'const value = "@value"; console.log(JSON.stringify({ mime: "text/plain", content: value }))'
 		});
 		api.visibility.set("guest", true);
-		const response = await api.serve(null, { ...session, roles: ["guest"], portal: STWPortal.instance });
+		const response = await api.serveResource(null, { ...session, roles: ["guest"], portal: STWPortal.instance });
 		assert.equal(await response.text(), "hello");
 		const action = await STWConnectors.executeAction(session, "node",
 			'const value = "@value"; console.log(JSON.stringify({ value }))', "POST");
@@ -6284,13 +6415,17 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 			id: "sample",
 			name: "Sample API",
 			type: "api",
+			language: "text",
 			host: "https://api.example.test",
 			hasPassword: true
 		}]);
 		const names = await handleWbolApi(new Request("http://localhost/wbol/connectors/names"), { roles: ["developer"] });
 		assert.equal(names.status, 200);
 		assert.deepEqual((await names.json()).filter((item) => item.id !== "assistant"), [
-			{ id: "json", name: "json" }, { id: "node", name: "node" }, { id: "wbol", name: "wbol" }, { id: "sample", name: "Sample API" }
+			{ id: "json", name: "json", language: "text" },
+			{ id: "node", name: "node", language: "text" },
+			{ id: "wbol", name: "wbol", language: "text" },
+			{ id: "sample", name: "Sample API", language: "text" }
 		]);
 		assert.equal((await handleWbolApi(new Request("http://localhost/wbol/connectors/names"), { roles: ["guest"] })).status, 403);
 		const lead = { roles: ["leaddeveloper"] };
@@ -6299,9 +6434,12 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 			method, headers: { "Content-Type": "application/json" },
 			...(body === undefined ? {} : { body: JSON.stringify(body) })
 		}), lead);
-		const created = await update("POST", "", { id: "extra", type: "api", host: "https://example.test" });
+		const created = await update("POST", "", { id: "extra", type: "api", host: "https://example.test", language: "wbll" });
 		assert.equal(created.status, 201);
-		assert.equal((await created.json()).name, "extra");
+		const createdConnector = await created.json();
+		assert.equal(createdConnector.name, "extra");
+		assert.equal(createdConnector.language, "wbll");
+		assert.equal((await update("PATCH", "/extra", { language: "not-a-language" })).status, 400);
 		assert.equal((await update("POST", "", { id: "extra", name: "Other", type: "api", host: "https://example.test" })).status, 409);
 		for (const id of ["json", "node", "wbol", "assistant", "names", "reconnect"]) {
 			assert.equal((await update("POST", "", { id, type: "api", host: "https://example.test" })).status, 400);
@@ -6311,7 +6449,8 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 		assert.equal(STWConnectors.connectors.get("extra").name, "Renamed connector");
 		assert.equal(STWConnectors.connectors.has("Renamed connector"), false);
 		const renamedChoices = await handleWbolApi(new Request("http://localhost/wbol/connectors/names"), { roles: ["developer"] });
-		assert.ok((await renamedChoices.json()).some(({ id, name }) => id === "extra" && name === "Renamed connector"));
+		assert.ok((await renamedChoices.json()).some(({ id, name, language }) =>
+			id === "extra" && name === "Renamed connector" && language === "wbll"));
 		assert.equal((await update("POST", "", { id: "another", name: "Renamed connector", type: "api", host: "https://example.test" })).status, 201);
 		assert.equal((await update("DELETE", "/another")).status, 204);
 		const referencingContent = new STWText({ uuid: "connector-id-reference-test", connector: "extra" });

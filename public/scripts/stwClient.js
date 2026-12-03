@@ -652,7 +652,22 @@ window.stwLoadAce = function stwLoadAce() {
 	});
 };
 
+window.stwSetEditorLanguage = async function stwSetEditorLanguage(textarea, language) {
+	if (!textarea || textarea.tagName !== "TEXTAREA") throw new TypeError("An editor textarea is required");
+	if (!_stwEditors.has(textarea)) _stwInitializeEditor(textarea);
+	const initializing = _stwEditors.get(textarea);
+	if (initializing) await initializing;
+	const editor = _stwEditorInstances.get(textarea);
+	if (!editor) throw new Error("The code editor is not available");
+	textarea.dataset.stwEditor = language;
+	const mode = language === "wbll" && typeof window.stwStudioWBLLMode === "function"
+		? window.stwStudioWBLLMode()
+		: `ace/mode/${language === "wbll" ? "text" : language}`;
+	editor.session.setMode(mode);
+};
+
 const _stwEditors = new WeakMap();
+const _stwEditorInstances = new WeakMap();
 let _stwEditorRemovalObserver;
 
 function _stwObserveEditorRemoval() {
@@ -735,11 +750,13 @@ function _stwInitializeEditor(textarea) {
 		host.className = "stwCodeeditor";
 		textarea.insertAdjacentElement("afterend", host);
 		const editor = window.ace.edit(host);
+		_stwEditorInstances.set(textarea, editor);
 		const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
 		const updateTheme = () => editor.setTheme(`ace/theme/${colorScheme.matches ? "tomorrow_night" : "textmate"}`);
 		updateTheme();
 		colorScheme.addEventListener("change", updateTheme);
-		editor.session.setMode(`ace/mode/${format}`);
+		editor.session.setMode(`ace/mode/${format === "wbll" ? "text" : format}`);
+		editor.session.setUseWrapMode(true);
 		editor.setValue(textarea.value, -1);
 		editor.session.on("change", () => {
 			const value = editor.getValue();
@@ -760,6 +777,7 @@ function _stwInitializeEditor(textarea) {
 		const resizeObserver = new ResizeObserver(() => editor.resize());
 		resizeObserver.observe(host);
 		return () => {
+			_stwEditorInstances.delete(textarea);
 			unwatch();
 			unreset();
 			resizeObserver.disconnect();

@@ -107,7 +107,7 @@ function handleWebSocket(request, socket, session, stwSessions) {
 				finalData.push({ method: "DELETE", id: resource });
 			} else {
 				const content = found;
-				if (resolveAPIContent(content)) {
+				if (resolveAPIContent(content) && !content.section) {
 					finalData.push({ method: "DELETE", id: content.uuid });
 					continue;
 				}

@@ -770,6 +770,7 @@ function _stwStudioWBLLMode() {
 	stwStudioWBLLMode = new WBLLMode();
 	return stwStudioWBLLMode;
 }
+window.stwStudioWBLLMode = _stwStudioWBLLMode;
 
 function _stwStudioAceCompletionParent(editor, parent) {
 	if (!editor.completer) return;
@@ -778,9 +779,10 @@ function _stwStudioAceCompletionParent(editor, parent) {
 }
 
 function _stwStudioSetupWBLL(textarea, editor) {
-	if (textarea.name !== "layout") return;
+	const command = textarea.name === "query" && textarea.dataset.stwEditor === "wbll";
+	if (textarea.name !== "layout" && !command) return;
 	const type = textarea.form?.querySelector('select[name="type"]');
-	if (!type) return;
+	if (!type && !command) return;
 	const completer = {
 		getCompletions(current, session, position, prefix, callback) {
 			const previous = position.row ? session.getState(position.row - 1) : "start";
@@ -803,7 +805,7 @@ function _stwStudioSetupWBLL(textarea, editor) {
 	};
 	let languageToolsLoaded = false;
 	const update = () => {
-		const wbll = !["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"].includes(type.value);
+		const wbll = command || !["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"].includes(type.value);
 		editor.session.setMode(wbll ? _stwStudioWBLLMode() : "ace/mode/javascript");
 		if (!wbll) {
 			if (languageToolsLoaded) editor.setOption("enableBasicAutocompletion", false);
@@ -822,7 +824,7 @@ function _stwStudioSetupWBLL(textarea, editor) {
 			window.alert(`Could not load WBLL completion: ${error.message}`);
 		});
 	};
-	type.addEventListener("change", update);
+	type?.addEventListener("change", update);
 	update();
 }
 
@@ -1509,6 +1511,8 @@ function _stwStudioOptionEditorInit(token) {
 
 function _stwStudioPrepareEditors() {
 	for (const dialog of document.querySelectorAll("dialog[data-stw-editor]")) {
+		_stwStudioPrepareContentProperties(dialog);
+		_stwStudioPrepareCommandLanguage(dialog);
 		const editor = dialog.querySelector('article[id="c2wTDvvpusYceXR3MtZdGZQ"]');
 		if (!editor || editor.dataset.stwEditorReady) continue;
 		const header = editor.querySelector(":scope > header");
@@ -1559,6 +1563,56 @@ function _stwStudioPrepareEditors() {
 		header.remove();
 		editor.dataset.stwEditorReady = "true";
 	}
+}
+
+function _stwStudioPrepareContentProperties(dialog) {
+	const type = dialog.querySelector('article[id="c2jRaNVKsjvqdp0ojbtcsUv"] select[name="type"]');
+	if (!type || type.dataset.stwPropertiesReady) return;
+	type.dataset.stwPropertiesReady = "true";
+	const form = type.form;
+	const update = () => {
+		const source = ["Script", "Clientside", "Style"].includes(type.value);
+		const shortcutOrError = ["Shortcut", "Error"].includes(type.value);
+		const rows = new Set();
+		for (const name of ["connector", "params", "query", "layout"]) {
+			const field = form.elements.namedItem(name);
+			const label = field.closest("label");
+			label.hidden = shortcutOrError || (name === "layout" ? type.value === "Api" : source);
+			if (name === "layout") {
+				const text = [...label.childNodes].find(node => node.nodeType === Node.TEXT_NODE);
+				text.textContent = source ? "Source" : "Layout";
+			}
+			const row = label.closest(".stwLine");
+			if (row) rows.add(row);
+		}
+		for (const row of rows)
+			row.hidden = [...row.querySelectorAll("label")].every(label => label.hidden);
+		if (!source && !shortcutOrError) _stwStudioPrepareCommandLanguage(dialog);
+	};
+	type.addEventListener("change", update);
+	update();
+}
+
+function _stwStudioPrepareCommandLanguage(dialog) {
+	const connector = dialog.querySelector('select[name="connector"]');
+	const command = dialog.querySelector('textarea[name="query"]');
+	if (!connector || !command || connector.closest("label").hidden || connector.dataset.stwCommandLanguageReady) return;
+	connector.dataset.stwCommandLanguageReady = "true";
+	let generation = 0;
+	const update = async () => {
+		const current = ++generation;
+		const selected = connector.value;
+		try {
+			const choices = await _stwStudioFetch("/wbol/connectors/names");
+			if (current !== generation || !command.isConnected || connector.value !== selected) return;
+			const language = choices.find(item => item.id === selected)?.language || "text";
+			await window.stwSetEditorLanguage(command, language);
+		} catch (error) {
+			_stwStudioReportError(error);
+		}
+	};
+	connector.addEventListener("change", update);
+	update();
 }
 
 async function _stwStudioVisibilityInit() {
@@ -2538,6 +2592,11 @@ dialog.stwStudioAceFullscreen > .stwCodeeditor {
 	margin: 0;
 }
 
+.stwStudioEditorForm label[hidden],
+.stwStudioEditorForm .stwLine[hidden] {
+	display: none !important;
+}
+
 .stwStudioPage {
 	.stwStudioEditorActions {
 		display: inline-flex;
@@ -3050,9 +3109,9 @@ t(' ')\a('role="status"')]]></text>
 h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')\tl('Slug')e(';slug;@@slug')\n
 l('Type')D('type;@@type;wbol;/content-types') \tl('Section')e(';section;@@section')\tl('Sequence')e(';sequence;@@sequence')\n
 l('Connector')d('connector;@@connector;wbol;/connectors/names')\tl('Parameters')e(';params;@@params')\n
-l('Command')m('javascript;query;@@query')\n
+l('Command')m('text;query;@@query')\n
 l('Layout')m('javascript;layout;@@layout')\n('style="display:flex;flex-basis:100%;justify-content:space-between;" ')
-b(';stwupdate;wbol;/@@uuid')t('Save')]]></text>
+b(';stwupdate;wbol;/@@uuid')t('Save')j('_stwStudioPrepareEditors()')]]></text>
 					</layout>
 				</content><content uuid="c5p40ZViRTkdkK17cIEfZkm" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwStudioOptions">
 					<name>
@@ -3127,20 +3186,21 @@ fa('/stws/edit/connector')p('connector;@@id')f\a('onclick="_stwStudioOpenSetting
 					<query connector="wbol" parameters="/connectors"><![CDATA[(
 						$selected := "@connector";
 						$filter($, function($item) { $item.id = $selected }).{
-							"id": id, "name": name, "host": host ? host : "", "user": user ? user : "",
+							"id": id, "name": name, "language": language ? language : "text",
+							"host": host ? host : "", "user": user ? user : "",
 							"database": database ? database : "", "contentType": contentType ? contentType : "",
 							"from": from ? from : ""
 						}
 					)]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Edit connector"')h('id;@@id')l('Name')e(';name;@@name')\rl('Host')e(';host;@@host')\rl('User')e(';user;@@user')\rl('Database')e(';database;@@database')\rl('Content type')e(';contentType;@@contenttype')\rl('From')e(';from;@@from')\rb('.;stwupdate;wbol;/connectors/@@id')t('Save')b('.;stwdelete;wbol;/connectors/@@id')t('Delete')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="Edit connector"')h('id;@@id')l('Name')e(';name;@@name')\rl('Language')D('language;@@language;1;text;html;css;javascript;json;wbll;sql')\rl('Host')e(';host;@@host')\rl('User')e(';user;@@user')\rl('Database')e(';database;@@database')\rl('Content type')e(';contentType;@@contenttype')\rl('From')e(';from;@@from')\rb('.;stwupdate;wbol;/connectors/@@id')t('Save')b('.;stwdelete;wbol;/connectors/@@id')t('Delete')]]></text>
 					</layout>
 				</content><content uuid="c71NWK9R5GFesJODcw6kjls" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact">
 					<name>
 						<text xml:lang="en" slug="connector-new"><![CDATA[New connector]]></text>
 					</name>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="New connector"')l('ID')e(';id;')\a('required')\rl('Name')e(';name;')\rl('Type')D('type;api;1;api;mysql;postgres;mssql;mongodb;node;imap;smtp')\rl('Host')e(';host;')\rl('User')e(';user;')\rl('Database')e(';database;')\rl('Content type')e(';contentType;')\rl('From')e(';from;')\rl('Password environment variable')e(';passwordEnv;')\rl('Password')w('password')\rb('.;stwsubmit;wbol;/connectors')t('Create')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="New connector"')l('ID')e(';id;')\a('required')\rl('Name')e(';name;')\rl('Type')D('type;api;1;api;mysql;postgres;mssql;mongodb;node;imap;smtp')\rl('Language')D('language;text;1;text;html;css;javascript;json;wbll;sql')\rl('Host')e(';host;')\rl('User')e(';user;')\rl('Database')e(';database;')\rl('Content type')e(';contentType;')\rl('From')e(';from;')\rl('Password environment variable')e(';passwordEnv;')\rl('Password')w('password')\rb('.;stwsubmit;wbol;/connectors')t('Create')]]></text>
 					</layout>
 				</content><content uuid="c3pl7PUEW2xK77bnaqpjzfn" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
 					<name>

@@ -65,11 +65,11 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 			response = await serveFile(request, `./public${pathname}`);
 		else if (element?.type === "Page" || element?.type === "Area" || element?.type === "Portal")
 			response = await element.serve(request, session);
-		else if (typeof element?.serveResource === "function")
+		else if (!api && typeof element?.serveResource === "function")
 			response = await element.serveResource(request, session);
 		else if (api) {
 			try {
-				response = await api.serve(request, session, element === api ? undefined : element);
+				response = await api.serveResource(request, session, element === api ? undefined : element);
 			} catch (error) {
 				console.error(`API content ${api.uuid} failed:`, error);
 				response = secureResponse("API content failed", { status: 500 });
