@@ -110,6 +110,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 if ($ReplaceAll) {
@@ -145,9 +146,39 @@ function Add-ToMachinePath([string]$Dir) {
     Refresh-SessionPath
 }
 
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$Arguments = @(),
+        [switch]$Quiet,
+        [switch]$IgnoreExitCode
+    )
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        if ($Quiet) {
+            & $FilePath @Arguments 2>&1 | Out-Null
+        } else {
+            & $FilePath @Arguments 2>&1 | ForEach-Object {
+                if ($_ -is [System.Management.Automation.ErrorRecord]) {
+                    Write-Host $_.ToString()
+                } else {
+                    Write-Host $_
+                }
+            }
+        }
+        $script:LastNativeExitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $PrevEap
+    }
+    if (-not $IgnoreExitCode -and $script:LastNativeExitCode -ne 0) {
+        throw "$(Split-Path $FilePath -Leaf) failed with exit code $($script:LastNativeExitCode)."
+    }
+}
+
 function Protect-SecretFile([string]$Path) {
     if (-not (Test-Path $Path)) { return }
-    icacls $Path /inheritance:r /grant:r "Administrators:(F)" "SYSTEM:(F)" | Out-Null
+    Invoke-Native "icacls" @($Path, "/inheritance:r", "/grant:r", "Administrators:(F)", "SYSTEM:(F)") -Quiet
 }
 
 function New-RandomHex([int]$ByteCount = 32) {
@@ -262,9 +293,9 @@ $EnvXml$DepXml  <logpath>$([System.Security.SecurityElement]::Escape($LogDir))</
         if ($Existing.Status -ne "Stopped") {
             Stop-Service -Name $ServiceId -Force -ErrorAction SilentlyContinue
         }
-        & $SvcExe uninstall | Out-Null
+        Invoke-Native $SvcExe @("uninstall") -Quiet
     }
-    & $SvcExe install | Out-Null
+    Invoke-Native $SvcExe @("install") -Quiet
     if ($StartNow) {
         Start-Service -Name $ServiceId
     }
@@ -306,7 +337,7 @@ public static class Program {
 }
 "@
     Add-Type -TypeDefinition $Source -OutputAssembly $LauncherExe -OutputType ConsoleApplication
-    icacls $LauncherExe /inheritance:r /grant:r "Administrators:(F)" "SYSTEM:(F)" "Users:(RX)" | Out-Null
+    Invoke-Native "icacls" @($LauncherExe, "/inheritance:r", "/grant:r", "Administrators:(F)", "SYSTEM:(F)", "Users:(RX)") -Quiet
     Write-Host "Provisioned restricted Node connector launcher at $LauncherExe"
     return $LauncherExe
 }
@@ -399,8 +430,7 @@ function Install-AiAssistant([string]$Model, [int]$AssistantPort) {
     if (-not $OllamaReady) { throw "Ollama is not responding on 127.0.0.1:11434." }
 
     Write-Host "Pulling Ollama model '$Model' (this may take a few minutes)..."
-    & $OllamaExe pull $Model
-    if ($LASTEXITCODE -ne 0) { throw "Failed to pull Ollama model '$Model'." }
+    Invoke-Native $OllamaExe @("pull", $Model)
 
     Fetch-AssistantFiles
 
@@ -477,12 +507,13 @@ function Install-MssqlServer([hashtable]$Opts) {
         Write-Host "Installing Microsoft SQL Server ($($Opts.Edition))..."
         if (Get-Command winget -ErrorAction SilentlyContinue) {
             $PkgId = if ($Opts.Edition -eq "Developer") { "Microsoft.SQLServer.2022.Developer" } else { "Microsoft.SQLServer.2022.Express" }
-            & winget install --id $PkgId --accept-source-agreements --accept-package-agreements --silent `
-                --override "/Q /IACCEPTSQLSERVERLICENSETERMS /ACTION=Install /FEATURES=SQL /INSTANCENAME=SQLEXPRESS /SECURITYMODE=SQL /SAPWD=`"$SaPass`" /TCPENABLED=1 /SQLSYSADMINACCOUNTS=`"BUILTIN\Administrators`""
-            if ($LASTEXITCODE -ne 0) { throw "SQL Server installation via winget failed (exit $LASTEXITCODE)." }
-            & winget install --id Microsoft.SqlCmd --accept-source-agreements --accept-package-agreements --silent | Out-Null
+            Invoke-Native "winget" @(
+                "install", "--id", $PkgId, "--accept-source-agreements", "--accept-package-agreements", "--silent",
+                "--override", "/Q /IACCEPTSQLSERVERLICENSETERMS /ACTION=Install /FEATURES=SQL /INSTANCENAME=SQLEXPRESS /SECURITYMODE=SQL /SAPWD=`"$SaPass`" /TCPENABLED=1 /SQLSYSADMINACCOUNTS=`"BUILTIN\Administrators`""
+            )
+            Invoke-Native "winget" @("install", "--id", "Microsoft.SqlCmd", "--accept-source-agreements", "--accept-package-agreements", "--silent") -Quiet
             if ($Opts.WindowsAuth) {
-                & winget install --id Microsoft.msodbcsql.18 --accept-source-agreements --accept-package-agreements --silent | Out-Null
+                Invoke-Native "winget" @("install", "--id", "Microsoft.msodbcsql.18", "--accept-source-agreements", "--accept-package-agreements", "--silent") -Quiet
             }
             Refresh-SessionPath
         } else {
@@ -502,8 +533,15 @@ function Install-MssqlServer([hashtable]$Opts) {
     if (-not $SqlCmd) { throw "sqlcmd.exe not found. Install Microsoft.SqlCmd and re-run." }
 
     # Verify connectivity and check for existing webspinner DB/login
-    $Check = & $SqlCmd -S $Instance -E -C -h -1 -W -Q "SET NOCOUNT ON; SELECT 1 FROM sys.databases WHERE name = 'webspinner' UNION SELECT 1 FROM sys.server_principals WHERE name = 'webspinner'" 2>$null
-    if ($LASTEXITCODE -ne 0) { throw "Could not connect to SQL Server instance $Instance." }
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $Check = & $SqlCmd -S $Instance -E -C -h -1 -W -Q "SET NOCOUNT ON; SELECT 1 FROM sys.databases WHERE name = 'webspinner' UNION SELECT 1 FROM sys.server_principals WHERE name = 'webspinner'" 2>$null
+        $CheckExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $PrevEap
+    }
+    if ($CheckExit -ne 0) { throw "Could not connect to SQL Server instance $Instance." }
     if (($Check -join "").Trim()) {
         throw "MSSQL login or database 'webspinner' already exists; resolve the conflict before installation."
     }
@@ -517,18 +555,15 @@ function Setup-MssqlDatabase([hashtable]$MssqlInfo, [string]$NodeBin) {
     $SqlCmd = $MssqlInfo.SqlCmd
 
     if ($MssqlInfo.WindowsAuth) {
-        & $SqlCmd -S $Instance -E -C -b -Q "CREATE DATABASE [webspinner];"
-        if ($LASTEXITCODE -ne 0) { throw "Failed to create SQL Server database 'webspinner'." }
+        Invoke-Native $SqlCmd @("-S", $Instance, "-E", "-C", "-b", "-Q", "CREATE DATABASE [webspinner];")
         $ConnectorJson = @{
             id = "mssql"; name = "mssql"; type = "mssql"
             host = $Instance; database = "webspinner"; windowsAuth = $true
         } | ConvertTo-Json -Compress
     } else {
         $DbPass = "Stw!" + (New-RandomHex 12) + "9a"
-        & $SqlCmd -S $Instance -E -C -b -Q "CREATE LOGIN [webspinner] WITH PASSWORD = N'$DbPass', CHECK_POLICY = OFF; CREATE DATABASE [webspinner];"
-        if ($LASTEXITCODE -ne 0) { throw "Failed to create SQL Server login/database 'webspinner'." }
-        & $SqlCmd -S $Instance -E -C -b -d webspinner -Q "CREATE USER [webspinner] FOR LOGIN [webspinner]; ALTER ROLE [db_owner] ADD MEMBER [webspinner];"
-        if ($LASTEXITCODE -ne 0) { throw "Failed to grant db_owner on 'webspinner'." }
+        Invoke-Native $SqlCmd @("-S", $Instance, "-E", "-C", "-b", "-Q", "CREATE LOGIN [webspinner] WITH PASSWORD = N'$DbPass', CHECK_POLICY = OFF; CREATE DATABASE [webspinner];")
+        Invoke-Native $SqlCmd @("-S", $Instance, "-E", "-C", "-b", "-d", "webspinner", "-Q", "CREATE USER [webspinner] FOR LOGIN [webspinner]; ALTER ROLE [db_owner] ADD MEMBER [webspinner];")
         $ConnectorJson = @{
             id = "mssql"; name = "mssql"; type = "mssql"
             host = $Instance; port = 1433; database = "webspinner"
@@ -539,53 +574,196 @@ function Setup-MssqlDatabase([hashtable]$MssqlInfo, [string]$NodeBin) {
     $ConnectorsFile = Join-Path $InstallDir ".data\connectors.json"
     $env:STW_CONNECTORS_FILE = $ConnectorsFile
     $env:STW_NEW_CONNECTOR = $ConnectorJson
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     try {
-        & $NodeBin --input-type=module -e 'import { readFileSync, writeFileSync } from "node:fs"; const p = process.env.STW_CONNECTORS_FILE; const list = JSON.parse(readFileSync(p, "utf8")); const entry = JSON.parse(process.env.STW_NEW_CONNECTOR); if (!Array.isArray(list) || list.some(c => c.id === entry.id)) throw new Error("Duplicate or invalid connector config"); list.push(entry); writeFileSync(p, JSON.stringify(list, null, 2) + "\n");'
+        $UpdateConnectorsJs = 'import { readFileSync, writeFileSync } from "node:fs"; const p = process.env.STW_CONNECTORS_FILE; const list = JSON.parse(readFileSync(p, "utf8")); const entry = JSON.parse(process.env.STW_NEW_CONNECTOR); if (!Array.isArray(list) || list.some(c => c.id === entry.id)) throw new Error("Duplicate or invalid connector config"); list.push(entry); writeFileSync(p, JSON.stringify(list, null, 2) + "\n");'
+        $UpdateConnectorsJs | & $NodeBin --input-type=module 2>&1 | ForEach-Object { Write-Host $_ }
         if ($LASTEXITCODE -ne 0) { throw "Failed to register mssql connector." }
     } finally {
+        $ErrorActionPreference = $PrevEap
         Remove-Item Env:STW_CONNECTORS_FILE, Env:STW_NEW_CONNECTOR -ErrorAction SilentlyContinue
     }
     Protect-SecretFile $ConnectorsFile
 }
 
-function Install-CaddyProxy([string]$HostName, [int]$Port, [int]$MaxUploadMb) {
-    $CaddyDir = Join-Path $InstallDir "caddy"
-    New-Item -ItemType Directory -Path $CaddyDir -Force | Out-Null
-    $CaddyExe = Join-Path $CaddyDir "caddy.exe"
-    if (-not (Test-Path $CaddyExe)) {
-        Write-Host "Downloading Caddy reverse proxy for Windows..."
-        $CaddyArch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
-        $CaddyZip = Join-Path ([System.IO.Path]::GetTempPath()) "caddy.zip"
-        Invoke-WebRequest -Uri "https://caddyserver.com/api/download?os=windows&arch=$CaddyArch" -OutFile $CaddyExe -UseBasicParsing
+function Install-IisProxy {
+    param(
+        [string]$HostName,
+        [int]$Port,
+        [int]$MaxUploadMb,
+        [switch]$UseLetsEncrypt,
+        [string]$AcmeEmail = ""
+    )
+
+    Write-Host "Enabling IIS and WebSockets..."
+    if (Get-Command Install-WindowsFeature -ErrorAction SilentlyContinue) {
+        $Feat = Install-WindowsFeature -Name Web-Server, Web-WebSockets, Web-Mgmt-Tools
+        if (-not $Feat.Success) { throw "Failed to install IIS Windows features." }
+    } else {
+        Enable-WindowsOptionalFeature -Online -FeatureName IIS-WebServerRole, IIS-WebServer, IIS-WebSockets, IIS-ManagementConsole -All -NoRestart | Out-Null
     }
-    $Caddyfile = Join-Path $CaddyDir "Caddyfile"
-    $CaddyContent = @"
-$HostName {
-    request_body {
-        max_size ${MaxUploadMb}MB
+
+    $RewriteDll = Join-Path $env:SystemRoot "System32\inetsrv\rewrite.dll"
+    if (-not (Test-Path $RewriteDll)) {
+        Write-Host "Installing IIS URL Rewrite 2.1..."
+        $RewriteMsi = Join-Path ([System.IO.Path]::GetTempPath()) "rewrite_amd64_en-US.msi"
+        Invoke-WebRequest -Uri "https://download.microsoft.com/download/1/2/8/128E2E22-C1B9-44A4-BE2A-5859ED1D4592/rewrite_amd64_en-US.msi" -OutFile $RewriteMsi -UseBasicParsing
+        $Proc = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", "`"$RewriteMsi`"", "/qn", "/norestart" -Wait -PassThru
+        Remove-Item $RewriteMsi -Force -ErrorAction SilentlyContinue
+        if ($Proc.ExitCode -ne 0 -and $Proc.ExitCode -ne 3010) {
+            throw "IIS URL Rewrite installation failed with exit code $($Proc.ExitCode)"
+        }
     }
-    header {
-        X-Content-Type-Options nosniff
-        X-Frame-Options SAMEORIGIN
-        Referrer-Policy no-referrer-when-downgrade
-        -X-Powered-By
+
+    $ArrDll = Join-Path $env:ProgramFiles "IIS\Application Request Routing\requestRouter.dll"
+    if (-not (Test-Path $ArrDll)) {
+        Write-Host "Installing IIS Application Request Routing (ARR) 3.0..."
+        $ArrMsi = Join-Path ([System.IO.Path]::GetTempPath()) "requestRouter_amd64.msi"
+        Invoke-WebRequest -Uri "https://download.microsoft.com/download/E/9/8/E9849D6A-020E-47E4-9FD0-A023E99B54EB/requestRouter_amd64.msi" -OutFile $ArrMsi -UseBasicParsing
+        $Proc = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", "`"$ArrMsi`"", "/qn", "/norestart" -Wait -PassThru
+        Remove-Item $ArrMsi -Force -ErrorAction SilentlyContinue
+        if ($Proc.ExitCode -ne 0 -and $Proc.ExitCode -ne 3010) {
+            throw "IIS ARR installation failed with exit code $($Proc.ExitCode)"
+        }
     }
-    reverse_proxy 127.0.0.1:$Port
-}
+
+    Import-Module WebAdministration
+    Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/proxy' -Name 'enabled' -Value 'True'
+    Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/proxy' -Name 'preserveHostHeader' -Value 'True'
+
+    foreach ($VarName in @("HTTP_X_FORWARDED_PROTO", "HTTP_X_FORWARDED_HOST")) {
+        $ExistingVar = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/rewrite/allowedServerVariables' -Name 'Collection' | Where-Object { $_.name -eq $VarName }
+        if (-not $ExistingVar) {
+            Add-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/rewrite/allowedServerVariables' -Name '.' -Value @{ name = $VarName }
+        }
+    }
+
+    $IisDir = Join-Path $InstallDir "iis"
+    New-Item -ItemType Directory -Path $IisDir -Force | Out-Null
+    $MaxBytes = [math]::Min([int64]$MaxUploadMb * 1048576, 4294967295)
+    $WebConfig = @"
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <system.webServer>
+    <security>
+      <requestFiltering>
+        <requestLimits maxAllowedContentLength="$MaxBytes" />
+      </requestFiltering>
+    </security>
+    <httpProtocol>
+      <customHeaders>
+        <remove name="X-Powered-By" />
+        <add name="X-Content-Type-Options" value="nosniff" />
+        <add name="X-Frame-Options" value="SAMEORIGIN" />
+        <add name="Referrer-Policy" value="no-referrer-when-downgrade" />
+      </customHeaders>
+    </httpProtocol>
+    <rewrite>
+      <rules>
+        <rule name="AcmeChallenge" stopProcessing="true">
+          <match url="^\.well-known/acme-challenge/.*" />
+          <action type="None" />
+        </rule>
+        <rule name="ReverseProxyHTTPS" stopProcessing="true">
+          <match url="(.*)" />
+          <conditions>
+            <add input="{HTTPS}" pattern="^ON$" ignoreCase="true" />
+          </conditions>
+          <serverVariables>
+            <set name="HTTP_X_FORWARDED_PROTO" value="https" />
+            <set name="HTTP_X_FORWARDED_HOST" value="{HTTP_HOST}" />
+          </serverVariables>
+          <action type="Rewrite" url="http://127.0.0.1:$Port/{R:1}" />
+        </rule>
+        <rule name="ReverseProxyHTTP" stopProcessing="true">
+          <match url="(.*)" />
+          <serverVariables>
+            <set name="HTTP_X_FORWARDED_PROTO" value="http" />
+            <set name="HTTP_X_FORWARDED_HOST" value="{HTTP_HOST}" />
+          </serverVariables>
+          <action type="Rewrite" url="http://127.0.0.1:$Port/{R:1}" />
+        </rule>
+      </rules>
+    </rewrite>
+  </system.webServer>
+</configuration>
 "@
-    [System.IO.File]::WriteAllText($Caddyfile, $CaddyContent, (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText((Join-Path $IisDir "web.config"), $WebConfig, (New-Object System.Text.UTF8Encoding($false)))
+
+    $W3Svc = Get-Service -Name "W3SVC" -ErrorAction SilentlyContinue
+    if ($W3Svc -and $W3Svc.Status -ne "Running") {
+        Start-Service -Name "W3SVC"
+    }
+
+    $SiteName = "Webspinner"
+    if (-not (Test-Path "IIS:\AppPools\$SiteName")) {
+        New-WebAppPool -Name $SiteName | Out-Null
+        Set-ItemProperty "IIS:\AppPools\$SiteName" -Name "managedRuntimeVersion" -Value ""
+    }
+    if ((Get-WebAppPoolState -Name $SiteName).Value -ne "Started") {
+        Start-WebAppPool -Name $SiteName
+    }
+    if (Get-Website -Name $SiteName -ErrorAction SilentlyContinue) {
+        Remove-Website -Name $SiteName
+    }
+    New-Website -Name $SiteName -PhysicalPath $IisDir -ApplicationPool $SiteName -Port 80 -HostHeader $HostName -Force | Out-Null
+
+    $SiteStarted = $false
+    for ($i = 0; $i -lt 5; $i++) {
+        $SiteObj = Get-Website -Name $SiteName -ErrorAction SilentlyContinue
+        if ($SiteObj -and $SiteObj.State -eq "Started") {
+            $SiteStarted = $true
+            break
+        }
+        Start-Sleep -Seconds 1
+        try {
+            Start-Website -Name $SiteName
+            $SiteStarted = $true
+            break
+        } catch {
+            if ($i -eq 4) { throw }
+        }
+    }
 
     New-NetFirewallRule -DisplayName "Webspinner HTTP (80)" -Direction Inbound -Protocol TCP -LocalPort 80 -Action Allow -ErrorAction SilentlyContinue | Out-Null
     New-NetFirewallRule -DisplayName "Webspinner HTTPS (443)" -Direction Inbound -Protocol TCP -LocalPort 443 -Action Allow -ErrorAction SilentlyContinue | Out-Null
 
-    Install-WinSwService `
-        -ServiceId "WebspinnerCaddy" `
-        -DisplayName "Webspinner Caddy Reverse Proxy" `
-        -Description "Automatic HTTPS reverse proxy for Webspinner" `
-        -Executable $CaddyExe `
-        -Arguments "run --config `"$Caddyfile`" --adapter caddyfile" `
-        -WorkingDirectory $CaddyDir `
-        -StartNow
+    if ($UseLetsEncrypt) {
+        $WacsDir = Join-Path $InstallDir "win-acme"
+        $WacsExe = Join-Path $WacsDir "wacs.exe"
+        if (-not (Test-Path $WacsExe)) {
+            Write-Host "Downloading win-acme for automatic Let's Encrypt HTTPS..."
+            New-Item -ItemType Directory -Path $WacsDir -Force | Out-Null
+            $WacsArch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
+            $Release = Invoke-RestMethod -Uri "https://api.github.com/repos/win-acme/win-acme/releases/latest" -Headers @{ "User-Agent" = "Webspinner-Installer" }
+            $Asset = $Release.assets | Where-Object { $_.name -match "^win-acme\.v.*\.$WacsArch\.pluggable\.zip$" } | Select-Object -First 1
+            if (-not $Asset) { throw "Could not find win-acme release asset for $WacsArch." }
+            $WacsZip = Join-Path ([System.IO.Path]::GetTempPath()) "win-acme.zip"
+            Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $WacsZip -UseBasicParsing
+            Expand-Archive -Path $WacsZip -DestinationPath $WacsDir -Force
+            Remove-Item $WacsZip -Force -ErrorAction SilentlyContinue
+        }
+
+        $SiteId = (Get-Website -Name $SiteName).id
+        Write-Host "Requesting Let's Encrypt certificate for $HostName via win-acme..."
+        $WacsArgs = @(
+            "--target", "iis",
+            "--siteid", "$SiteId",
+            "--host", $HostName,
+            "--validation", "filesystem",
+            "--webroot", $IisDir,
+            "--installation", "iis",
+            "--installationsiteid", "$SiteId",
+            "--accepttos",
+            "--emailaddress", $AcmeEmail
+        )
+        Invoke-Native $WacsExe $WacsArgs -IgnoreExitCode
+        if ($script:LastNativeExitCode -ne 0) {
+            Write-Warning "win-acme failed (exit $($script:LastNativeExitCode)). Verify DNS and port 80 access for $HostName, then re-run:"
+            Write-Warning "  `"$WacsExe`" $($WacsArgs -join ' ')"
+        }
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -595,8 +773,19 @@ Refresh-SessionPath
 $NeedNode = $true
 $ExistingNode = Get-Command node -ErrorAction SilentlyContinue
 if ($ExistingNode) {
-    & $ExistingNode.Source -e 'const [M,m]=process.versions.node.split(".").map(Number);process.exit(M>22||(M===22&&m>=18)?0:1)'
-    if ($LASTEXITCODE -eq 0) { $NeedNode = $false }
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $NodeVerRaw = (& $ExistingNode.Source -v 2>$null)
+        $NodeVerExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $PrevEap
+    }
+    if ($NodeVerExit -eq 0 -and $NodeVerRaw -match '^v?(\d+)\.(\d+)\.') {
+        $NodeMajor = [int]$Matches[1]
+        $NodeMinor = [int]$Matches[2]
+        if ($NodeMajor -gt 22 -or ($NodeMajor -eq 22 -and $NodeMinor -ge 18)) { $NeedNode = $false }
+    }
 }
 if ($NeedNode) {
     Write-Host "Installing Node.js 26.13.0..."
@@ -665,7 +854,9 @@ if ((Test-Path $InstallDir) -and (Test-Path (Join-Path $InstallDir "stwSpinner.j
 # ---------------------------------------------------------------------------
 $HostName = "labs.spintheweb.org"
 $RootPassword = ""
-$UseCaddy = $false
+$UseIis = $false
+$UseLetsEncrypt = $false
+$AcmeEmail = ""
 $EnableNodeConnector = $false
 $NodeLauncherPath = ""
 $InstallMssql = $false
@@ -725,13 +916,24 @@ if ($UpgradeMode) {
     }
 
     Write-Host ""
-    Write-Host "Select HTTPS reverse proxy:"
-    Write-Host "  1) Caddy (automatic Let's Encrypt HTTPS + WebSockets) [default]"
-    Write-Host "  2) None (IIS / corporate load balancer / Webspinner native TLS)"
+    Write-Host "Select reverse proxy:"
+    Write-Host "  1) IIS (Windows Server Internet Information Services + WebSockets) [default]"
+    Write-Host "  2) None (external reverse proxy / direct on localhost:8080)"
     $ProxyChoice = Read-Host "Choice [1]"
     if (-not $ProxyChoice) { $ProxyChoice = "1" }
-    if ($ProxyChoice -eq "1") { $UseCaddy = $true }
-    elseif ($ProxyChoice -ne "2") { throw "Invalid proxy choice: $ProxyChoice" }
+    if ($ProxyChoice -eq "1") {
+        $UseIis = $true
+        $Ans = Read-Host "Configure automatic Let's Encrypt HTTPS via win-acme? (y/n) [y]"
+        if (-not $Ans -or $Ans -match "^[Yy]$") {
+            $UseLetsEncrypt = $true
+            $AcmeEmail = Read-Host "Email address for Let's Encrypt certificate notifications"
+            if (-not $AcmeEmail) {
+                throw "An email address is required for Let's Encrypt certificate registration."
+            }
+        }
+    } elseif ($ProxyChoice -ne "2") {
+        throw "Invalid proxy choice: $ProxyChoice"
+    }
 
     Write-Host ""
     $Ans = Read-Host "Activate Node connector (restricted NODE_LAUNCHER)? (y/n) [n]"
@@ -831,8 +1033,7 @@ try {
 Write-Host "Installing Node.js production dependencies..."
 Push-Location $InstallDir
 try {
-    & $NpmCmd ci --omit=dev
-    if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE" }
+    Invoke-Native $NpmCmd @("ci", "--omit=dev")
 } finally {
     Pop-Location
 }
@@ -854,11 +1055,11 @@ if (-not $UpgradeMode) {
         $AllowAi = "true"
     }
 
-    $TrustProxy = if ($UseCaddy) { "true" } else { "false" }
+    $TrustProxy = if ($UseIis) { "true" } else { "false" }
     $EnvContent = @"
 # Webspinner Environment Configuration
 # Generated during installation
-HOST=localhost
+HOST=127.0.0.1
 PORT=$WebspinnerPort
 TRUST_PROXY=$TrustProxy
 CERTFILE=
@@ -890,17 +1091,21 @@ STW_ASSISTANT_PORT=$AssistantPort
     Push-Location $InstallDir
     $env:USERS = Join-Path $InstallDir ".data\users.json"
     $env:STW_INITIAL_ROOT_PASSWORD = $RootPassword
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     try {
-        & $NodeBin --input-type=module -e 'import { STWSecurity } from "./stwComponents/stwSecurity.js"; await STWSecurity.updateUser("root", { password: process.env.STW_INITIAL_ROOT_PASSWORD });'
+        $SetRootPasswordJs = 'import { STWSecurity } from "./stwComponents/stwSecurity.js"; await STWSecurity.updateUser("root", { password: process.env.STW_INITIAL_ROOT_PASSWORD });'
+        $SetRootPasswordJs | & $NodeBin --input-type=module 2>&1 | ForEach-Object { Write-Host $_ }
         if ($LASTEXITCODE -ne 0) { throw "Failed to set initial root password." }
     } finally {
+        $ErrorActionPreference = $PrevEap
         Remove-Item Env:USERS, Env:STW_INITIAL_ROOT_PASSWORD -ErrorAction SilentlyContinue
         Pop-Location
     }
     Protect-SecretFile (Join-Path $InstallDir ".data\users.json")
 
-    if ($UseCaddy) {
-        Install-CaddyProxy -HostName $HostName -Port $WebspinnerPort -MaxUploadMb $MaxUploadSize
+    if ($UseIis) {
+        Install-IisProxy -HostName $HostName -Port $WebspinnerPort -MaxUploadMb $MaxUploadSize -UseLetsEncrypt:$UseLetsEncrypt -AcmeEmail $AcmeEmail
     }
 } else {
     if ($EnableNodeConnector) {
@@ -959,8 +1164,10 @@ if ($UpgradeMode) {
 } else {
     Remove-Item $IncompleteMarker -Force -ErrorAction SilentlyContinue
     Write-Host "Installation complete!" -ForegroundColor Green
-    if ($UseCaddy) {
+    if ($UseIis -and $UseLetsEncrypt) {
         Write-Host "Access your site at: https://$HostName"
+    } elseif ($UseIis) {
+        Write-Host "Access your site at: http://$HostName (bind your TLS certificate in IIS Manager for HTTPS)"
     } else {
         Write-Host "Webspinner listening on: http://localhost:$WebspinnerPort"
     }

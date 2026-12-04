@@ -315,7 +315,7 @@ async function publishGitAndGithub() {
 			throw new Error("Server installer and checksum are required for a release");
 		}
 		const assets = [serverShPath, serverShShaPath];
-		const title = `Release ${tag} (Server Installer)`;
+		const title = `Release ${tag} (Server Installer)`;		qwinsta
 		const notes = `### Overview
 
 Self-extracting installer for Linux systems. Includes the runtime, automated dependency installation, and configuration.
