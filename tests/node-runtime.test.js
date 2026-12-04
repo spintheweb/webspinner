@@ -36,6 +36,7 @@ import { STWAccordion } from "../stwContents/stwAccordion.js";
 import { STWLanguages } from "../stwContents/stwLanguages.js";
 import { STWForm } from "../stwContents/stwForm.js";
 import { STWGeomap } from "../stwContents/stwGeomap.js";
+import { STWGraph } from "../stwContents/stwGraph.js";
 import { STWCalendar } from "../stwContents/stwCalendar.js";
 import { STWBreadcrumbs } from "../stwContents/stwBreadcrumbs.js";
 import { STWKeypad } from "../stwContents/stwKeypad.js";
@@ -62,12 +63,13 @@ import { handleHttp } from "../stwComponents/stwHttpHandler.js";
 import { handleStudioFiles } from "../stwComponents/stwStudioFiles.js";
 import { STWConnectors } from "../stwComponents/stwConnectors.js";
 import { executeImapQuery, executeSmtpAction, parseImapCommand } from "../stwComponents/stwMailConnector.js";
-import { STWSecurity } from "../stwComponents/stwSecurity.js";
+import { STWSecurity, resolveRoles } from "../stwComponents/stwSecurity.js";
 import { STWSession } from "../stwComponents/stwSession.js";
 import { negotiateLanguage, parseAcceptLanguage } from "../stwComponents/stwLocalization.js";
 import { handleWebSocket } from "../stwComponents/stwWebSocket.js";
 import { registerStudioConnection } from "../stwComponents/stwStudioEvents.js";
-import { executeAssistant } from "../stwComponents/stwAssistant.js";
+import { buildChatPayload, collectWebbaseContext, executeAssistant, handleAssistantApi } from "../stwComponents/stwAssistant.js";
+import { collectConnectorSchemas } from "../stwComponents/stwConnectorSchema.js";
 import { validateChanges } from "../stwComponents/stwAssistantPersistence.js";
 
 test("manual WBOL edits require a Webspinner restart even under the debugger", async () => {
@@ -1323,7 +1325,7 @@ test("Geomap renders connector rows as markers with row-specific popup layouts",
 	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const map = new STWGeomap({
 		uuid: "markers", subtype: "Geomap",
-		layout: { en: `\\s('key="LATLNG" ')y('@@name')\\r y('@@value')j('globalThis.popupLoaded = true;')` }
+		layout: { en: `\\s('field="LATLNG" ')y('@@name')\\r y('@@value')j('globalThis.popupLoaded = true;')` }
 	});
 	const records = {
 		fields: ["latlng", "name", "value"],
@@ -1384,16 +1386,16 @@ test("Geomap reports missing coordinate fields and invalid coordinates", async (
 	const createMap = layout => new STWGeomap({ uuid: "bad-coordinates", subtype: "Geomap", layout: { en: layout } });
 	const records = value => ({ fields: ["latlng"], rows: [{ latlng: value }] });
 	await assert.rejects(createMap("").render(null, session, records("0,0")), /requires a coordinate field/);
-	await assert.rejects(createMap(`\\s('key="other"')`).render(null, session, records("0,0")), /coordinate field not found: other/);
+	await assert.rejects(createMap(`\\s('field="other"')`).render(null, session, records("0,0")), /coordinate field not found: other/);
 	for (const value of ["", ",0", "91,0", "0,181", "NaN,0", "1,2,3", null])
-		await assert.rejects(createMap(`\\s('key="latlng"')`).render(null, session, records(value)), /Invalid coordinates in Geomap record 1/);
+		await assert.rejects(createMap(`\\s('field="latlng"')`).render(null, session, records(value)), /Invalid coordinates in Geomap record 1/);
 });
 
 test("Geomap centers a single marker and gives popup actions their own form", async () => {
 	const session = { sessionId: "geomap-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "localhost", tz: "UTC" };
 	const map = new STWGeomap({
 		uuid: "single-marker", subtype: "Geomap",
-		layout: { en: `\\s('key="latlng"')b('/;stwsubmit')t('Submit')` }
+		layout: { en: `\\s('field="latlng"')b('/;stwsubmit')t('Submit')` }
 	});
 	const html = await map.render(null, session, { fields: ["latlng"], rows: [{ latlng: "-12, 0" }] });
 	const encoded = html.match(/data-stw-markers="([^"]+)"/)[1];
@@ -2455,6 +2457,254 @@ test("assistant reviews and persistently applies authorized changes with conflic
 		}
 		await rm(dir, { recursive: true, force: true });
 	}
+});
+
+test("assistant API scopes strictly to webbase.wbol, shares connector schemas without row data, and persists targetUuid changes", async () => {
+	const webbaseSource = `<?xml version="1.0"?>
+<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="w-scope" langs="en">
+<name><text xml:lang="en" slug="">My Portal</text></name>
+<visibility><role id="developer" visibility="true"/></visibility>
+<children>
+<content uuid="c-offices" type="Table" class="stwTable">
+<name><text xml:lang="en" slug="offices">Offices</text></name>
+<query connector="sqlschema" parameters="region=eu">SELECT id, city FROM offices</query>
+<layout><text xml:lang="en">\\s('key="id"')l('City')e</text></layout>
+<visibility><role id="developer" visibility="true"/></visibility>
+</content>
+</children>
+</webbase>`;
+	const studioSource = `<?xml version="1.0"?>
+<webbaselet xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="a-studio-only">
+<name><text xml:lang="en" slug="stws">Studio</text></name>
+<children>
+<content uuid="c-studio-internal" type="Text">
+<name><text xml:lang="en" slug="internal">Internal</text></name>
+<layout><text xml:lang="en">Studio text</text></layout>
+<visibility><role id="developer" visibility="true"/></visibility>
+</content>
+</children>
+</webbaselet>`;
+
+	const dir = await mkdtemp(join(tmpdir(), "stw-assistant-scope-"));
+	const webbaseFile = join(dir, "webbase.wbol");
+	const connectorsFile = join(dir, "connectors.json");
+	const oldEnv = { ...process.env };
+	const queriedSql = [];
+	let mongoFindCalled = false;
+	try {
+		await writeFile(webbaseFile, webbaseSource);
+		await writeFile(connectorsFile, JSON.stringify([
+			{ id: "sqlschema", name: "Main SQL", type: "mysql", host: "127.0.0.1", user: "secret-user", password: "secret-password", database: "app" },
+			{ id: "mongoschema", name: "Docs", type: "mongodb", host: "127.0.0.1", database: "docs" }
+		]));
+		process.env.WEBBASE = webbaseFile;
+		process.env.CONNECTORS = connectorsFile;
+		process.env.STW_ASSISTANT_TOKEN = "y".repeat(32);
+		process.env.PORTAL_URL = "";
+		process.env.ALLOW_AI = "true";
+
+		await STWConnectors.resetRuntime();
+		STWConnectors.connectors.set("sqlschema", {
+			type: "mysql",
+			client: {
+				query: async (sql) => {
+					queriedSql.push(sql);
+					if (sql.includes("INFORMATION_SCHEMA.TABLES")) {
+						return [[{ name: "offices", kind: "BASE TABLE" }]];
+					}
+					if (sql.includes("INFORMATION_SCHEMA.COLUMNS")) {
+						return [[
+							{ tbl: "offices", col: "id", dtype: "int", nullable: "NO", ckey: "PRI" },
+							{ tbl: "offices", col: "city", dtype: "varchar", nullable: "YES", ckey: "" }
+						]];
+					}
+					throw new Error(`Unexpected SQL data query: ${sql}`);
+				},
+				end: async () => {}
+			}
+		});
+		STWConnectors.connectors.set("mongoschema", {
+			type: "mongodb",
+			client: { close: async () => {} },
+			database: {
+				listCollections: () => ({
+					toArray: async () => [{
+						name: "tickets",
+						type: "collection",
+						options: { validator: { $jsonSchema: { required: ["_id"], properties: { _id: { bsonType: "objectId" }, title: { bsonType: "string" } } } } }
+					}]
+				}),
+				collection: () => ({
+					findOne: async () => { mongoFindCalled = true; return { secret: "data" }; }
+				})
+			}
+		});
+
+		const portal = new STWPortal(WBOL(webbaseSource));
+		const studioArea = new STWArea(WBOL(studioSource));
+		studioArea.parent = portal;
+		portal.children.push(studioArea);
+		registerWebbaselet(studioArea, "studio");
+
+		const session = { roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]), states: new Map() };
+
+		// 1. Webbase context includes visible webbase.wbol elements and excludes stwStudio webbaselet.
+		const ctx = collectWebbaseContext(session);
+		assert.deepEqual(ctx.elements.map((e) => e.uuid), ["c-offices"]);
+
+		// 2. Connector schema inspector reads metadata only (no user table rows, no Mongo findOne, no credentials).
+		const schemas = await collectConnectorSchemas();
+		const sqlSchema = schemas.find((c) => c.id === "sqlschema");
+		assert.equal(sqlSchema.password, undefined);
+		assert.equal(sqlSchema.user, undefined);
+		assert.deepEqual(sqlSchema.tables, [{
+			name: "offices",
+			kind: "table",
+			columns: [
+				{ name: "id", type: "int", pk: true },
+				{ name: "city", type: "varchar", nullable: true }
+			]
+		}]);
+		assert.ok(queriedSql.every((q) => /INFORMATION_SCHEMA/i.test(q)));
+		const mongoSchema = schemas.find((c) => c.id === "mongoschema");
+		assert.equal(mongoFindCalled, false);
+		assert.deepEqual(mongoSchema.collections, [{
+			name: "tickets",
+			kind: "collection",
+			columns: [
+				{ name: "_id", type: "objectId", nullable: false },
+				{ name: "title", type: "string", nullable: true }
+			]
+		}]);
+
+		// 3. Attempting to target a Studio webbaselet element via /wbol/assistant/chat is rejected.
+		const rejectStudio = await handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/chat", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ consent: "yes", uuid: "c-studio-internal", message: "Edit studio" })
+			}),
+			session,
+			{ fetchImpl: async () => { throw new Error("Should not call model"); } }
+		);
+		assert.equal(rejectStudio.status, 409);
+		assert.match((await rejectStudio.json()).error, /webbase\.wbol/);
+
+		// 4. Full chat -> proposal (via targetUuid without pre-selecting uuid) -> apply -> persists params & cssClass.
+		let sentPayload;
+		const mockFetch = async (url, options) => {
+			if (url.endsWith("/feedback")) return new Response(null, { status: 204 });
+			sentPayload = JSON.parse(options.body);
+			return Response.json({
+				answer: "Updated Offices params and CSS class.",
+				targetUuid: "c-offices",
+				changes: { params: "region=global", cssClass: "stwTable stwCompact" },
+				proposalId: "prop-scope-1"
+			});
+		};
+		const stateRes = await handleAssistantApi(new Request("http://localhost/wbol/assistant/state"), session);
+		const stateJson = await stateRes.json();
+		assert.equal(stateJson.enabled, true);
+		assert.deepEqual(stateJson.scope.elements.map((e) => e.uuid), ["c-offices"]);
+
+		const chatRes = await handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/chat", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ consent: "yes", uuid: "", message: "Make Offices compact" })
+			}),
+			session,
+			{ fetchImpl: mockFetch }
+		);
+		assert.equal(chatRes.status, 200);
+		assert.deepEqual(sentPayload.webbase.elements.map((e) => e.uuid), ["c-offices"]);
+		assert.ok(sentPayload.connectors.some((c) => c.id === "sqlschema" && c.tables?.[0]?.name === "offices"));
+		const chatJson = await chatRes.json();
+		assert.equal(chatJson.proposal.uuid, "c-offices");
+		assert.equal(chatJson.proposal.changes.length, 2);
+
+		const applyRes = await handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/apply", { method: "POST", body: "{}" }),
+			session,
+			{ fetchImpl: mockFetch }
+		);
+		assert.equal(applyRes.status, 200);
+		const persisted = WBOL(await readFile(webbaseFile, "utf8")).children[0];
+		assert.equal(persisted.params, "region=global");
+		assert.equal(persisted.class, "stwTable stwCompact");
+		assert.equal(STWIndex.get("c-offices").params, "region=global");
+		assert.equal(STWIndex.get("c-offices").cssClass, "stwTable stwCompact");
+
+		const resetRes = await handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/reset", { method: "POST", body: "{}" }),
+			session,
+			{ fetchImpl: mockFetch }
+		);
+		assert.equal(resetRes.status, 200);
+		assert.deepEqual((await resetRes.json()).messages, []);
+	} finally {
+		await STWConnectors.resetRuntime();
+		STWIndex.delete("c-offices");
+		STWIndex.delete("c-studio-internal");
+		STWIndex.delete("a-studio-only");
+		STWIndex.delete("w-scope");
+		for (const key of ["WEBBASE", "CONNECTORS", "STW_ASSISTANT_TOKEN", "PORTAL_URL", "ALLOW_AI"]) {
+			if (oldEnv[key] === undefined) delete process.env[key];
+			else process.env[key] = oldEnv[key];
+		}
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("assistant compacts large multi-connector schemas and webbase payloads within byte budget", () => {
+	const makeCols = (count) => Array.from({ length: count }, (_, i) => ({
+		name: `column_name_${i}`,
+		type: i === 0 ? "int" : "nvarchar",
+		...(i === 0 ? { pk: true } : { nullable: true })
+	}));
+	const makeTables = (prefix, count) => Array.from({ length: count }, (_, i) => ({
+		name: `${prefix}_table_${i}`,
+		kind: i % 10 === 0 ? "view" : "table",
+		columns: makeCols(30)
+	}));
+	const connectors = [
+		{ id: "used_sql", name: "Used SQL", type: "mssql", language: "sql", tables: makeTables("used", 60) },
+		{ id: "big_db_1", name: "Big DB 1", type: "mssql", language: "sql", tables: makeTables("db1", 80) },
+		{ id: "big_db_2", name: "Big DB 2", type: "mssql", language: "sql", tables: makeTables("db2", 80) },
+		{ id: "big_db_3", name: "Big DB 3", type: "mysql", language: "sql", tables: makeTables("db3", 80) }
+	];
+	const webbase = {
+		locale: "en",
+		langs: ["en", "it"],
+		webbaseName: "Portal",
+		elements: Array.from({ length: 55 }, (_, i) => ({
+			uuid: `c-el-${i}`,
+			type: "Content",
+			subtype: "Table",
+			name: `Element ${i}`,
+			path: `/page/el-${i}`,
+			connector: i === 0 ? "used_sql" : "json",
+			query: i === 0 ? "SELECT * FROM used_table_0" : JSON.stringify({ data: "x".repeat(1500) }),
+			layout: "l('Col')f".repeat(40),
+			metadata: JSON.stringify({ description: "d".repeat(300) })
+		}))
+	};
+	const rawSize = Buffer.byteLength(JSON.stringify({ messages: [{ role: "user", content: "What do you know?" }], element: null, webbase, connectors }), "utf8");
+	assert.ok(rawSize > 500000, `expected raw payload > 500KB, got ${rawSize}`);
+	const compacted = buildChatPayload({
+		messages: [{ role: "user", content: "What do you know?" }],
+		element: { uuid: "c-el-0", name: "Element 0", query: "SELECT * FROM used_table_0" },
+		webbase,
+		connectors
+	});
+	const compactedSize = Buffer.byteLength(compacted, "utf8");
+	assert.ok(compactedSize <= 48000, `expected compacted payload <= 48000 bytes, got ${compactedSize}`);
+	const parsed = JSON.parse(compacted);
+	assert.equal(parsed.webbase.elements.length, 55);
+	assert.equal(parsed.connectors.length, 4);
+	assert.equal(parsed.connectors[0].id, "used_sql");
+	assert.equal(parsed.connectors[0].tables[0].name, "used_table_0");
+	assert.equal(parsed.element.uuid, "c-el-0");
 });
 
 test("cookie helpers parse and set session cookies", () => {
@@ -4087,6 +4337,311 @@ test("table rows and WBPL preserve numeric key value 0 for view, update, and del
 	assert.match(editableHtml, /<\/template><\/td><td>0<\/td><td>Zero<\/td><\/tr>/);
 });
 
+test("keyed table without CUD buttons renders all rows editable and a single thead stwupdate button", async () => {
+	const placeholders = new Map([["@@stwlanguage", "en"]]);
+	const session = { sessionId: "bulk-table-session", placeholders, baseurl: "localhost", tz: "UTC" };
+
+	const table = new STWTable({
+		uuid: "tbl-bulk",
+		subtype: "Table",
+		layout: { en: "\\s('key=\"id\"') l('ID')f l('Name')e l('Role')d(';;1;Admin;User')" }
+	});
+	const html = await table.render(null, session, {
+		fields: ["id", "name", "role"],
+		rows: [
+			{ id: 0, name: "Ada", role: "Admin" },
+			{ id: 2, name: "Grace", role: "User" }
+		]
+	});
+
+	// thead has column headers plus a single bulk update action row bound to stwFE.
+	const thead = /<thead>([\s\S]*?)<\/thead>/.exec(html)?.[1] || "";
+	const headRows = [...thead.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((m) => m[0]);
+	assert.equal(headRows.length, 2);
+	assert.equal(headRows[0], "<tr><th>ID</th><th>Name</th><th>Role</th></tr>");
+	assert.match(headRows[1], /^<tr data-stw-bulk-actions><td colspan="3"><button\b[^>]*name="stwAction"[^>]*form="stwFEtbl-bulk"[^>]*value="stwupdate"[^>]*data-stw-current-url="true"[^>]*>Update<\/button><\/td><\/tr>$/);
+	assert.equal((html.match(/value="stwupdate"/g) || []).length, 1);
+
+	// No per-row edit icon, cancel icon, template, or insert row.
+	const tableMarkup = /<table>([\s\S]*?)<\/table>/.exec(html)?.[1] || "";
+	assert.doesNotMatch(tableMarkup, /stwTableEditRow|stwTableCancelRow|stwTableEditTemplate|data-stw-insert-row/);
+
+	// tbody renders every row directly editable with hidden key inside the first cell.
+	const tbody = /<tbody>([\s\S]*?)<\/tbody>/.exec(html)?.[1] || "";
+	const bodyRows = [...tbody.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((m) => m[0]);
+	assert.equal(bodyRows.length, 2);
+	assert.match(bodyRows[0], /^<tr data-stw-bulk-row><td><input type="hidden" name="id" value="0" form="stwFEtbl-bulk">0<\/td>/);
+	assert.match(bodyRows[0], /<input\b[^>]*name="name"[^>]*form="stwFEtbl-bulk"[^>]*value="Ada">/);
+	assert.match(bodyRows[0], /<select\b[^>]*name="role"[^>]*form="stwFEtbl-bulk"/);
+	assert.match(bodyRows[1], /^<tr data-stw-bulk-row><td><input type="hidden" name="id" value="2" form="stwFEtbl-bulk">2<\/td>/);
+	assert.match(bodyRows[1], /<input\b[^>]*name="name"[^>]*form="stwFEtbl-bulk"[^>]*value="Grace">/);
+
+	// When the key column is itself an editable input, no duplicate hidden key input is injected.
+	const editableKeyTable = new STWTable({
+		uuid: "tbl-bulk-key-ed",
+		subtype: "Table",
+		layout: { en: "\\s('key=\"id\"') l('ID')e l('Name')e" }
+	});
+	const editableKeyHtml = await editableKeyTable.render(null, session, {
+		fields: ["id", "name"],
+		rows: [{ id: 5, name: "Linus" }]
+	});
+	assert.doesNotMatch(editableKeyHtml, /<input type="hidden" name="id"/);
+	assert.match(editableKeyHtml, /<tr data-stw-bulk-row><td><input\b[^>]*name="id"[^>]*form="stwFEtbl-bulk-key-ed"[^>]*value="5"><\/td>/);
+
+	// Coexists cleanly with search/filter rows in thead.
+	const filterTable = new STWTable({
+		uuid: "tbl-bulk-filter",
+		subtype: "Table",
+		layout: { en: "\\s('key=\"id\"') b('.;stwfilter') l('Name')e l('Role')d(';;1;Admin;User')" }
+	});
+	const filterHtml = await filterTable.render(null, session, {
+		fields: ["id", "name", "role"],
+		rows: [{ id: 1, name: "Ada", role: "Admin" }]
+	});
+	const filterHead = /<thead>([\s\S]*?)<\/thead>/.exec(filterHtml)?.[1] || "";
+	const filterHeadRows = [...filterHead.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((m) => m[0]);
+	assert.equal(filterHeadRows.length, 4);
+	assert.match(filterHeadRows[2], /form="stwFStbl-bulk-filter"[^>]*value="stwfilter"/);
+	assert.match(filterHeadRows[3], /^<tr data-stw-bulk-actions><td colspan="2"><button\b[^>]*form="stwFEtbl-bulk-filter"[^>]*value="stwupdate"/);
+
+	// Disabled table suppresses the bulk update button row.
+	const disabledTable = new STWTable({
+		uuid: "tbl-bulk-disabled",
+		subtype: "Table",
+		layout: { en: "\\s('key=\"id\" disabled') l('Name')e" }
+	});
+	const disabledHtml = await disabledTable.render(null, session, {
+		fields: ["id", "name"],
+		rows: [{ id: 1, name: "Ada" }]
+	});
+	assert.doesNotMatch(disabledHtml, /data-stw-bulk-actions|value="stwupdate"/);
+});
+
+test("bulk table update submits only changed rows and saves all changes through STWActionRouter", async () => {
+	const clientSource = await readFile("./public/scripts/stwClient.js", "utf8");
+	const submitListeners = [];
+	const fetched = [];
+	let reloaded = 0;
+	const location = {
+		href: "https://example.test/users",
+		origin: "https://example.test",
+		pathname: "/users",
+		search: "",
+		reload() { reloaded++; },
+		assign() {}
+	};
+	const storage = new Map();
+	const context = {
+		window: {
+			location,
+			addEventListener() {},
+			alert(msg) { throw new Error(`Unexpected alert: ${msg}`); }
+		},
+		document: {
+			addEventListener(type, fn) {
+				if (type === "submit") submitListeners.push(fn);
+			}
+		},
+		sessionStorage: {
+			getItem(k) { return storage.get(k) ?? null; },
+			setItem(k, v) { storage.set(k, String(v)); },
+			removeItem(k) { storage.delete(k); }
+		},
+		crypto,
+		File,
+		FormData: class MockFormData extends Map {
+			constructor() { super(); }
+			entries() { return super.entries(); }
+		},
+		URL,
+		fetch: async (url, request) => {
+			fetched.push({ url: String(url), method: request.method, body: request.body });
+			return { ok: true, status: 200, url: String(url) };
+		}
+	};
+	context.window.self = context.window;
+	context.window.top = context.window;
+	runInNewContext(clientSource, context);
+
+	const makeRow = (controls) => ({
+		querySelectorAll: () => controls,
+		closest: (sel) => (sel === "table" ? table : null)
+	});
+	// Row 1: untouched (including a single select with no defaultSelected option).
+	const row1Controls = [
+		{ tagName: "INPUT", type: "hidden", name: "id", value: "1", defaultValue: "1" },
+		{ tagName: "INPUT", type: "text", name: "name", value: "Ada", defaultValue: "Ada" },
+		{
+			tagName: "SELECT",
+			name: "role",
+			multiple: false,
+			value: "",
+			options: [
+				{ value: "", selected: true, defaultSelected: false },
+				{ value: "Admin", selected: false, defaultSelected: false }
+			]
+		}
+	];
+	// Row 2: name modified, role untouched.
+	const row2Controls = [
+		{ tagName: "INPUT", type: "hidden", name: "id", value: "2", defaultValue: "2" },
+		{ tagName: "INPUT", type: "text", name: "name", value: "Grace Hopper", defaultValue: "Grace" },
+		{
+			tagName: "SELECT",
+			name: "role",
+			multiple: false,
+			value: "User",
+			options: [
+				{ value: "", selected: false, defaultSelected: false },
+				{ value: "Admin", selected: false, defaultSelected: false },
+				{ value: "User", selected: true, defaultSelected: true }
+			]
+		}
+	];
+	// Row 3: select changed from blank to Admin.
+	const row3Controls = [
+		{ tagName: "INPUT", type: "hidden", name: "id", value: "3", defaultValue: "3" },
+		{ tagName: "INPUT", type: "text", name: "name", value: "Alan", defaultValue: "Alan" },
+		{
+			tagName: "SELECT",
+			name: "role",
+			multiple: false,
+			value: "Admin",
+			options: [
+				{ value: "", selected: false, defaultSelected: false },
+				{ value: "Admin", selected: true, defaultSelected: false }
+			]
+		}
+	];
+	const table = {
+		querySelectorAll(sel) {
+			if (sel === "tbody tr[data-stw-bulk-row]") return [makeRow(row1Controls), makeRow(row2Controls), makeRow(row3Controls)];
+			return [];
+		}
+	};
+	const bulkActions = { hasAttribute: (attr) => attr === "data-stw-bulk-actions" };
+	const form = {
+		id: "stwFEtbl-bulk",
+		querySelector: () => null,
+		getAttribute: () => "",
+		closest: () => null
+	};
+	const submitter = {
+		value: "stwupdate",
+		dataset: { stwActionToken: "tok", stwCurrentUrl: "true", stwParams: "[]", stwOrigin: "tbl-bulk" },
+		getAttribute: (name) => (name === "formaction" ? "" : null),
+		closest(sel) {
+			if (sel === "[data-stw-bulk-actions]") return bulkActions;
+			if (sel === "table") return table;
+			return null;
+		}
+	};
+
+	// When no rows changed, clicking Update does not send a request.
+	row2Controls[1].value = "Grace";
+	row3Controls[2].value = "";
+	row3Controls[2].options[0].selected = true;
+	row3Controls[2].options[1].selected = false;
+	await submitListeners[0]({ target: form, preventDefault() {}, submitter });
+	assert.equal(fetched.length, 0);
+
+	// Modify row 2 and row 3 -> single PATCH with only those two rows in stwRows.
+	row2Controls[1].value = "Grace Hopper";
+	row3Controls[2].value = "Admin";
+	row3Controls[2].options[0].selected = false;
+	row3Controls[2].options[1].selected = true;
+	await submitListeners[0]({ target: form, preventDefault() {}, submitter });
+	assert.equal(fetched.length, 1);
+	assert.equal(fetched[0].method, "PATCH");
+	assert.equal(reloaded, 1);
+	const submitted = JSON.parse(fetched[0].body.get("stwRows"));
+	assert.deepEqual(submitted, [
+		{ id: "2", name: "Grace Hopper", role: "User" },
+		{ id: "3", name: "Alan", role: "Admin" }
+	]);
+
+	// Verify server-side STWActionRouter applies all rows in stwRows for CRUD and non-CRUD connectors.
+	const originalSupportsCrud = STWConnectors.supportsCrud;
+	const originalExecuteCrud = STWConnectors.executeCrud;
+	const originalExecuteAction = STWConnectors.executeAction;
+	const crudCalls = [];
+	const actionCalls = [];
+	try {
+		STWConnectors.supportsCrud = async (connector) => connector === "sql";
+		STWConnectors.executeCrud = async (session, target, operation, fields, key) => {
+			crudCalls.push({ operation, fields, key, placeholderName: session.placeholders.get("@@name") });
+			return { fields, affectedRows: 1, keyValue: fields[key] };
+		};
+		STWConnectors.executeAction = async (session, connector, command, method, fields) => {
+			actionCalls.push({ connector, command, method, fields, placeholderId: session.placeholders.get("@@id") });
+			return { fields, affectedRows: 1 };
+		};
+
+		const formData = new FormData();
+		formData.set("stwRows", JSON.stringify([
+			{ id: "2", name: "Grace Hopper", role: "User", stwIgnored: "x" },
+			{ id: "3", name: "Alan", role: "Admin" }
+		]));
+		const session = { placeholders: new Map([["@@stwlanguage", "en"]]) };
+		const router = new STWActionRouter();
+		const crudResult = await router.execute({
+			action: "stwupdate",
+			args: [],
+			content: {
+				connector: "sql",
+				query: "SELECT * FROM users",
+				layout: new Map([["en", new STWLayout("\\s('key=id') l('Name')e l('Role')e")]])
+			},
+			formData,
+			session,
+			url: "/users",
+			req: { url: "/users" }
+		});
+		assert.equal(crudResult.ok, true);
+		assert.equal(crudResult.data.affectedRows, 2);
+		assert.equal(session.placeholders.get("@@stwkeyvalue"), "3");
+		assert.deepEqual(crudCalls, [
+			{ operation: "update", fields: { id: "2", name: "Grace Hopper", role: "User" }, key: "id", placeholderName: "Grace Hopper" },
+			{ operation: "update", fields: { id: "3", name: "Alan", role: "Admin" }, key: "id", placeholderName: "Alan" }
+		]);
+
+		const apiResult = await router.execute({
+			action: "stwupdate",
+			args: [],
+			content: { connector: "api", query: "/users/@@id" },
+			formData,
+			session,
+			url: "/users",
+			req: { url: "/users" }
+		});
+		assert.equal(apiResult.ok, true);
+		assert.equal(apiResult.data.affectedRows, 2);
+		assert.deepEqual(actionCalls, [
+			{ connector: "api", command: "/users/@@id", method: "PATCH", fields: { id: "2", name: "Grace Hopper", role: "User" }, placeholderId: "2" },
+			{ connector: "api", command: "/users/@@id", method: "PATCH", fields: { id: "3", name: "Alan", role: "Admin" }, placeholderId: "3" }
+		]);
+
+		const badFormData = new FormData();
+		badFormData.set("stwRows", "{bad json");
+		const badResult = await router.execute({
+			action: "stwupdate",
+			args: [],
+			content: { connector: "sql", query: "SELECT * FROM users" },
+			formData: badFormData,
+			session,
+			url: "/users",
+			req: { url: "/users" }
+		});
+		assert.equal(badResult.ok, false);
+		assert.equal(badResult.error.name, "UpdateFailed");
+	} finally {
+		STWConnectors.supportsCrud = originalSupportsCrud;
+		STWConnectors.executeCrud = originalExecuteCrud;
+		STWConnectors.executeAction = originalExecuteAction;
+	}
+});
+
 test("search and filter actions redirect with the expected query-string behavior", async () => {
 	const router = new STWActionRouter();
 	const formData = new FormData();
@@ -4207,9 +4762,9 @@ test("the built-in wbol connector reads and updates WBOL content in-process", as
 	}
 });
 
-test("tree content renders path-based rows using the configured key", async () => {
+test("tree content renders path-based rows using the configured field", async () => {
 	const session = new STWSession("tree-path-session", {}, null);
-	const tree = new STWTree({ uuid: "tree-path", subtype: "Tree", layout: { en: "\\s('key=\"path\"')v(';;@@name')" } });
+	const tree = new STWTree({ uuid: "tree-path", subtype: "Tree", layout: { en: "\\s('field=\"path\"')v(';;@@name')" } });
 	const html = await tree.render(null, session, {
 		fields: ["path", "name"],
 		rows: [{ path: "parent", name: "Parent" }, { path: "parent/child", name: "Child" }]
@@ -5079,7 +5634,7 @@ test("authentication resolves role inheritance and filters privileged roles usin
 		assert.deepEqual(session.roles, ["user", "administrator"], "unset flags must disable root and development roles");
 		assert.equal(session.dev, false);
 		await STWSecurity.createUser("agent", "Agent", password, ["ai_agent"], "");
-		assert.deepEqual((await authenticate("agent")).roles, ["ai_agent", "user"], "ai_agent implies user and is not a development role");
+		assert.deepEqual((await authenticate("agent")).roles, ["ai_agent"], "ai_agent is exclusive, does not imply user, and is not a development role");
 
 		process.env.ALLOW_DEV = "true";
 		session = await authenticate();
@@ -5179,6 +5734,69 @@ test("LeadDeveloper and root can edit the portal without changing its visibility
 		assert.deepEqual(Object.fromEntries(portal.visibility), { root: true });
 		assert.equal(portal.isVisible({ roles: ["leaddeveloper", "developer"], portal }, "developer") & 1, 0);
 	} finally {
+		STWIndex.delete(portal.uuid);
+	}
+});
+
+test("LeadDeveloper and root can add areas, pages, and contents directly to the portal", async () => {
+	const portal = new STWPortal({
+		uuid: "portal-lead-add-test",
+		langs: ["en"],
+		name: { en: "Portal" },
+		slug: { en: "" },
+		visibility: { root: true, developer: false, guest: false, user: false }
+	});
+	const createdIds = [];
+	const call = (roles, path, method = "GET", body) => handleWbolApi(
+		new Request(`http://localhost/wbol${path}`, {
+			method,
+			headers: body === undefined ? {} : { "Content-Type": "application/json" },
+			body: body === undefined ? undefined : JSON.stringify(body)
+		}),
+		{
+			sessionId: "portal-add-session",
+			user: roles.includes("root") ? "root" : "lead",
+			roles,
+			placeholders: new Map([["@@stwlanguage", "en"], ["@@stwdefaultlanguage", "en"]]),
+			portal
+		}
+	);
+	try {
+		for (const roles of [["developer"], ["seo"], ["administrator"], ["leaddeveloper"], ["root"]]) {
+			const denied = await call(roles, "", "POST", {
+				parentId: portal.uuid,
+				element: { type: "Area", slug: { en: "denied" } }
+			});
+			assert.equal(denied.status, 403);
+		}
+		for (const roles of [["developer", "leaddeveloper", "user"], ["developer", "root", "leaddeveloper", "user"]]) {
+			for (const element of [
+				{ type: "Area", slug: { en: "newarea" } },
+				{ type: "Page", slug: { en: "newpage" } },
+				{ type: "Content", subtype: "Text", slug: { en: "newcontent" } }
+			]) {
+				const createResponse = await call(roles, "", "POST", { parentId: portal.uuid, element });
+				assert.equal(createResponse.status, 201, await createResponse.clone().text());
+				const created = await createResponse.json();
+				createdIds.push(created.uuid);
+				assert.deepEqual(created.visibility, { developer: true });
+				const treeResponse = await call(roles, "");
+				assert.equal(treeResponse.status, 200);
+				const tree = await treeResponse.json();
+				assert.ok(tree.children.some((child) => child.uuid === created.uuid),
+					`created ${element.type} must appear in the Studio tree`);
+				const blockResponse = await call(roles, `/${created.uuid}/block`, "POST");
+				assert.equal(blockResponse.status, 200);
+				const { token } = await blockResponse.json();
+				assert.equal((await call(roles, `/${created.uuid}`, "GET")).status, 200);
+				assert.equal((await call(roles, `/${created.uuid}`, "PATCH", { name: `Edited ${element.type}` })).status, 200);
+				assert.equal((await call(roles, `/${created.uuid}/block?token=${encodeURIComponent(token)}`, "DELETE")).status, 204);
+			}
+		}
+		assert.equal(portal.visibility.get("developer"), false);
+		assert.equal(portal.visibility.get("root"), true);
+	} finally {
+		for (const id of createdIds) STWIndex.delete(id);
 		STWIndex.delete(portal.uuid);
 	}
 });
@@ -7049,7 +7667,7 @@ test("AI agents read only names, slugs and metadata of AI-agent-visible elements
 	STWIndex.set(visibleId, content);
 	STWIndex.set(hiddenId, hidden);
 	content.blocked = "editor";
-	const session = { sessionId: "agent-session", user: "agent", roles: ["ai_agent", "user"], placeholders: new Map([["@@stwlanguage", "en"]]), portal };
+	const session = { sessionId: "agent-session", user: "agent", roles: ["ai_agent"], placeholders: new Map([["@@stwlanguage", "en"]]), portal };
 	const call = (path, method = "GET", body) => handleWbolApi(
 		new Request(`http://localhost/wbol/${path}`, {
 			method,
@@ -7301,9 +7919,19 @@ test("role assignments respect administrator, LeadDeveloper, and root boundaries
 		assert.equal(administratorDeveloperRoute.status, 403);
 		const rootSeoRoute = await request("users/developer/seo", "PATCH", { enabled: true }, ["root"]);
 		assert.equal(rootSeoRoute.status, 200);
-		const leadAgentGrant = await request("users/developer/ai_agent", "PATCH", { enabled: true }, ["leaddeveloper"]);
-		assert.deepEqual(await leadAgentGrant.json(), { user: "developer", role: "ai_agent", enabled: true });
-		assert.equal((await request("users/developer/ai_agent", "PATCH", { enabled: false }, ["administrator"])).status, 403);
+		// ai_agent is exclusive (like guest) and cannot be combined with developer or other roles.
+		assert.equal((await request("users/developer/ai_agent", "PATCH", { enabled: true }, ["leaddeveloper"])).status, 400);
+		assert.equal((await request("users", "POST", { user: "hybrid-agent", password: "pass", roles: ["ai_agent", "user"] }, ["leaddeveloper"])).status, 400);
+		assert.equal((await request("users", "POST", { user: "lead-human", password: "pass", roles: ["user"] }, ["leaddeveloper"])).status, 403);
+		const dedicatedAgent = await request("users", "POST", { user: "peer-agent", password: "pass", roles: ["ai_agent"] }, ["leaddeveloper"]);
+		assert.equal(dedicatedAgent.status, 201);
+		assert.equal((await dedicatedAgent.json()).roles, "ai_agent");
+		assert.equal((await request("users/peer-agent/developer", "PATCH", { enabled: true }, ["leaddeveloper"])).status, 400);
+		assert.equal((await request("users/peer-agent/ai_agent", "PATCH", { enabled: false }, ["administrator"])).status, 403);
+		const leadAgentRevoke = await request("users/peer-agent/ai_agent", "PATCH", { enabled: false }, ["leaddeveloper"]);
+		assert.deepEqual(await leadAgentRevoke.json(), { user: "peer-agent", role: "ai_agent", enabled: false });
+		const leadAgentRegrant = await request("users/peer-agent/ai_agent", "PATCH", { enabled: true }, ["leaddeveloper"]);
+		assert.deepEqual(await leadAgentRegrant.json(), { user: "peer-agent", role: "ai_agent", enabled: true });
 	} finally {
 		STWIndex.delete(element.uuid);
 		STWIndex.delete(portal.uuid);
@@ -7989,6 +8617,885 @@ test("MongoDB CRUD uses the native collection command and shared key contract", 
 		else process.env.CONNECTORS = previousPath;
 		await rm(directory, { recursive: true, force: true });
 	}
+});
+
+test("WBLL block comments, table footers, wrapping L, and bare hidden inputs work accurately", async () => {
+	const placeholders = new Map([["@@item", "Widget"], ["@@price", "12.50"], ["@@total", "25.00"], ["@@stwlanguage", "en"]]);
+	const session = { sessionId: "wbll-bugs", placeholders, baseurl: "", tz: "UTC" };
+
+	// Multiple block comments do not swallow tokens between them.
+	const commentsHtml = (await new STWLayout("/* first */ t('Keep') /* second */").render([], placeholders, session)).HTML;
+	assert.equal(commentsHtml, "Keep");
+
+	// Table footer renders summary cells from l()'s third argument and stays empty when absent.
+	const footerTable = new STWTable({
+		uuid: "tbl-footer",
+		subtype: "Table",
+		layout: { en: "l('Item;;Total')f l('Price;price;@@total')f" }
+	});
+	const footerHtml = await footerTable.render(null, session, {
+		fields: ["item", "price"],
+		rows: [{ item: "Widget", price: "12.50" }]
+	});
+	assert.match(footerHtml, /<tfoot><tr><td>Total<\/td><td>25\.00<\/td><\/tr><\/tfoot>/);
+
+	// Keyed row-edit table aligns tfoot with a leading empty cell.
+	const keyedFooter = new STWLayout("\\s('key=\"id\"') l('Item')f l('Price;;@@total')e b(';stwupdate')");
+	const keyedFootHtml = (await keyedFooter.render(["item", "price"], placeholders, session, "tfoot", "tbl-kf")).HTML;
+	assert.equal(keyedFootHtml, "<tr><td></td><td></td><td>25.00</td></tr>");
+
+	// Without any third argument on l(), tfoot stays empty.
+	const noFooter = new STWLayout("l('Item')f l('Price')f");
+	assert.equal((await noFooter.render(["item", "price"], placeholders, session, "tfoot", "tbl-nf")).HTML, "");
+
+	// L wraps without a `for` attribute, whereas l includes `for`.
+	const lowerLabel = (await new STWLayout("l('Item')e").render(["item"], placeholders, session)).HTML;
+	const upperLabel = (await new STWLayout("L('Item')e").render(["item"], placeholders, session)).HTML;
+	assert.match(lowerLabel, /^<label for="stwE0">Item<input id="stwE0"/);
+	assert.match(upperLabel, /^<label>Item<input id="stwE0"/);
+	assert.doesNotMatch(upperLabel, /<label[^>]*\bfor=/);
+
+	// Bare h consumes the active field name and value instead of name="null".
+	const bareHidden = (await new STWLayout("h").render(["item"], placeholders, session)).HTML;
+	assert.match(bareHidden, /<input[^>]*name="item"[^>]*value="Widget"[^>]*type="hidden">/);
+});
+
+test("WBLL e supports numeric and date masks as well as inline and connector datalists", async () => {
+	const placeholders = new Map([
+		["@@rent", "1234.5"],
+		["@@created", "2025-11-30T14:30:00Z"],
+		["@@city", "Milan"],
+		["@@stwlanguage", "en"]
+	]);
+	const session = { placeholders, baseurl: "", tz: "UTC" };
+
+	const decimalInput = (await new STWLayout("e('#,##0.00;rent;450.00')").render([], placeholders, session)).HTML;
+	assert.match(decimalInput, /type="number"/);
+	assert.match(decimalInput, /step="0\.01"/);
+	assert.match(decimalInput, /inputmode="decimal"/);
+	assert.match(decimalInput, /name="rent"/);
+	assert.match(decimalInput, /value="450\.00"/);
+
+	const intInput = (await new STWLayout("e('#,##0;count;5')").render([], placeholders, session)).HTML;
+	assert.match(intInput, /type="number"[^>]*step="1"[^>]*inputmode="numeric"/);
+
+	const dateInput = (await new STWLayout("e('yyyy-MM-dd;created')").render([], placeholders, session)).HTML;
+	assert.match(dateInput, /type="date"/);
+	const dtInput = (await new STWLayout("e('yyyy-MM-dd HH:mm;created')").render([], placeholders, session)).HTML;
+	assert.match(dtInput, /type="datetime-local"/);
+	const timeInput = (await new STWLayout("e('HH:mm;created')").render([], placeholders, session)).HTML;
+	assert.match(timeInput, /type="time"/);
+	const monthInput = (await new STWLayout("e('yyyy-MM;created')").render([], placeholders, session)).HTML;
+	assert.match(monthInput, /type="month"/);
+
+	// Inline arity-1 datalist skips the arity slot and escapes options.
+	const inlineList = (await new STWLayout("e(';city;Milan;1;Milan;Paris;A & B')").render([], placeholders, session)).HTML;
+	assert.match(inlineList, /<datalist id="stwE0_options"><option value="Milan"><\/option><option value="Paris"><\/option><option value="A &amp; B"><\/option><\/datalist>/);
+	assert.match(inlineList, /<input[^>]*list="stwE0_options"/);
+	assert.doesNotMatch(inlineList, /<option value="1">/);
+
+	// Connector-backed 1-column datalist works and rejects multi-column results.
+	const connList = (await new STWLayout('e(\';city;Milan;json;[{"name":"Milan"},{"name":"Berlin"}]\')').render([], placeholders, session)).HTML;
+	assert.match(connList, /<datalist id="stwE0_options"><option value="Milan"><\/option><option value="Berlin"><\/option><\/datalist>/);
+	await assert.rejects(
+		new STWLayout('e(\';city;;json;[{"a":"1","b":"2"}]\')').render([], placeholders, session),
+		/one column/
+	);
+});
+
+test("WBLL c, r, i, and n handle inline choices, escaping, checked state, and connector queries", async () => {
+	const placeholders = new Map([
+		["@@bits", "5"],
+		["@@tags", "a,c"],
+		["@@status", "1"],
+		["@@code", "2"],
+		["@@stwlanguage", "en"]
+	]);
+	const session = { placeholders, baseurl: "", tz: "UTC" };
+
+	// Inline arity-1 checkbox checks bitmask bits (5 = 1 + 4 -> first and third).
+	const bitmask = (await new STWLayout("c('bits;@@bits;1;Read;Write;Exec')").render([], placeholders, session)).HTML;
+	assert.match(bitmask, /type="checkbox" value="1" checked> Read/);
+	assert.match(bitmask, /type="checkbox" value="2"> Write/);
+	assert.match(bitmask, /type="checkbox" value="4" checked> Exec/);
+
+	// Inline arity-2 checkbox checks comma-separated selections.
+	const multiInline = (await new STWLayout("c('tags;@@tags;2;a;Alpha;b;Beta;c;Gamma')").render([], placeholders, session)).HTML;
+	assert.match(multiInline, /type="checkbox" value="a" checked> Alpha/);
+	assert.match(multiInline, /type="checkbox" value="b"> Beta/);
+	assert.match(multiInline, /type="checkbox" value="c" checked> Gamma/);
+
+	// Grouped inline arity-3 checkboxes escape onchange attribute and check multiple selections.
+	const groupedInline = (await new STWLayout("c('tags;@@tags;3;a;A & 1;Grp & 1;b;B;Grp & 1;c;C;Grp 2')").render([], placeholders, session)).HTML;
+	assert.match(groupedInline, /onchange="[^"]*&quot;hidden&quot;[^"]*"/);
+	assert.match(groupedInline, /<legend>Grp &amp; 1<\/legend>/);
+	assert.match(groupedInline, /type="checkbox" value="a" checked> A &amp; 1/);
+	assert.match(groupedInline, /type="checkbox" value="b"> B/);
+	assert.match(groupedInline, /type="checkbox" value="c" checked> C/);
+
+	// i and n support inline arities 1 and 2 as well as 1- and 2-column connector queries, including inside anchors.
+	const iArity1 = (await new STWLayout("i('1;img0.png;img1.png')\\a('alt=\"State\"')").render(["status"], placeholders, session)).HTML;
+	assert.equal(iArity1, '<img alt="State" src="img1.png">');
+	const iArity2 = (await new STWLayout("i('2;1;one.png;2;two.png')").render(["code"], placeholders, session)).HTML;
+	assert.equal(iArity2, '<img src="two.png">');
+	const iConn = (await new STWLayout('i(\'json;[{"id":"1","url":"a.png"},{"id":"2","url":"b.png"}]\')').render(["code"], placeholders, session)).HTML;
+	assert.equal(iConn, '<img src="b.png">');
+
+	const nConn = (await new STWLayout('n(\'json;[{"id":"1","label":"Active"},{"id":"2","label":"Inactive"}]\')').render(["code"], placeholders, session)).HTML;
+	assert.equal(nConn, "Inactive");
+	const nConn1 = (await new STWLayout('n(\'json;[{"label":"Low"},{"label":"Medium"}]\')').render(["status"], placeholders, session)).HTML;
+	assert.equal(nConn1, "Medium");
+
+	const anchorN = (await new STWLayout('a(\'/item\')n(\'json;[{"id":"2","label":"Inactive"}]\')').render(["code"], placeholders, session)).HTML;
+	assert.equal(anchorN, '<a href="/item">Inactive</a>');
+	const anchorI = (await new STWLayout('a(\'/item\')i(\'json;[{"id":"2","url":"b.png"}]\')').render(["code"], placeholders, session)).HTML;
+	assert.equal(anchorI, '<a href="/item"><img src="b.png"></a>');
+
+	await assert.rejects(
+		new STWLayout('n(\'json;[{"a":"1","b":"2","c":"3"}]\')').render(["code"], placeholders, session),
+		/one to two columns/
+	);
+	await assert.rejects(
+		new STWLayout('i(\'json;[{"a":"1","b":"2","c":"3"}]\')').render(["code"], placeholders, session),
+		/one to two columns/
+	);
+});
+
+test("disabled and enabled layout settings map form symbols to read-only equivalents in forms and tables", async () => {
+	const row = {
+		id: "7",
+		amount: "1234.5",
+		secret: "top-secret",
+		notes: "Line 1\r\nLine 2\nLine <3>",
+		role: "2",
+		tags: "a,b",
+		flags: "5",
+		choice: "b",
+		active: "1",
+		doc: "report.pdf"
+	};
+	const fields = ["id", "amount", "secret", "notes", "role", "tags", "flags", "choice", "active", "doc"];
+	const session = { sessionId: "disabled-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const bodyLayout = [
+		"l('ID')h",
+		"l('Amount')e('#,##0.00')",
+		"l('Secret')w",
+		"l('Notes')m",
+		"l('Role')d(';;2;1;Admin;2;Editor')",
+		"l('Tags')s(';;2;a;Alpha;b;Beta;c;Gamma')",
+		"l('Flags')c(';;1;Read;Write;Exec')",
+		"l('Choice')r(';;2;a;One;b;Two')",
+		"l('Active')c",
+		"l('Doc')u",
+		"b(';stwupdate')b(';stwdelete')b(';stwinsert')b('.;stwsearch')"
+	].join(" ");
+
+	for (const flag of ['disabled', 'disabled="true"', 'enabled="false"', 'enabled="0"']) {
+		const form = new STWForm({
+			uuid: "frm-disabled",
+			subtype: "Form",
+			layout: { en: `\\s('${flag}') ${bodyLayout}` }
+		});
+		const formHtml = await form.render(null, session, { fields, rows: [row] });
+		// e -> f (formatted), w -> f, m -> f (with CR/LF as <br>), d & s -> n
+		assert.match(formHtml, />Amount1,234\.50<\/label>/);
+		assert.match(formHtml, />Secrettop-secret<\/label>/);
+		assert.match(formHtml, />NotesLine 1<br>Line 2<br>Line &lt;3&gt;<\/label>/);
+		assert.match(formHtml, />RoleEditor<\/label>/);
+		assert.match(formHtml, />TagsAlpha, Beta<\/label>/);
+		// c & r remain rendered as disabled inputs (including standalone c)
+		assert.match(formHtml, /type="checkbox" value="1" checked disabled> Read/);
+		assert.match(formHtml, /type="checkbox" value="2" disabled> Write/);
+		assert.match(formHtml, /type="checkbox" value="4" checked disabled> Exec/);
+		assert.match(formHtml, /type="radio" value="b" checked disabled> Two/);
+		assert.match(formHtml, /<input[^>]*name="active"[^>]*\bdisabled\b[^>]*type="checkbox">/);
+		// No editable text/number/password/textarea/select/file inputs, no WBLL hidden input for id, no action buttons
+		assert.doesNotMatch(formHtml, /<input[^>]*name="amount"/);
+		assert.doesNotMatch(formHtml, /<input[^>]*type="password"/);
+		assert.doesNotMatch(formHtml, /<textarea\b/);
+		assert.doesNotMatch(formHtml, /<select\b/);
+		assert.doesNotMatch(formHtml, /<input[^>]*name="id"/);
+		assert.doesNotMatch(formHtml, /<input[^>]*type="file"/);
+		assert.doesNotMatch(formHtml, /<button\b/);
+
+		const table = new STWTable({
+			uuid: "tbl-disabled",
+			subtype: "Table",
+			layout: { en: `\\s('key="id" ${flag}') ${bodyLayout}` }
+		});
+		const tableHtml = await table.render(null, session, { fields, rows: [row] });
+		const tableMarkup = /<table>([\s\S]*?)<\/table>/.exec(tableHtml)?.[1] || "";
+		const tbody = /<tbody>([\s\S]*?)<\/tbody>/.exec(tableMarkup)?.[1] || "";
+		assert.match(tbody, /<td><\/td><td>1,234\.50<\/td><td>top-secret<\/td><td>Line 1<br>Line 2<br>Line &lt;3&gt;<\/td><td>Editor<\/td><td>Alpha, Beta<\/td>/);
+		assert.match(tbody, /type="checkbox" value="1" checked disabled> Read/);
+		assert.match(tbody, /type="radio" value="b" checked disabled> Two/);
+		assert.match(tbody, /<input[^>]*name="active"[^>]*\bdisabled\b[^>]*type="checkbox">/);
+		assert.match(tbody, /<td><\/td><\/tr>$/);
+		// Disabled table suppresses edit/insert/bulk/search UI and action buttons.
+		assert.doesNotMatch(tableMarkup, /stwTableEditRow|stwTableEditTemplate|data-stw-insert-row|data-stw-bulk-row|data-stw-bulk-actions|value="stwsearch"|value="stwupdate"/);
+		assert.doesNotMatch(tbody, /<input[^>]*name="amount"|<input[^>]*type="password"|<textarea\b|<select\b|<input[^>]*type="file"|<input[^>]*name="id"/);
+	}
+
+	// Explicitly enabled settings (disabled="false", enabled="true", enabled="1") keep forms and tables editable.
+	for (const flag of ['disabled="false"', 'enabled="true"', 'enabled="1"']) {
+		const form = new STWForm({
+			uuid: "frm-enabled",
+			subtype: "Form",
+			layout: { en: `\\s('${flag}') l('Amount')e('#,##0.00') l('Doc')u b(';stwupdate')` }
+		});
+		const formHtml = await form.render(null, session, { fields: ["amount", "doc"], rows: [row] });
+		assert.match(formHtml, /<input[^>]*type="number"[^>]*name="amount"/);
+		assert.doesNotMatch(formHtml, /<input[^>]*name="amount"[^>]*\bdisabled\b/);
+		assert.match(formHtml, /<input[^>]*type="file"/);
+		assert.match(formHtml, /<button[^>]*value="stwupdate"/);
+
+		const table = new STWTable({
+			uuid: "tbl-enabled",
+			subtype: "Table",
+			layout: { en: `\\s('key="id" ${flag}') l('Amount')e b(';stwupdate')` }
+		});
+		const tableHtml = await table.render(null, session, { fields: ["amount"], rows: [row] });
+		assert.match(tableHtml, /stwTableEditRow/);
+		assert.match(tableHtml, /value="stwupdate"/);
+	}
+});
+
+test("exclusive ai_agent role serves structured JSON blueprints without live data and feeds peer Studio AI Assistants", async () => {
+	const previousUsers = process.env.USERS;
+	const previousPeers = process.env.AGENT_PEERS;
+	const previousAllowAi = process.env.ALLOW_AI;
+	const previousToken = process.env.STW_ASSISTANT_TOKEN;
+	const previousCommand = STWConnectors.command;
+	const previousQuery = STWConnectors.query;
+	const directory = await mkdtemp(join(tmpdir(), "stw-agent-community-"));
+	const portal = new STWPortal({
+		uuid: "xCommunityPortal000001",
+		langs: ["en", "it"],
+		name: { en: "Catalog Portal", it: "Portale Catalogo" },
+		metadata: { en: "# Catalog Portal\nShared e-commerce scaffolding." }
+	});
+	const sharedArea = new STWArea({
+		uuid: "aCommunityArea00000001",
+		name: { en: "Catalog", it: "Catalogo" },
+		slug: { en: "catalog", it: "catalogo" },
+		metadata: { en: "<section><purpose>Product browsing</purpose></section>" },
+		visibility: { ai_agent: true }
+	});
+	const sharedPage = new STWPage({
+		uuid: "pCommunityPage00000001",
+		name: { en: "Products" },
+		slug: { en: "products" },
+		metadata: { en: "## Products\nSearchable catalog table." },
+		visibility: { ai_agent: true }
+	});
+	const sharedTable = new STWTable({
+		uuid: "cCommunityTable0000001",
+		subtype: "Table",
+		section: "main",
+		sequence: 1,
+		connector: "erp",
+		query: "SELECT secret_col, price FROM private_secret_table WHERE secret = 'topsecret'",
+		params: "category=@cat",
+		name: { en: "Product List" },
+		slug: { en: "list" },
+		metadata: { en: "Lists products with formatted prices." },
+		layout: { en: "\\s('key=\"id\" caption=\"Products\"') l('Code')f l('Price')e('#,##0.00;price') l('Status')d('status;;2;1;Active;2;Archived') b('.;stwsearch') b('/;stwupdate')" },
+		visibility: { ai_agent: true }
+	});
+	const privateArea = new STWArea({
+		uuid: "aCommunityPrivate00001",
+		name: { en: "HR" },
+		slug: { en: "hr" },
+		visibility: { user: true }
+	});
+	const privatePage = new STWPage({
+		uuid: "pCommunityPrivate00001",
+		name: { en: "Internal HR" },
+		slug: { en: "salaries" }
+	});
+	sharedPage.children.push(sharedTable);
+	sharedTable.parent = sharedPage;
+	sharedArea.children.push(sharedPage);
+	sharedPage.parent = sharedArea;
+	privateArea.children.push(privatePage);
+	privatePage.parent = privateArea;
+	portal.children.push(sharedArea, privateArea);
+	sharedArea.parent = portal;
+	privateArea.parent = portal;
+	for (const el of [portal, sharedArea, sharedPage, sharedTable, privateArea, privatePage]) STWIndex.set(el.uuid, el);
+
+	try {
+		process.env.USERS = join(directory, "users.json");
+		process.env.AGENT_PEERS = join(directory, "agent-peers.json");
+		process.env.ALLOW_AI = "true";
+		process.env.STW_ASSISTANT_TOKEN = "x".repeat(40);
+
+		// Exclusive role resolution: ai_agent never implies user and cannot combine with other roles.
+		assert.deepEqual(resolveRoles(["ai_agent"]), ["ai_agent"]);
+		assert.deepEqual(resolveRoles(["ai_agent", "user", "developer"]), ["ai_agent"]);
+		await assert.rejects(STWSecurity.createUser("bad-agent", "Bad", "secret", ["ai_agent", "user"], ""), /cannot be combined/);
+		await STWSecurity.createUser("peer-bot", "Peer Bot", "agent-pass-123", ["ai_agent"], "");
+		await STWSecurity.createUser("human-dev", "Human Dev", "human-pass-123", ["developer"], "");
+
+		// Connectors must NEVER be executed while serving ai_agent requests.
+		STWConnectors.command = async () => { throw new Error("Live connector command must not run for ai_agent"); };
+		STWConnectors.query = async () => { throw new Error("Live connector query must not run for ai_agent"); };
+
+		const guestSession = new STWSession("guest-for-basic", {}, portal);
+		const basicHeader = (u, p) => ({ Authorization: `Basic ${Buffer.from(`${u}:${p}`).toString("base64")}` });
+
+		// Human/developer credentials are rejected on Basic Auth (401).
+		const rejectedHuman = await handleHttp(
+			new Request("http://peer.test/", { headers: basicHeader("human-dev", "human-pass-123") }),
+			guestSession,
+			"guest-for-basic"
+		);
+		assert.equal(rejectedHuman.status, 401);
+
+		// Authenticated ai_agent receives stw.agent.v1 JSON blueprint at portal root and page paths.
+		const rootRes = await handleHttp(
+			new Request("http://peer.test/", { headers: basicHeader("peer-bot", "agent-pass-123") }),
+			guestSession,
+			"guest-for-basic"
+		);
+		assert.equal(rootRes.status, 200);
+		assert.equal(rootRes.headers.get("x-stw-agent-contract"), "stw.agent.v1");
+		const rootJson = await rootRes.json();
+		assert.equal(rootJson.contract, "stw.agent.v1");
+		assert.equal(rootJson.portal.name, "Catalog Portal");
+		assert.deepEqual(rootJson.element.children.map((c) => c.slug), ["catalog"]);
+
+		const pageRes = await handleHttp(
+			new Request("http://peer.test/catalog/products", { headers: basicHeader("peer-bot", "agent-pass-123") }),
+			guestSession,
+			"guest-for-basic"
+		);
+		assert.equal(pageRes.status, 200);
+		const pageJson = await pageRes.json();
+		assert.equal(pageJson.element.metadata, "## Products\nSearchable catalog table.");
+		assert.equal(pageJson.contents.length, 1);
+		const tableBp = pageJson.contents[0];
+		assert.equal(tableBp.subtype, "Table");
+		assert.match(tableBp.scaffolding.layout, /caption="Products"/);
+		assert.deepEqual(tableBp.scaffolding.parameters.request, ["cat"]);
+		assert.deepEqual(tableBp.scaffolding.actions.map((a) => a.action), ["stwsearch", "stwupdate"]);
+		assert.equal(tableBp.schema.fields.find((f) => f.name === "price").kind, "number");
+		assert.equal(tableBp.schema.syntheticExample.price, 123.45);
+		assert.equal(tableBp.schema.syntheticExample.status, "1");
+		// Zero live data, SQL queries, passwords, or users leak in the contract.
+		const serialized = JSON.stringify(pageJson);
+		assert.doesNotMatch(serialized, /private_secret_table|topsecret|agent-pass-123|human-dev/);
+
+		// User-only area/page is invisible to ai_agent (404), and writes are forbidden (403).
+		const hiddenRes = await handleHttp(
+			new Request("http://peer.test/hr/salaries", { headers: basicHeader("peer-bot", "agent-pass-123") }),
+			guestSession,
+			"guest-for-basic"
+		);
+		assert.equal(hiddenRes.status, 404);
+		const writeRes = await handleHttp(
+			new Request("http://peer.test/catalog/products", { method: "POST", headers: basicHeader("peer-bot", "agent-pass-123") }),
+			guestSession,
+			"guest-for-basic"
+		);
+		assert.equal(writeRes.status, 403);
+
+		// LeadDeveloper registers the peer portal via /wbol/agent-peers; password is redacted on GET.
+		const leadReq = (path, method, body, roles = ["leaddeveloper"]) => handleWbolApi(
+			new Request(`http://localhost/wbol/${path}`, {
+				method,
+				headers: body === undefined ? {} : { "Content-Type": "application/json" },
+				body: body === undefined ? undefined : JSON.stringify(body)
+			}),
+			{ roles, portal }
+		);
+		assert.equal((await leadReq("agent-peers", "POST", { id: "partner", name: "Partner", url: "http://peer.test", user: "peer-bot", password: "agent-pass-123" }, ["administrator"])).status, 403);
+		const addedPeer = await leadReq("agent-peers", "POST", {
+			id: "partner",
+			name: "Partner Catalog",
+			url: "http://peer.test",
+			user: "peer-bot",
+			password: "agent-pass-123"
+		});
+		assert.equal(addedPeer.status, 201);
+		const addedJson = await addedPeer.json();
+		assert.equal(addedJson.hasPassword, true);
+		assert.equal("password" in addedJson, false);
+
+		// Developer can list redacted peers, and Studio AI Assistant fetches peer blueprints into chat payload.
+		const devList = await (await leadReq("agent-peers", "GET", undefined, ["developer"])).json();
+		assert.equal(devList.length, 1);
+		assert.equal("password" in devList[0], false);
+
+		const localDevSession = new STWSession("local-dev", {}, portal);
+		localDevSession.roles = ["developer", "user"];
+		let capturedChatBody = null;
+		const peerFetch = async (url, init = {}) => {
+			if (String(url).startsWith("http://peer.test")) {
+				return handleHttp(new Request(url, { method: init.method || "GET", headers: init.headers }), new STWSession("ephemeral", {}, portal), "ephemeral");
+			}
+			capturedChatBody = JSON.parse(init.body);
+			return new Response(JSON.stringify({ answer: "Learned from Partner Catalog.", changes: {} }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" }
+			});
+		};
+		const peersRes = await handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/peers?peer=partner&path=/catalog/products"),
+			localDevSession,
+			{ fetchImpl: peerFetch, collectSchemas: async () => [] }
+		);
+		assert.equal(peersRes.status, 200);
+		const peersPayload = await peersRes.json();
+		assert.equal(peersPayload.blueprint.contents[0].subtype, "Table");
+
+		const chatRes = await handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/chat", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ consent: true, message: "Borrow the catalog table pattern", peerPath: "/catalog/products" })
+			}),
+			localDevSession,
+			{ fetchImpl: peerFetch, collectSchemas: async () => [] }
+		);
+		assert.equal(chatRes.status, 200);
+		assert.ok(Array.isArray(capturedChatBody.peers));
+		assert.equal(capturedChatBody.peers[0].id, "partner");
+		assert.equal(capturedChatBody.peers[0].contents[0].subtype, "Table");
+		assert.doesNotMatch(JSON.stringify(capturedChatBody), /agent-pass-123|private_secret_table/);
+	} finally {
+		STWConnectors.command = previousCommand;
+		STWConnectors.query = previousQuery;
+		if (previousUsers === undefined) delete process.env.USERS;
+		else process.env.USERS = previousUsers;
+		if (previousPeers === undefined) delete process.env.AGENT_PEERS;
+		else process.env.AGENT_PEERS = previousPeers;
+		if (previousAllowAi === undefined) delete process.env.ALLOW_AI;
+		else process.env.ALLOW_AI = previousAllowAi;
+		if (previousToken === undefined) delete process.env.STW_ASSISTANT_TOKEN;
+		else process.env.STW_ASSISTANT_TOKEN = previousToken;
+		for (const el of [portal, sharedArea, sharedPage, sharedTable, privateArea, privatePage]) STWIndex.delete(el.uuid);
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("metadata validates CIA governance indices and policies, rolls them up in stw.agent.v1, and powers Studio's manifest form", async () => {
+	const previousUsers = process.env.USERS;
+	const previousPeers = process.env.AGENT_PEERS;
+	const previousAllowAi = process.env.ALLOW_AI;
+	const previousToken = process.env.STW_ASSISTANT_TOKEN;
+	const directory = await mkdtemp(join(tmpdir(), "stw-governance-manifest-"));
+	const portal = new STWPortal({
+		uuid: "xGovPortal000000000001",
+		langs: ["en"],
+		name: { en: "Enterprise Portal" },
+		metadata: { en: JSON.stringify({ purpose: "Corporate operations", availability: 2, policies: ["GDPR"] }) }
+	});
+	const area = new STWArea({
+		uuid: "aGovArea00000000000001",
+		name: { en: "Finance" },
+		slug: { en: "finance" },
+		metadata: { en: JSON.stringify({ purpose: "Finance area", privacy: 2, security: 2, policies: ["GDPR", "trade-policy"] }) },
+		visibility: { developer: true, ai_agent: true }
+	});
+	const page = new STWPage({
+		uuid: "pGovPage00000000000001",
+		name: { en: "Expenses" },
+		slug: { en: "expenses" },
+		metadata: { en: JSON.stringify({ purpose: "Travel expense claims", privacy: 3 }) },
+		visibility: { developer: true, ai_agent: true }
+	});
+	const content = new STWTable({
+		uuid: "cGovTable0000000000001",
+		subtype: "Table",
+		section: "main",
+		sequence: 1,
+		name: { en: "Expense Claims" },
+		slug: { en: "claims" },
+		metadata: {
+			en: JSON.stringify({
+				purpose: "Expense ledger feeding finance dashboards",
+				privacy: 4,
+				security: 3,
+				availability: 4,
+				domain: "finance",
+				policies: [
+					{ id: "GDPR", category: "regulatory", summary: "Retain receipts per tax law" },
+					{ id: "travel-policy", category: "travel", summary: "Receipts required over 50 EUR" }
+				],
+				tags: ["expenses", "kpi"]
+			})
+		},
+		layout: { en: "l('Amount')e('#,##0.00;amount') b(';stwupdate')" },
+		visibility: { developer: true, ai_agent: true }
+	});
+	page.children.push(content);
+	content.parent = page;
+	area.children.push(page);
+	page.parent = area;
+	portal.children.push(area);
+	area.parent = portal;
+	for (const el of [portal, area, page, content]) STWIndex.set(el.uuid, el);
+
+	try {
+		process.env.USERS = join(directory, "users.json");
+		process.env.AGENT_PEERS = join(directory, "agent-peers.json");
+		process.env.ALLOW_AI = "true";
+		process.env.STW_ASSISTANT_TOKEN = "y".repeat(40);
+		await STWSecurity.createUser("gov-agent", "Gov Agent", "gov-secret-1", ["ai_agent"], "");
+
+		// Validation via PATCH /wbol/:uuid rejects invalid privacy/security/availability/policies.
+		const devSession = { sessionId: "gov-dev", user: "dev", roles: ["developer", "user"], placeholders: new Map([["@@stwlanguage", "en"]]), portal };
+		const patchMeta = (meta) => handleWbolApi(new Request(`http://localhost/wbol/${page.uuid}`, {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ metadata: typeof meta === "string" ? meta : JSON.stringify(meta) })
+		}), devSession);
+		assert.equal((await patchMeta({ privacy: 6 })).status, 400);
+		assert.equal((await patchMeta({ security: -1 })).status, 400);
+		assert.equal((await patchMeta({ availability: 2.5 })).status, 400);
+		assert.equal((await patchMeta({ privacy: "3" })).status, 400);
+		assert.equal((await patchMeta({ policies: "GDPR" })).status, 400);
+		assert.equal((await patchMeta({ policies: [{ category: "travel" }] })).status, 400);
+		assert.equal((await patchMeta({ tags: ["ok", ""] })).status, 400);
+		assert.equal((await patchMeta({
+			purpose: "Travel expense claims",
+			privacy: 3,
+			security: 2,
+			availability: 2,
+			policies: [{ id: "service-sla", category: "service" }],
+			tags: ["travel"]
+		})).status, 200);
+
+		// Roll-up in stw.agent.v1: page inherits max(privacy=4, security=3, availability=4) and union of policies (preferring structured GDPR).
+		const authHeader = { Authorization: `Basic ${Buffer.from("gov-agent:gov-secret-1").toString("base64")}` };
+		const pageRes = await handleHttp(
+			new Request("http://gov.test/finance/expenses", { headers: authHeader }),
+			new STWSession("gov-guest", {}, portal),
+			"gov-guest"
+		);
+		assert.equal(pageRes.status, 200);
+		const bp = await pageRes.json();
+		assert.equal(bp.element.governance.privacy, 4);
+		assert.equal(bp.element.governance.security, 3);
+		assert.equal(bp.element.governance.availability, 4);
+		const policyIds = bp.element.governance.policies.map((p) => typeof p === "string" ? p : p.id).sort();
+		assert.deepEqual(policyIds, ["GDPR", "service-sla", "travel-policy"]);
+		const gdpr = bp.element.governance.policies.find((p) => typeof p === "object" && p.id === "GDPR");
+		assert.equal(gdpr.category, "regulatory");
+		// Portal root rolls up across the area/page/content subtree too.
+		assert.equal(bp.portal.governance.privacy, 4);
+		assert.equal(bp.portal.governance.security, 3);
+		assert.equal(bp.portal.governance.availability, 4);
+		assert.ok(bp.portal.governance.policies.some((p) => p === "trade-policy" || p.id === "trade-policy"));
+
+		// Verify Studio's Element metadata content in stwStudio.wbol parses cleanly and manages key=value and key=array pairs.
+		const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+		const studioWbol = WBOL(studioXml);
+		const findNode = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findNode(ch, id), null);
+		const metaContentDef = findNode(studioWbol, "c3K5qDV2B2M7YXc4kUzTwll");
+		assert.ok(metaContentDef, "Element metadata content exists in stwStudio.wbol");
+		const metaLayout = new STWLayout(metaContentDef.layout.en);
+		const encodedInitial = encodeURIComponent(JSON.stringify({
+			author: "alice",
+			created: "2026-01-01T00:00:00Z",
+			purpose: "Old purpose",
+			privacy: 2,
+			policies: ["GDPR"],
+			tags: ["core"],
+			region: "EU",
+			regions: ["IT", "DE"]
+		}));
+		const formPlaceholders = new Map([
+			["@@stwlanguage", "en"],
+			["@@uuid", page.uuid],
+			["@@metadata", ""],
+			["@@metadataencoded", encodedInitial],
+			["@@metadatalocked", "false"],
+			["@stwblocktoken", "tok"]
+		]);
+		const renderedEditable = (await metaLayout.render([], formPlaceholders, devSession)).HTML;
+		assert.match(renderedEditable, /name="metadata"/);
+		assert.match(renderedEditable, /data-stw-metadata-manifest/);
+		assert.match(renderedEditable, /_stwStudioMetadataInit\(\)/);
+		// Locked/readonly mode omits hidden input and flags data-stw-readonly="true".
+		const lockedPlaceholders = new Map(formPlaceholders);
+		lockedPlaceholders.set("@@metadatalocked", "true");
+		const renderedReadonly = (await metaLayout.render([], lockedPlaceholders, devSession)).HTML;
+		assert.doesNotMatch(renderedReadonly, /name="metadata"/);
+		assert.match(renderedReadonly, /data-stw-readonly="true"/);
+
+		// Execute _stwStudioMetadataInit in a lightweight DOM harness to verify manifest serialization.
+		const scriptStart = studioXml.indexOf("const _STW_MANIFEST_SCALES");
+		const scriptEnd = studioXml.indexOf("function _stwStudioVisibilityRolesInit()");
+		assert.ok(scriptStart > 0 && scriptEnd > scriptStart);
+		const manifestScript = studioXml.slice(scriptStart, scriptEnd);
+		const makeEl = (tag) => {
+			const el = {
+				tagName: tag.toUpperCase(),
+				className: "",
+				textContent: "",
+				value: "",
+				type: "",
+				placeholder: "",
+				disabled: false,
+				selected: false,
+				dataset: {},
+				children: [],
+				listeners: new Map(),
+				append(...nodes) { this.children.push(...nodes); },
+				addEventListener(ev, fn) { this.listeners.set(ev, fn); },
+				querySelector(sel) { return sel === 'input[name="metadata"]' ? hiddenInput : null; },
+				closest(sel) { return sel === "form" ? formEl : null; },
+				set innerHTML(v) { if (v === "") this.children = []; }
+			};
+			return el;
+		};
+		const hiddenInput = makeEl("input");
+		const formEl = makeEl("form");
+		const hostEl = makeEl("span");
+		hostEl.dataset = { stwReadonly: "false", stwMetadata: encodedInitial };
+		const ctx = {
+			document: {
+				querySelectorAll: (sel) => sel === "[data-stw-metadata-manifest]" ? [hostEl] : [],
+				createElement: makeEl
+			}
+		};
+		runInNewContext(manifestScript + "\n_stwStudioMetadataInit();", ctx);
+		const synced = JSON.parse(hiddenInput.value);
+		assert.equal(synced.author, "alice");
+		assert.equal(synced.purpose, "Old purpose");
+		assert.equal(synced.privacy, 2);
+		assert.deepEqual(synced.policies, ["GDPR"]);
+		assert.deepEqual(synced.tags, ["core"]);
+		assert.equal(synced.region, "EU");
+		assert.deepEqual(synced.regions, ["IT", "DE"]);
+
+		// Mutate project-defined key=value (privacy) and key=array (policies, tags) entries; no custom key adder exists.
+		const grid = hostEl.children[0];
+		assert.equal(hostEl.children.some((c) => c.className === "stwManifestAdder"), false);
+		const privacySelect = grid.children[1].children[1];
+		privacySelect.value = "4";
+		privacySelect.listeners.get("change")();
+		const policiesRow = grid.children.find((r) => r.children[0].textContent === "policies");
+		const addPolicyBtn = policiesRow.children[1].children.at(-1);
+		addPolicyBtn.listeners.get("click")({ preventDefault() {} });
+		const updatedPoliciesRow = hostEl.children[0].children.find((r) => r.children[0].textContent === "policies");
+		const newPolicyItem = updatedPoliciesRow.children[1].children[1];
+		newPolicyItem.children[0].value = "travel-policy";
+		newPolicyItem.children[0].listeners.get("input")();
+		newPolicyItem.children[1].value = "travel";
+		newPolicyItem.children[1].listeners.get("change")();
+		const updated = JSON.parse(hiddenInput.value);
+		assert.equal(updated.privacy, 4);
+		assert.deepEqual(updated.policies, ["GDPR", { id: "travel-policy", category: "travel" }]);
+		// Pre-existing project/external keys are preserved untouched without exposing key-management UI.
+		assert.equal(updated.region, "EU");
+		assert.deepEqual(updated.regions, ["IT", "DE"]);
+	} finally {
+		if (previousUsers === undefined) delete process.env.USERS;
+		else process.env.USERS = previousUsers;
+		if (previousPeers === undefined) delete process.env.AGENT_PEERS;
+		else process.env.AGENT_PEERS = previousPeers;
+		if (previousAllowAi === undefined) delete process.env.ALLOW_AI;
+		else process.env.ALLOW_AI = previousAllowAi;
+		if (previousToken === undefined) delete process.env.STW_ASSISTANT_TOKEN;
+		else process.env.STW_ASSISTANT_TOKEN = previousToken;
+		for (const el of [portal, area, page, content]) STWIndex.delete(el.uuid);
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("Graph renders Markov process SVG with nodes, curved opposing edges, self-loops, modals, and CUD editability", async () => {
+	const session = { sessionId: "graph-session", placeholders: new Map([["@@stwlanguage", "en"]]), langs: ["en"], baseurl: "localhost", tz: "UTC" };
+	const records = {
+		fields: ["id", "spec", "target", "note"],
+		rows: [
+			{ id: "1", spec: "node; 100,100; Sunny", target: "/contents/text", note: "Clear sky state" },
+			{ id: "2", spec: "node; Rainy; 300,100; Rainy", target: "/contents/chart", note: "Rainy state" },
+			{ id: "3", spec: "edge; Sunny->Rainy; 0.3", target: "/contents/bpmn", note: "Sunny to Rainy" },
+			{ id: "4", spec: "edge; Rainy->Sunny; 0.4", target: "", note: "Rainy to Sunny" },
+			{ id: "5", spec: "edge; Sunny->Sunny; 0.7", target: "/contents/list", note: "Stays Sunny" }
+		]
+	};
+
+	// Read-only graph using per-element o('@@target')p('id;@@id'): clicking any element invokes the target content as a modal shortcut via WebSocket PATCH.
+	const readonlyGraph = new STWGraph({
+		uuid: "graph-ro",
+		subtype: "Graph",
+		layout: { en: "\\s('field=\"spec\"') o('@@target')p('id;@@id')" }
+	});
+	const roHtml = await readonlyGraph.render(null, session, records);
+	const roEncoded = roHtml.match(/data-stw-graph="([^"]+)"/)[1];
+	const roData = JSON.parse(Buffer.from(roEncoded, "base64").toString("utf8"));
+	assert.equal(roData.nodes.length, 2);
+	assert.equal(roData.edges.length, 3);
+	assert.equal(roData.edges[1].HTML, "");
+	assert.equal(roData.editable.update, false);
+	assert.equal(roData.editable.insert, false);
+
+	// Execute fnSTWGraph in a lightweight DOM harness to verify SVG paths, circles, arrowheads, pan/zoom, and o() modal shortcut PATCH.
+	const windowListeners = new Map();
+	const wsSent = [];
+	const makeNode = (tag) => {
+		const attrs = new Map();
+		const listeners = new Map();
+		const el = {
+			tagName: tag.toUpperCase(),
+			textContent: "",
+			title: "",
+			value: "",
+			hidden: false,
+			open: false,
+			style: {},
+			dataset: {},
+			children: [],
+			setAttribute(k, v) { attrs.set(k, String(v)); },
+			getAttribute(k) { return attrs.get(k); },
+			append(...items) { this.children.push(...items); },
+			addEventListener(ev, fn) { listeners.set(ev, fn); },
+			getBoundingClientRect() { return { left: 0, top: 0, width: 400, height: 300 }; },
+			listeners,
+			attrs,
+			showModal() { this.open = true; },
+			close() { this.open = false; },
+			querySelector(sel) {
+				if (sel === "svg.stwGraphCanvas") return svgEl;
+				if (sel === ".stwGraphToolbar") return toolbarEl;
+				if (sel === "dialog.stwGraphDialog") return dialogEl;
+				if (sel === ".stwGraphDialogTitle") return dialogTitleEl;
+				if (sel === ".stwGraphDialogBody") return dialogBodyEl;
+				if (sel === ".stwGraphDialogClose") return dialogCloseEl;
+				return null;
+			},
+			set innerHTML(val) { this._html = val; if (val === "") this.children = []; },
+			get innerHTML() { return this._html || ""; }
+		};
+		return el;
+	};
+	const svgEl = makeNode("svg");
+	const toolbarEl = makeNode("div");
+	const dialogEl = makeNode("dialog");
+	const dialogTitleEl = makeNode("strong");
+	const dialogBodyEl = makeNode("div");
+	const dialogCloseEl = makeNode("button");
+	const rootEl = makeNode("div");
+	rootEl.dataset.stwGraph = roEncoded;
+	const scriptEl = { parentElement: rootEl };
+	const setupRoots = [];
+	const scriptMatch = roHtml.match(/<script name="STWGraph" onload="([^"]+)">([\s\S]*?)<\/script>/);
+	const ctx = {
+		atob, TextDecoder, Uint8Array, CSS: { escape: (s) => s },
+		stwWS: { readyState: 1, send(msg) { wsSent.push(JSON.parse(msg)); } },
+		window: {
+			location: { search: "?lang=en" },
+			addEventListener(ev, fn) { windowListeners.set(ev, fn); },
+			removeEventListener(ev) { windowListeners.delete(ev); }
+		},
+		document: {
+			createElement: makeNode,
+			createElementNS: (_ns, tag) => makeNode(tag)
+		},
+		_stwSetupContent: async (el) => { setupRoots.push(el); }
+	};
+	runInNewContext(scriptMatch[2], ctx);
+	ctx.fnSTWGraph(scriptEl);
+
+	// Toolbar has zoom in, zoom out, and reset controls (no CUD insert buttons when read-only).
+	assert.deepEqual(toolbarEl.children.map((b) => b.textContent), ["+", "−", "⟲"]);
+	const initialVb = svgEl.getAttribute("viewBox");
+	// Wheel zoom and canvas drag pan update viewBox; reset restores it.
+	svgEl.listeners.get("wheel")({ deltaY: -100, clientX: 200, clientY: 150, preventDefault() {} });
+	assert.notEqual(svgEl.getAttribute("viewBox"), initialVb);
+	svgEl.listeners.get("pointerdown")({ button: 0, clientX: 100, clientY: 100, target: {} });
+	windowListeners.get("pointermove")({ clientX: 150, clientY: 120 });
+	windowListeners.get("pointerup")();
+	toolbarEl.children[2].listeners.get("click")();
+	assert.equal(svgEl.getAttribute("viewBox"), initialVb);
+
+	const edgeLayer = svgEl.children[1];
+	const nodeLayer = svgEl.children[2];
+	assert.equal(nodeLayer.children.length, 2);
+	assert.equal(edgeLayer.children.length, 3);
+	// Opposing edges Sunny->Rainy and Rainy->Sunny use curved Q paths with arrowheads; Sunny->Sunny uses cubic C loop.
+	const edgePaths = edgeLayer.children.map((g) => g.children[0].getAttribute("d"));
+	assert.match(edgePaths[0], /^M .* Q /);
+	assert.match(edgePaths[1], /^M .* Q /);
+	assert.match(edgePaths[2], /^M .* C /);
+	assert.match(edgeLayer.children[0].children[0].getAttribute("marker-end"), /^url\(#stwGraphArrow-graph-ro\)$/);
+
+	// Clicking nodes/edges with o('@@target')p('id;@@id') sends a native modal shortcut PATCH over stwWS (no duplicate stwGraphDialog).
+	nodeLayer.children[0].listeners.get("click")();
+	nodeLayer.children[1].listeners.get("click")();
+	edgeLayer.children[0].listeners.get("click")();
+	assert.equal(dialogEl.open, false);
+	assert.deepEqual(wsSent, [
+		{ method: "PATCH", resource: "/contents/text?id=1", options: { placeholder: "", section: "modal" }, search: "?lang=en" },
+		{ method: "PATCH", resource: "/contents/chart?id=2", options: { placeholder: "", section: "modal" }, search: "?lang=en" },
+		{ method: "PATCH", resource: "/contents/bpmn?id=3", options: { placeholder: "", section: "modal" }, search: "?lang=en" }
+	]);
+	// Edge with empty target has no click handler.
+	assert.equal(edgeLayer.children[1].listeners.has("click"), false);
+
+	// Promoting a caption-less embedded content to section="modal" via ref adds a closable fallback <h1>.
+	const promotedTarget = new STWContent({
+		uuid: "c-modal-target",
+		subtype: "List",
+		name: { en: "Details" },
+		section: "",
+		visibility: { guest: true, user: true },
+		layout: { en: "t('Hello modal')" }
+	});
+	promotedTarget.isVisible = () => 1;
+	promotedTarget.render = async () => "Hello modal";
+	const modalRes = await promotedTarget.serve(
+		null,
+		{ ...session, roles: ["guest"], isMemberOf: () => true },
+		{ uuid: "c-modal-target", section: "modal", sequence: 0, cssClass: "", isVisible: () => 1 }
+	);
+	const modalPayload = await modalRes.json();
+	assert.equal(modalPayload.section, "modal");
+	assert.match(modalPayload.body, /<h1>Details <i class="fa-light fa-xmark" onclick="this\.closest\('dialog'\)\.close\(\)"/);
+
+	// Editable graph: presence of b(';stwupdate') and b(';stwinsert') enables editing; disabled turns it off.
+	const editableGraph = new STWGraph({
+		uuid: "graph-ed",
+		subtype: "Graph",
+		layout: { en: "\\s('field=\"spec\" key=\"id\"') h('id;@@id') l('Spec')e(';spec;@@spec') l('Note')e(';note;@@note') b(';stwupdate') b(';stwinsert') b(';stwdelete')" }
+	});
+	const edHtml = await editableGraph.render(null, session, records);
+	const edData = JSON.parse(Buffer.from(edHtml.match(/data-stw-graph="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(edData.editable.update, true);
+	assert.equal(edData.editable.insert, true);
+	assert.equal(edData.editable.delete, true);
+	assert.match(edData.insertHTML, /value="stwinsert"/);
+
+	const disabledGraph = new STWGraph({
+		uuid: "graph-dis",
+		subtype: "Graph",
+		layout: { en: "\\s('field=\"spec\" key=\"id\" disabled') l('Note')e(';note;@@note') b(';stwupdate') b(';stwinsert')" }
+	});
+	const disHtml = await disabledGraph.render(null, session, records);
+	const disData = JSON.parse(Buffer.from(disHtml.match(/data-stw-graph="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(disData.editable.update, false);
+	assert.equal(disData.editable.insert, false);
+	assert.doesNotMatch(disData.nodes[0].HTML, /<input\b|<button\b/);
+
+	// Auto-layout when coordinates are omitted and validation errors for invalid configs/descriptors.
+	const autoGraph = new STWGraph({ uuid: "graph-auto", subtype: "Graph", layout: { en: "\\s('field=\"spec\"')" } });
+	const autoHtml = await autoGraph.render(null, session, {
+		fields: ["spec"],
+		rows: [{ spec: { type: "node", id: "A", label: "Alpha" } }, { spec: { type: "node", id: "B" } }, { spec: { type: "edge", from: "A", to: "B", label: "go" } }]
+	});
+	const autoData = JSON.parse(Buffer.from(autoHtml.match(/data-stw-graph="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.ok(Number.isFinite(autoData.nodes[0].x) && Number.isFinite(autoData.nodes[1].x));
+	await assert.rejects(new STWGraph({ uuid: "g1", subtype: "Graph", layout: { en: "" } }).render(null, session, records), /field setting/);
+	await assert.rejects(autoGraph.render(null, session, { fields: ["spec"], rows: [{ spec: "edge; A->Missing; 1" }] }), /unknown source node/);
+
+	// Calendar honors the unified field setting for event dates.
+	const cal = new STWCalendar({ uuid: "cal-field", subtype: "Calendar", layout: { en: "\\s('mode=\"month\" field=\"starts_at\" date=\"2026-11-18\"')v(';;@@title')" } });
+	const calHtml = await cal.render(null, session, { fields: ["starts_at", "title"], rows: [{ starts_at: "2026-11-18T10:00:00Z", title: "Launch" }] });
+	assert.match(calHtml, /Launch/);
 });
 
 function createFakeSqlClient(type, capture) {

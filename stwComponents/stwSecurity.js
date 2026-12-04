@@ -29,12 +29,12 @@ import { STWElement } from "../stwElements/stwElement.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 
 const mandatoryRoles = ["root", "administrator", "guest", "user", "developer", "leaddeveloper", "seo", "ai_agent"];
+const exclusiveRoles = new Set(["guest", "ai_agent"]);
 const roleImplications = new Map([
 	["root", ["user", "leaddeveloper", "administrator"]],
 	["administrator", ["user"]],
 	["developer", ["user"]],
 	["seo", ["user"]],
-	["ai_agent", ["user"]],
 	["leaddeveloper", ["developer", "seo"]]
 ]);
 const developmentRoles = new Set(["developer", "leaddeveloper", "seo"]);
@@ -79,6 +79,34 @@ async function updateConfiguration(patch) {
 }
 
 /**
+ * Validates that exclusive roles (`guest`, `ai_agent`) are not combined with
+ * any other role.
+ *
+ * @param {string[]} roles Assigned role names.
+ * @returns {string[]} Normalized unique role names.
+ * @throws {TypeError} If an exclusive role is combined with another role.
+ */
+function assertRoleCombinationAllowed(roles) {
+	const unique = [...new Set((roles || []).map((role) => String(role).trim()).filter(Boolean))];
+	for (const role of exclusiveRoles) {
+		if (unique.includes(role) && unique.length > 1) {
+			throw new TypeError(`The ${role} role cannot be combined with other roles`);
+		}
+	}
+	return unique;
+}
+
+/**
+ * Checks whether a session is an exclusive `ai_agent` session.
+ *
+ * @param {{roles?: string[]}|null|undefined} session Candidate session.
+ * @returns {boolean} True only when the session holds solely `ai_agent`.
+ */
+function isAiAgentSession(session) {
+	return Array.isArray(session?.roles) && session.roles.length === 1 && session.roles[0] === "ai_agent";
+}
+
+/**
  * Resolves all roles implied by direct role assignments.
  *
  * @param {string[]} roles Directly assigned roles.
@@ -87,6 +115,7 @@ async function updateConfiguration(patch) {
 function resolveRoles(roles) {
 	const effectiveRoles = new Set(roles.filter(Boolean));
 	if (effectiveRoles.size === 0) effectiveRoles.add("guest");
+	if (effectiveRoles.has("ai_agent")) return ["ai_agent"];
 
 	for (const role of effectiveRoles) {
 		for (const impliedRole of roleImplications.get(role) ?? []) effectiveRoles.add(impliedRole);
@@ -198,9 +227,10 @@ const STWSecurity = new class {
 	 * @throws {Error} If the login name already exists.
 	 */
 	async createUser(user, name, password, roles, email) {
+		const normalizedRoles = assertRoleCombinationAllowed(roles);
 		const users = await this.readUsers();
 		if (users.some((person) => person.user === user)) throw new Error("User already exists");
-		users.push({ user, name, password: await this.hashPassword(password), roles: roles.join(","), email });
+		users.push({ user, name, password: await this.hashPassword(password), roles: normalizedRoles.join(","), email });
 		await this.writeUsers(users);
 	}
 
@@ -215,13 +245,14 @@ const STWSecurity = new class {
 	 * @throws {Error} If the user does not exist.
 	 */
 	async updateUser(user, patch) {
+		const normalizedRoles = patch.roles !== void 0 ? assertRoleCombinationAllowed(patch.roles) : void 0;
 		const users = await this.readUsers();
 		const person = users.find((entry) => entry.user === user);
 		if (!person) throw new Error("User not found");
 		if (patch.name !== void 0) person.name = patch.name;
 		if (patch.email !== void 0) person.email = patch.email;
 		if (patch.password !== void 0) person.password = await this.hashPassword(patch.password);
-		if (patch.roles !== void 0) person.roles = patch.roles.join(",");
+		if (normalizedRoles !== void 0) person.roles = normalizedRoles.join(",");
 		await this.writeUsers(users);
 	}
 
@@ -507,8 +538,50 @@ const STWSecurity = new class {
 		return false;
 	}
 
+	/**
+	 * Verifies credentials exclusively for an `ai_agent`-only account (used by
+	 * stateless peer AI Assistant requests). Never accepts human, admin, or
+	 * developer accounts.
+	 *
+	 * @param {string} user Login name.
+	 * @param {string} password Submitted plaintext password.
+	 * @returns {Promise<{user: string, name: string, id: string}|null>} Verified agent identity or null.
+	 */
+	async authenticateAiAgent(user, password) {
+		if (!user || user === "guest" || !password) return null;
+		const users = await this.readUsers();
+		const person = users.find((entry) => entry.user === user);
+		if (!person?.password) return null;
+		const assigned = (person.roles ?? "").split(",").map((role) => role.trim()).filter(Boolean);
+		if (assigned.length !== 1 || assigned[0] !== "ai_agent") return null;
+		const [saltHex, hashHex] = person.password.split(":");
+		if (!saltHex || !hashHex) return null;
+		const salt = fromHex(saltHex);
+		const keyMaterial = await crypto.subtle.importKey(
+			"raw",
+			new TextEncoder().encode(password),
+			{ name: "PBKDF2" },
+			false,
+			["deriveBits"]
+		);
+		const derivedBits = await crypto.subtle.deriveBits(
+			{ ...pbkdf2Params, salt: salt.buffer },
+			keyMaterial,
+			256
+		);
+		if (toHex(derivedBits) !== hashHex) return null;
+		return {
+			user: person.user,
+			name: person.name || person.user,
+			id: person.id != null ? String(person.id) : ""
+		};
+	}
+
 }();
 
 export {
-	STWSecurity
+	STWSecurity,
+	assertRoleCombinationAllowed,
+	isAiAgentSession,
+	resolveRoles
 };

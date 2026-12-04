@@ -27,9 +27,9 @@ class STWTree extends STWContent {
 			if (value === null || typeof value !== "object")
 				initialPlaceholders.set(`@@${key.toLowerCase()}`, String(value ?? ""));
 		const { settings } = await layout.render(fields, initialPlaceholders, session, "", this.uuid);
-		const pathField = String(settings.get("key") || "path");
+		const pathField = String(settings.get("field") || "path");
 		if (!this.isHierarchicalData(records.rows) && !fields.includes(pathField))
-			throw new Error("In order to construct a tree from flat data, 'key' must be set to a valid field name containing path information&mdash;the path separator must be /.");
+			throw new Error("In order to construct a tree from flat data, 'field' must be set to a valid field name containing path information&mdash;the path separator must be /.");
 		const treeData = this.isHierarchicalData(records.rows) ? records.rows[0] : this.buildTreeFromPaths(records.rows, pathField);
 		const escapeAttribute = value => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 		const renderNode = async (node, depth = 0, key = "") => {

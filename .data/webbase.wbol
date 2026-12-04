@@ -25,7 +25,7 @@
 		
 		
 		
-	<webbaselet uuid="a5SgchgDWf1i2qYfrfoON4h" src="https://raw.githubusercontent.com/spintheweb/webbaselets/refs/heads/main/BPMS.wbol"/><content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="1">
+	<content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="1">
 			<name>
 				<text xml:lang="en" slug="menus"><![CDATA[Menus]]></text>
 			</name>
@@ -375,7 +375,7 @@ o('/contents/tree')</text></layout>
 					</name>
 					<query connector="json"><![CDATA[[{"date":"2026-12-01","event":"Explore content types"},{"date":"2026-12-15","event":"Build a portal"}]]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Calendar" key="date" date="2026-12-01"')>f]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="Calendar" field="date" date="2026-12-01"')>f]]></text>
 					</layout>
 				</content><content uuid="c0ioxHQD2pzFpmGqGrYIJP7" origin="w4xSP56cYx8n53DB5oxNXXH" type="chart">
 					<name>
@@ -405,16 +405,41 @@ o('/contents/tree')</text></layout>
 					</name>
 					<query connector="json"><![CDATA[[{"name":"Prato della Valle","latlng":"45.3985, 11.8761"},{"name":"Basilica of Saint Anthony","latlng":"45.4014, 11.8807"}]]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Geomap" key="latlng"')f]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="Geomap" field="latlng"')f]]></text>
 					</layout>
-				</content><content uuid="c76dm5x9J9TRCkvLqANcdxs" origin="w4xSP56cYx8n53DB5oxNXXH" type="graph">
+				</content><content uuid="c76dm5x9J9TRCkvLqANcdxs" origin="w4xSP56cYx8n53DB5oxNXXH" type="graph" section="modal" sequence="0">
 					<name>
 						<text xml:lang="en" slug="graph"><![CDATA[Graph]]></text>
+						<text xml:lang="it" slug="graph"><![CDATA[Grafo]]></text>
 					</name>
-					<query connector="json"><![CDATA[[{"source":"WBOL","target":"WBLL"},{"source":"WBLL","target":"HTML"}]]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Graph" header="This renderer is not implemented yet."')]]></text>
-					</layout>
+					<query connector="json">[
+    {"id":"n1","spec":"node; 140,120; Sunny","target":"/contents/text"},
+    {"id":"n2","spec":"node; 380,120; Cloudy","target":"/contents/chart"},
+    {"id":"n3","spec":"node; 260,290; Rainy","target":"/contents/bpmn"},
+    {"id":"e1","spec":"edge; Sunny-&gt;Sunny; 0.6;;0.6","target":"/contents/text"},
+    {"id":"e2","spec":"edge; Sunny-&gt;Cloudy; 0.3;;0.3","target":"/contents/list"},
+    {"id":"e3","spec":"edge; Sunny-&gt;Rainy; 0.1;;0.1","target":"/contents/calendar"},
+    {"id":"e4","spec":"edge; Cloudy-&gt;Sunny; 0.4;;0.4","target":"/contents/text"},
+    {"id":"e5","spec":"edge; Cloudy-&gt;Cloudy; 0.2;;0.2","target":"/contents/chart"},
+    {"id":"e6","spec":"edge; Cloudy-&gt;Rainy; 0.4;;0.4","target":"/contents/tree"},
+    {"id":"e7","spec":"edge; Rainy-&gt;Sunny; 0.3;;0.3","target":"/contents/text"},
+    {"id":"e8","spec":"edge; Rainy-&gt;Cloudy; 0.5;;0.5","target":"/contents/list"},
+    {"id":"e9","spec":"edge; Rainy-&gt;Rainy; 0.2;;0.2","target":"/contents/bpmn"}
+]</query>
+					<layout><text xml:lang="en">\s('caption="Graph" header="Weather Markov Process — drag to pan, scroll to zoom, click any state or transition." field="spec" key="id"')o('@@target')p('id;@@id')</text><text xml:lang="it">\s('caption="Grafo" header="Processo di Markov meteo — trascina per spostare, scorri per ingrandire, clicca su uno stato o una transizione." field="spec" key="id"')o('@@target')p('id;@@id')</text></layout>
+					<metadata><text xml:lang="en">{
+	"purpose": "Interactive SVG Markov process example demonstrating circular nodes, curved opposing edges, self-loops, arrowheads, pan/zoom, and per-element modal content loading via o().",
+	"privacy": 0,
+	"security": 0,
+	"availability": 1,
+	"domain": "showcase",
+	"tags": [
+		"graph",
+		"markov",
+		"svg"
+	],
+	"modified": "2026-12-04T10:38:00.000Z"
+}</text></metadata>
 				</content><content uuid="c4HxNtoGHA3VYR2HEPtRGOB" origin="w4xSP56cYx8n53DB5oxNXXH" type="imagemap">
 					<name>
 						<text xml:lang="en" slug="imagemap"><![CDATA[Imagemap]]></text>
@@ -501,9 +526,9 @@ o('/contents/tree')</text></layout>
 						{"name":"Breadcrumbs","path":"Contents/Navigation/Breadcrumbs"}
 						]</query>
 					<layout>
-						<text xml:lang="en">\s('caption="Tree" key="path"')
+						<text xml:lang="en">\s('caption="Tree" field="path"')
 							f</text>
-						<text xml:lang="it">\s('caption="Tree" key="path"')
+						<text xml:lang="it">\s('caption="Tree" field="path"')
 							f</text>
 					</layout>
 					<metadata>
@@ -538,17 +563,15 @@ o('/contents/tree')</text></layout>
 						<text xml:lang="it" slug="list">Customers</text>
 					</name>
 					<query connector="mysqlsample">SELECT
-						*
-						FROM
-						customers
-						WHERE
-						[customername like '%@txt%']</query>
-					<layout>
-						<text xml:lang="en">\s('caption="Customers" rows="3" nodata="&lt;span&gt;No
+*
+FROM
+customers
+WHERE
+[customername like '%@txt%']</query>
+					<layout><text xml:lang="en">\s('caption="Customers" rows="3" nodata="&lt;span&gt;No
 							customer name found that includes &lt;b&gt;@txt&lt;/b&gt;&lt;/span&gt;"
 							')l('Name;1')a('/customers/customer')pfl('Contact last name;')el('Contact
-							name;;sum')flfb(';stwsearch')</text>
-						<text xml:lang="it">\s('caption="Customers" rows="25" nodata="&lt;span&gt;No
+							name;;sum')flfb(';stwsearch')</text><text xml:lang="it">\s('caption="Customers" rows="25" nodata="&lt;span&gt;No
 							customer name found that includes &lt;b&gt;@txt&lt;/b&gt;&lt;/span&gt;"
 							key="customerNumber" ')
 
@@ -558,16 +581,13 @@ o('/contents/tree')</text></layout>
 							le
 
 							b(';stwinsert')b(';stwupdate')b(';stwdelete')
-						</text>
-					</layout>
+						</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
-					<metadata>
-						<text xml:lang="en">{
-							"modified": "2026-12-03T14:55:46.618Z"
-							}</text>
-					</metadata>
+					<metadata><text xml:lang="en">{
+	"modified": "2026-12-04T00:57:58.058Z"
+}</text></metadata>
 				</content><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="3">
 					<name>
 						<text xml:lang="en" slug="customer"><![CDATA[Customer]]></text>
@@ -630,7 +650,7 @@ o('/contents/tree')</text></layout>
 ]
 					]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="latlng"')f\rf]]></text>
+						<text xml:lang="en"><![CDATA[\s('field="latlng"')f\rf]]></text>
 					</layout>
 				</content><content uuid="c23Q5atfrmGUQQC1HSG00OL" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="11">
 					<name>
@@ -674,7 +694,7 @@ o('/contents/tree')</text></layout>
 					</name>
 
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="date"')]]></text>
+						<text xml:lang="en"><![CDATA[\s('field="date"')]]></text>
 					</layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
@@ -809,11 +829,13 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 								    FROM information_schema.ROUTINES R left join information_schema.PARAMETERS P ON R.ROUTINE_SCHEMA = P.SPECIFIC_SCHEMA and R.ROUTINE_NAME = P.SPECIFIC_NAME
 								    WHERE R.ROUTINE_SCHEMA='qt3ul9nb_sampledb']]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="DB Schema" key="PATH"')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="DB Schema" field="PATH"')]]></text>
 					</layout>
 					<visibility>
 						<role id="guest" visibility="false"/>
 					</visibility>
 				</content></children>
-		</page></children>
-</webbase>
+		</page><webbaselet uuid="a5SgchgDWf1i2qYfrfoON4h" src="https://raw.githubusercontent.com/spintheweb/webbaselets/refs/heads/main/BPMS.wbol"/></children>
+<metadata><text xml:lang="en">{
+	"modified": "2026-12-04T01:51:36.265Z"
+}</text></metadata></webbase>

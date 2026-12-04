@@ -20,16 +20,107 @@ import { envGet } from "./stwConfig.js";
 import { actionRouter } from "./stwActions.js";
 import { handleWbolApi } from "./stwWBOLApi.js";
 import { handleStudioFiles } from "./stwStudioFiles.js";
+import { handleAssistantApi } from "./stwAssistant.js";
 import { verifyAction } from "./stwActionToken.js";
+import { STWSecurity, isAiAgentSession } from "./stwSecurity.js";
+import { serveAiAgentContract } from "./stwAgentContract.js";
+import { PlaceholderMap } from "./stwWBPL.js";
+import { negotiateLanguage, parseAcceptLanguage } from "./stwLocalization.js";
+
+function elementBelongsToPortal(element, portal) {
+	let current = element;
+	while (current) {
+		if (current === portal) return true;
+		current = current.parent;
+	}
+	return false;
+}
+
+function resolveAgentElement(portal, session, pathname) {
+	const clean = pathname.replace(/\/+$/, "") || "/";
+	if (clean === "/") return portal;
+	const uuidMatch = clean.match(/^\/([xwapc][0-9a-zA-Z]{21,22})$/i);
+	if (uuidMatch) {
+		const found = STWIndex.get(uuidMatch[1]);
+		return found && elementBelongsToPortal(found, portal) ? found : null;
+	}
+	const slugs = clean.split("/");
+	const walk = (children, index = 1) => {
+		for (const child of children || []) {
+			if (child.localize(session, "slug") === slugs[index]) {
+				if (index + 1 === slugs.length) return child;
+				const nested = walk(child.children, index + 1);
+				if (nested) return nested;
+			}
+		}
+		return null;
+	};
+	return walk(portal.children);
+}
+
+async function authenticateBasicAiAgent(request, session) {
+	const header = request.headers.get("authorization");
+	if (!header || !header.startsWith("Basic ")) return { session, stateless: false };
+	const unauthorized = () => secureResponse(JSON.stringify({ error: "Unauthorized" }), {
+		status: 401,
+		headers: {
+			"Content-Type": "application/json; charset=utf-8",
+			"WWW-Authenticate": 'Basic realm="Spin the Web AI Agent"',
+			"Cache-Control": "no-store"
+		}
+	});
+	let decoded;
+	try {
+		decoded = Buffer.from(header.slice(6).trim(), "base64").toString("utf8");
+	} catch {
+		return { error: unauthorized() };
+	}
+	const colon = decoded.indexOf(":");
+	if (colon <= 0) return { error: unauthorized() };
+	const user = decoded.slice(0, colon);
+	const password = decoded.slice(colon + 1);
+	const identity = await STWSecurity.authenticateAiAgent(user, password);
+	if (!identity) return { error: unauthorized() };
+
+	const portal = session?.portal || STWPortal.instance;
+	const langs = Array.isArray(portal.langs) && portal.langs.length ? portal.langs : ["en"];
+	const defaultLang = langs[0];
+	const preferred = parseAcceptLanguage(request.headers.get("accept-language"));
+	const lang = negotiateLanguage(langs, preferred, defaultLang);
+	const placeholders = new PlaceholderMap();
+	placeholders.set("@@stwlanguage", lang);
+	placeholders.set("@@stwdefaultlanguage", defaultLang);
+	placeholders.set("@@stwlogin", identity.user);
+	placeholders.set("@@stwloginname", identity.name);
+	placeholders.set("@@stwloginid", identity.id);
+	return {
+		stateless: true,
+		session: {
+			sessionId: "",
+			user: identity.user,
+			name: identity.name,
+			loginId: identity.id,
+			roles: ["ai_agent"],
+			dev: false,
+			portal,
+			placeholders,
+			sockets: new Map(),
+			states: new Map()
+		}
+	};
+}
 
 async function handleHttp(request, session, sessionId, rotateSession) {
 	const pathname = new URL(request.url).pathname;
+	const basicAuth = await authenticateBasicAiAgent(request, session);
+	if (basicAuth.error) return basicAuth.error;
+	const activeSession = basicAuth.session;
 
 	const languageMatch = pathname.match(/^\/stw\/language\/([A-Za-z0-9_-]+)$/);
 	if (languageMatch) {
 		const language = languageMatch[1];
 		const supported = STWPortal.instance.langs.includes(language);
-		const defaultLanguage = session.placeholders.get("@@stwdefaultlanguage") || "en";
+		const defaultLanguage = activeSession.placeholders.get("@@stwdefaultlanguage") || "en";
 		const referer = request.headers.get("referer");
 		let destination = "/";
 		let url, page;
@@ -37,12 +128,12 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 			url = new URL(referer);
 			if (url.origin === new URL(request.url).origin) {
 				destination = url.href;
-				if (url.pathname !== "/") page = STWPortal.instance.find(session, url.pathname);
+				if (url.pathname !== "/") page = STWPortal.instance.find(activeSession, url.pathname);
 			}
 		}
-		session.setLanguage(supported ? language : defaultLanguage, true);
+		activeSession.setLanguage?.(supported ? language : defaultLanguage, true);
 		if (page && ["Page", "Area"].includes(page.type)) {
-			url.pathname = page.pathname(session);
+			url.pathname = page.pathname(activeSession);
 			destination = url.href;
 		}
 		return secureResponse(null, {
@@ -51,11 +142,25 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 		});
 	}
 
-	if (pathname === "/wbol/studio-files") return await handleStudioFiles(request, session);
-	if (pathname === "/wbol" || pathname.startsWith("/wbol/")) {
-		return await handleWbolApi(request, session);
+	if (pathname === "/wbol/studio-files") return await handleStudioFiles(request, activeSession);
+	if (pathname === "/wbol/assistant" || pathname.startsWith("/wbol/assistant/")) {
+		return await handleAssistantApi(request, activeSession);
 	}
-	const element = STWPortal.instance.find(session, pathname);
+	if (pathname === "/wbol" || pathname.startsWith("/wbol/")) {
+		return await handleWbolApi(request, activeSession);
+	}
+	if (isAiAgentSession(activeSession)) {
+		if (request.method !== "GET" || new URL(request.url).searchParams.has("stwActionToken")) {
+			return secureResponse(JSON.stringify({ error: "AI agent access is read-only" }), {
+				status: 403,
+				headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }
+			});
+		}
+		const portal = activeSession.portal || STWPortal.instance;
+		const target = resolveAgentElement(portal, activeSession, pathname);
+		return serveAiAgentContract(portal, target, activeSession);
+	}
+	const element = STWPortal.instance.find(activeSession, pathname);
 	const api = resolveAPIContent(element);
 	if (api && request.method !== "GET")
 		return secureResponse("Method not allowed", { status: 405, headers: { Allow: "GET" } });

@@ -34,14 +34,23 @@ class STWShortcut extends STWContent {
 		if (typeof data.ref === "string") this.ref = data.ref;
 	}
 
-	serve(request, session) {
+	serve(request, session, override) {
 		const ref = STWIndex.get(this.ref);
 		if (!(ref instanceof STWContent) || ref instanceof STWShortcut ||
 			!(this.isVisible(session) & 1) || !(ref.isVisible(session) & 1))
 			return new Promise((resolve) => resolve(secureResponse(null, { status: 204 })));
 
-		debugLog(`${(new Date()).toISOString()}: \u251C\u252C ${this.type} (${this.pathname(session)}) @${this.section}.${this.sequence} [${this.uuid}]`);
-		return ref.serve(request, session, this);
+		const effectiveRef = override?.section
+			? {
+				uuid: this.uuid,
+				section: override.section,
+				sequence: this.sequence,
+				cssClass: this.cssClass,
+				isVisible: (s) => this.isVisible(s)
+			}
+			: this;
+		debugLog(`${(new Date()).toISOString()}: \u251C\u252C ${this.type} (${this.pathname(session)}) @${effectiveRef.section}.${this.sequence} [${this.uuid}]`);
+		return ref.serve(request, session, effectiveRef);
 	}
 }
 

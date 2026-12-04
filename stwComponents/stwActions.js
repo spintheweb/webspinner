@@ -164,17 +164,39 @@ class STWActionRouter {
 			return fail("NoConnector", "Content has no connector");
 		}
 		try {
-			const fields = submittedFields(formData);
-			const session = actionSession(ctx.session, formData);
-			let result;
-			if (await STWConnectors.supportsCrud(connector)) {
-				let key = content?.key;
+			const batch = operation === "update" ? submittedRows(formData) : null;
+			const supportsCrud = await STWConnectors.supportsCrud(connector);
+			let key;
+			if (supportsCrud) {
+				key = content?.key;
 				if (!key) {
 					const wbll = localizedValue(content?.layout, ctx.session)?.wbll || "";
 					const settings = /\\s\('([^']*)'\)/.exec(wbll)?.[1] || "";
-					key = /\bkey="([^"]+)"/.exec(settings)?.[1] ||
+					const keyMatch = /\bkey=(?:"([^"]+)"|([^\s>]+))/.exec(settings);
+					key = keyMatch?.[1] || keyMatch?.[2] ||
 						/\bWHERE\s+(?:[A-Za-z0-9_$]+\s*\.\s*)?`?([A-Za-z0-9_$]+)`?\s*=/i.exec(query)?.[1];
 				}
+			}
+			if (batch) {
+				const updated = [];
+				let affectedRows = 0;
+				let lastKeyValue = "";
+				for (const rowFields of batch) {
+					const rowSession = actionSessionFromFields(ctx.session, rowFields);
+					const rowResult = supportsCrud
+						? await STWConnectors.executeCrud(rowSession, { connector, query }, operation, rowFields, key)
+						: await STWConnectors.executeAction(rowSession, connector, query, "PATCH", rowFields);
+					updated.push(rowResult.fields);
+					affectedRows += Number(rowResult.affectedRows ?? 0);
+					if (rowResult.keyValue !== undefined) lastKeyValue = rowResult.keyValue;
+				}
+				ctx.session.placeholders.set("@@stwkeyvalue", lastKeyValue);
+				return { ok: true, redirect: ctx.url || ctx.req.url, data: { updated, affectedRows } };
+			}
+			const fields = submittedFields(formData);
+			const session = actionSession(ctx.session, formData);
+			let result;
+			if (supportsCrud) {
 				result = await STWConnectors.executeCrud(session, { connector, query }, operation, fields, key);
 			} else {
 				const method = operation === "insert" ? "PUT" : operation === "update" ? "PATCH" : "DELETE";
@@ -358,6 +380,30 @@ function submittedFields(formData) {
 }
 
 /**
+ * Parses bulk-submitted table rows from the `stwRows` metadata field.
+ *
+ * @param {FormData} formData Submitted form data.
+ * @returns {Record<string, string>[]|null} Sanitized row objects, or null for single-row submissions.
+ */
+function submittedRows(formData) {
+	if (!formData.has("stwRows")) return null;
+	const parsed = JSON.parse(String(formData.get("stwRows")));
+	if (!Array.isArray(parsed)) {
+		throw new TypeError("Invalid stwRows payload");
+	}
+	return parsed.map((row) => {
+		if (!row || typeof row !== "object" || Array.isArray(row)) {
+			throw new TypeError("Invalid stwRows entry");
+		}
+		const fields = {};
+		for (const [name, value] of Object.entries(row)) {
+			if (!name.startsWith("stw")) fields[name] = value == null ? "" : String(value);
+		}
+		return fields;
+	});
+}
+
+/**
  * Produces a connector session with submitted fields exposed as WBPL values.
  *
  * @param {object} session Current session.
@@ -367,6 +413,24 @@ function submittedFields(formData) {
 function actionSession(session, formData) {
 	const placeholders = new Map(session.placeholders);
 	for (const [name, value] of formData.entries()) {
+		if (!name.toLowerCase().startsWith("stw") && typeof value === "string") {
+			placeholders.set(`@@${name.toLowerCase()}`, value);
+			placeholders.set(`@${name.toLowerCase()}`, value);
+		}
+	}
+	return { ...session, placeholders };
+}
+
+/**
+ * Produces a connector session with a row's submitted fields exposed as WBPL values.
+ *
+ * @param {object} session Current session.
+ * @param {Record<string, string>} fields Submitted field values for one row.
+ * @returns {object} Session copy containing row-specific placeholders.
+ */
+function actionSessionFromFields(session, fields) {
+	const placeholders = new Map(session.placeholders);
+	for (const [name, value] of Object.entries(fields)) {
 		if (!name.toLowerCase().startsWith("stw") && typeof value === "string") {
 			placeholders.set(`@@${name.toLowerCase()}`, value);
 			placeholders.set(`@${name.toLowerCase()}`, value);

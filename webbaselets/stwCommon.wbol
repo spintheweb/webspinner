@@ -180,6 +180,28 @@
 			</children>
 		</page>
 		<!-- Password recovery, log on and log off -->
+		<content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form"
+			section="modal">
+			<name>
+				<text xml:lang="en" slug="message"><![CDATA[Message]]></text>
+			</name>
+			<query connector="wbol" parameters="/session"><![CDATA[(
+				$s := $lowercase("@severity");
+				{
+					"icon": '<i class="fa-light fa-2x ' & (
+						$s = "success" ? "fa-circle-check"
+						: $s = "warning" ? "fa-triangle-exclamation"
+						: $s = "error" ? "fa-circle-xmark"
+						: "fa-circle-info"
+					) & '" aria-hidden="true"></i>'
+				}
+			)]]></query>
+			<layout>
+				<text xml:lang="en"><![CDATA[\s('caption="Message"')
+\A('style="display:flex;flex-basis:100%;align-items:center;gap:1rem;"')f v(';;@message')\a('role="status" aria-live="polite"')
+\n b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="margin-left:auto"')]]></text>
+			</layout>
+		</content>
 		<content uuid="c3FBW4GyPw2N8DhxtFncwNT" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form"
 			section="modal">
 			<name>

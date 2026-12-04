@@ -42,12 +42,12 @@ class STWGeomap extends STWContent {
 
 		const markers = [];
 		if (records.rows.length) {
-			const key = settings.get("key");
-			if (typeof key !== "string" || !key)
-				throw new Error("Geomap requires a coordinate field in the key setting");
-			const field = records.fields.find(name => name.toLowerCase() === key.toLowerCase());
+			const fieldSetting = settings.get("field");
+			if (typeof fieldSetting !== "string" || !fieldSetting)
+				throw new Error("Geomap requires a coordinate field in the field setting");
+			const field = records.fields.find(name => name.toLowerCase() === fieldSetting.toLowerCase());
 			if (!field)
-				throw new Error(`Geomap coordinate field not found: ${key}`);
+				throw new Error(`Geomap coordinate field not found: ${fieldSetting}`);
 			const number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 			for (const [index, row] of records.rows.entries()) {
 				const value = row[field];

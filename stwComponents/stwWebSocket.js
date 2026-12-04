@@ -112,10 +112,20 @@ function handleWebSocket(request, socket, session, stwSessions) {
 					continue;
 				}
 				try {
+					const modalSection = ["modal", "modeless"].includes(data.options?.section) ? data.options.section : "";
+					const refOverride = modalSection
+						? {
+							uuid: content.uuid,
+							section: modalSection,
+							sequence: content.sequence,
+							cssClass: content.cssClass,
+							isVisible: (s) => content.isVisible(s)
+						}
+						: data.method === "PATCH" && data.options.sections?.includes(content.section) ? content : void 0;
 					const response = await content.serve(
 						syntheticRequest,
 						requestSession,
-						data.method === "PATCH" && data.options.sections?.includes(content.section) ? content : void 0
+						refOverride
 					);
 					if (response.status === 200) {
 						const result = await response.json();

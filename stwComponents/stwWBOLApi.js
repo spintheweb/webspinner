@@ -62,7 +62,8 @@ import { STWPage } from "../stwElements/stwPage.js";
 import { STWPortal } from "../stwElements/stwPortal.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { STWConnectors, assertConnectorId, connectorLanguages } from "./stwConnectors.js";
-import { STWSecurity } from "./stwSecurity.js";
+import { STWSecurity, assertRoleCombinationAllowed, isAiAgentSession } from "./stwSecurity.js";
+import { addPeer, deletePeer, listPeers, updatePeer } from "./stwAgentPeers.js";
 import { envGet, readBooleanSetting } from "./stwConfig.js";
 import { canDevelopElement, isDeployed, isProtectedWebbaselet, webbaseletKind } from "./stwWebbaselets.js";
 import { WebbaseletApprovalConflict, approveLinkedWebbaselet, linkedRoot } from "./stwLinkedWebbaselets.js";
@@ -378,7 +379,7 @@ async function handleWbolApi(request, session) {
 	if (segments.length > 2) return jsonResponse({ error: "Not found" }, 404);
 	const id = segments[1];
 	const method = request.method.toUpperCase();
-	if (!hasDeveloperRole && !hasSeoRole && (method !== "GET" || !session.roles.includes("ai_agent")))
+	if (!hasDeveloperRole && !hasSeoRole && (method !== "GET" || !isAiAgentSession(session)))
 		return jsonResponse({ error: "Forbidden" }, 403);
 	try {
 		if (method === "GET") {
@@ -423,7 +424,7 @@ async function handleWbolApi(request, session) {
 				return jsonResponse({ error: "Parent element not found or cannot contain children" }, 400);
 			}
 			if (isProtectedWebbaselet(parent)) return jsonResponse({ error: "Webbaselet is read-only" }, 403);
-			if (!canDevelopElement(session, parent)) return jsonResponse({ error: "Forbidden" }, 403);
+			if (!canEditElement(session, parent)) return jsonResponse({ error: "Forbidden" }, 403);
 			if (blockedByOther(parent, session)) return jsonResponse({ error: "Element is blocked by another session" }, 409);
 			validateDefinitionTree(body.element);
 			const definitionIds = collectDefinitionIds(body.element);
@@ -432,6 +433,9 @@ async function handleWbolApi(request, session) {
 			}
 			const element = createElement(body.element);
 			if (element instanceof STWPortal) return jsonResponse({ error: "Cannot add a portal as a child" }, 400);
+			if (parent instanceof STWPortal && !canDevelopElement(session, parent)) {
+				element.visibility.set("developer", true);
+			}
 			const index = parent.children.length;
 			parent.children.splice(index, 0, element);
 			element.parent = parent;
@@ -865,7 +869,7 @@ function requireFragmentSize(fragmentSizes, element) {
 }
 
 function isAiAgentVisible(session, element) {
-	return session.roles.includes("ai_agent") && Boolean(element.isVisible(session, "ai_agent") & 1);
+	return isAiAgentSession(session) && Boolean(element.isVisible(session, "ai_agent") & 1);
 }
 
 function serializeAiAgentElement(element, session) {
@@ -1424,22 +1428,27 @@ const connectorTypes = new Set(["api", "imap", "mysql", "postgres", "mssql", "mo
 const leadAssignableRoles = ["developer", "seo", "ai_agent"];
 async function handleWbolAdminApi(request, session, segments) {
 	const [resource, rawId, action] = segments;
-	if (!["users", "roles", "connectors", "configuration"].includes(resource || "")) return null;
+	if (!["users", "roles", "connectors", "configuration", "agent-peers"].includes(resource || "")) return null;
 	const isRoot = session.roles.includes("root");
 	const isAdmin = session.roles.includes("administrator");
 	const isLeadDeveloper = session.roles.includes("leaddeveloper");
+	const isDeveloper = session.roles.includes("developer");
 	const isLeadRoleRoute = resource === "users" && segments.length === 3 &&
 		leadAssignableRoles.includes(action);
+	const isLeadUserCreate = resource === "users" && rawId === void 0 && request.method.toUpperCase() === "POST";
 	const connectorNames = resource === "connectors" && rawId === "names" && action === void 0 && request.method === "GET";
 	const visibilityRoles = resource === "roles" && rawId === "visibility" && action === void 0 && request.method === "GET";
+	const agentPeersRead = resource === "agent-peers" && rawId === void 0 && request.method.toUpperCase() === "GET";
 	const authorized = resource === "configuration"
 		? isRoot
-		: connectorNames || visibilityRoles
-			? isRoot || isLeadDeveloper || session.roles.includes("developer")
-		: resource === "connectors" || resource === "roles"
+		: connectorNames || visibilityRoles || agentPeersRead
+			? isRoot || isLeadDeveloper || isDeveloper
+		: resource === "connectors" || resource === "roles" || resource === "agent-peers"
 			? isRoot || isLeadDeveloper
 		: isLeadRoleRoute
 			? isRoot || isLeadDeveloper
+		: isLeadUserCreate
+			? isRoot || isAdmin || isLeadDeveloper
 			: isRoot || isAdmin;
 	if (!authorized) {
 		return jsonResponse({ error: "Forbidden" }, 403);
@@ -1455,6 +1464,10 @@ async function handleWbolAdminApi(request, session, segments) {
 		if (resource === "configuration") {
 			if (segments.length !== 1) return jsonResponse({ error: "Not found" }, 404);
 			return await configurationRoute(request, method);
+		}
+		if (resource === "agent-peers") {
+			if (action !== void 0) return jsonResponse({ error: "Not found" }, 404);
+			return await agentPeersRoute(request, method, id);
 		}
 		if (resource === "users" && segments.length === 3 && leadAssignableRoles.includes(action)) {
 			return await userRoleRoute(request, method, id, action);
@@ -1539,7 +1552,11 @@ async function usersRoute(request, method, id, session) {
 		const email = optionalString(body.email, "email") ?? "";
 		const roles = await validateRoles(body.roles ?? ["user"]);
 		const isRoot = session.roles.includes("root");
+		const isAdmin = session.roles.includes("administrator");
 		const isLeadDeveloper = session.roles.includes("leaddeveloper");
+		if (!isRoot && !isAdmin && !(isLeadDeveloper && roles.length === 1 && roles[0] === "ai_agent")) {
+			throw new AdminApiError(403, "LeadDeveloper may create only dedicated ai_agent accounts");
+		}
 		if (!isRoot && roles.some((role) => ["root", "leaddeveloper"].includes(role))) {
 			throw new AdminApiError(403, "Only root can assign root or leaddeveloper");
 		}
@@ -1711,11 +1728,28 @@ async function reconnectConnectorsRoute(method) {
 	}
 }
 
+async function agentPeersRoute(request, method, id) {
+	if (method === "GET" && !id) return jsonResponse(await listPeers(), 200, { "Cache-Control": "no-store" });
+	if (method === "POST" && !id) {
+		const body = await readAdminJson(request);
+		return jsonResponse(await addPeer(body), 201, { "Cache-Control": "no-store" });
+	}
+	if (method === "PATCH" && id) {
+		const body = await readAdminJson(request);
+		return jsonResponse(await updatePeer(id, body), 200, { "Cache-Control": "no-store" });
+	}
+	if (method === "DELETE" && id) {
+		await deletePeer(id);
+		return secureResponse(null, { status: 204 });
+	}
+	return methodNotAllowed(id ? "PATCH, DELETE" : "GET, POST");
+}
+
 async function validateRoles(value) {
 	if (!Array.isArray(value) || !value.every((role) => typeof role === "string" && role.length > 0)) {
 		throw new AdminApiError(400, "roles must be an array of role names");
 	}
-	const roles = [...new Set(value)];
+	const roles = assertRoleCombinationAllowed(value);
 	for (const role of roles) {
 		if (!await STWSecurity.isKnownRole(role)) throw new AdminApiError(400, `Unknown role: ${role}`);
 	}

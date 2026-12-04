@@ -139,6 +139,29 @@ document.addEventListener("click", (event) => {
 	_stwNavigateAction(target.href, button);
 });
 
+function _stwControlChanged(control) {
+	if (control.disabled || !control.name || ["button", "submit", "reset"].includes(control.type)) return false;
+	if (control.tagName?.toUpperCase() === "SELECT") {
+		const options = [...(control.options || [])];
+		if (control.multiple) {
+			const initial = options.filter((option) => option.defaultSelected).map((option) => option.value);
+			const current = options.filter((option) => option.selected).map((option) => option.value);
+			return initial.length !== current.length || initial.some((value, index) => value !== current[index]);
+		}
+		const defaultOption = options.filter((option) => option.defaultSelected).at(-1) ?? options.find((option) => !option.disabled);
+		const initial = defaultOption ? defaultOption.value : "";
+		return control.value !== initial;
+	}
+	if (control.type === "checkbox" || control.type === "radio") {
+		return Boolean(control.checked) !== Boolean(control.defaultChecked);
+	}
+	if (control.type === "file") {
+		return (control.files?.length ?? 0) > 0;
+	}
+	const initial = control.defaultValue !== undefined ? control.defaultValue : (control.getAttribute?.("value") ?? "");
+	return control.value !== initial;
+}
+
 document.addEventListener("submit", async (event) => {
 	const form = event.target;
 	const studioUrl = form.querySelector("[data-stw-studio-url]");
@@ -164,6 +187,7 @@ document.addEventListener("submit", async (event) => {
 		const target = _stwActionTarget(button, form, action);
 		let formData = new FormData(form, button);
 		const tableActions = button.closest("[data-stw-editing-actions], .stwTableRowActions, .stwTableInsertActions");
+		const bulkActions = button.closest("[data-stw-bulk-actions]");
 		if (form.id.startsWith("stwFE") && tableActions) {
 			const row = tableActions.hasAttribute("data-stw-editing-actions")
 				? tableActions.previousElementSibling
@@ -184,6 +208,33 @@ document.addEventListener("submit", async (event) => {
 				if (formData.has("stwOrigin")) tableFormData.set("stwOrigin", formData.get("stwOrigin"));
 				formData = tableFormData;
 			}
+		} else if (form.id.startsWith("stwFE") && bulkActions) {
+			const table = button.closest("table");
+			const rows = table
+				? [...table.querySelectorAll("tbody tr[data-stw-bulk-row]")].filter((row) => !row.closest || row.closest("table") === table)
+				: [];
+			const changedRows = [];
+			for (const row of rows) {
+				const controls = [...row.querySelectorAll("input,select,textarea")];
+				if (!controls.some(_stwControlChanged)) continue;
+				const fields = {};
+				for (const control of controls) {
+					if (control.disabled || !control.name || ["button", "submit", "reset"].includes(control.type)) continue;
+					if (["checkbox", "radio"].includes(control.type) && !control.checked) continue;
+					if (control.tagName?.toUpperCase() === "SELECT" && control.multiple) {
+						const selected = control.selectedOptions ?? [...(control.options || [])].filter((option) => option.selected);
+						fields[control.name] = [...selected].map((option) => option.value).join(",");
+					} else {
+						fields[control.name] = control.value;
+					}
+				}
+				if (Object.keys(fields).length) changedRows.push(fields);
+			}
+			if (!changedRows.length) return;
+			const bulkFormData = new FormData();
+			if (formData.has("stwOrigin")) bulkFormData.set("stwOrigin", formData.get("stwOrigin"));
+			bulkFormData.set("stwRows", JSON.stringify(changedRows));
+			formData = bulkFormData;
 		}
 		formData.set("stwAction", action);
 		formData.set("stwActionToken", token);
@@ -549,13 +600,16 @@ function stwStartWebsocket() {
 			dialog.show();
 			_stwMakeDialogDraggable(dialog);
 		} else {
-			// Replace or delete existing element by id first
-			const element = data.method === "PUT" ? document.getElementById(data.id) : null;
+			// Replace or delete existing element by id first (for modal/modeless, only replace an existing open dialog copy)
+			const existing = data.method === "PUT" ? document.getElementById(data.id) : null;
+			const element = (data.section === "modal" || data.section === "modeless")
+				? (existing?.closest?.("dialog") ? existing : null)
+				: existing;
 			if (element) {
 				element.insertAdjacentHTML("afterend", data.body);
 				element.remove();
 			} else if (data.section === "modal" || data.section === "modeless") {
-				if (window.self !== window.top && data.pathname.startsWith("/stws/")) return;
+				if (window.self !== window.top && data.pathname?.startsWith("/stws/")) return;
 
 				const topDocument = window.self !== window.top ? window.top.document : document;
 				topDocument.body.insertAdjacentHTML("afterbegin", `<dialog onclose="this.remove()">${data.body}</dialog>`);

@@ -35,15 +35,16 @@ class STWText extends STWContent {
 		}
 		const data = {
 			method: "PUT",
+			pathname: this.pathname(session),
 			id: this.uuid,
 			section: (ref || this).section,
 			sequence: (ref || this).sequence,
-			body: await this.render(req, session, await STWConnectors.command(session, this))
+			body: await this.render(req, session, await STWConnectors.command(session, this), ref)
 		};
 		return new Promise((resolve) => resolve(secureResponse(JSON.stringify(data))));
 	}
 
-	async render(_request, session, records) {
+	async render(_request, session, records, ref) {
 		const layoutValue = localizedValue(this.layout, session);
 		let layoutText = typeof layoutValue === "string" ? layoutValue : layoutValue?.toString?.() ?? "";
 		if (!layoutText) {
@@ -54,8 +55,14 @@ class STWText extends STWContent {
 			} else {
 				return "";
 			}
-		} else
-			layoutText = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${this.cssClass || "stwText"}">${layoutText}</article>`;
+		} else {
+			const effectiveSection = (ref || this).section;
+			const isPromotedModal = Boolean(ref) && ["modal", "modeless"].includes(effectiveSection) && effectiveSection !== this.section;
+			const heading = isPromotedModal
+				? `<h1>${this.localize(session, "name") || "Text"} <i class="fa-light fa-xmark" onclick="this.closest('dialog').close()" style="float:right; cursor:pointer;"></i></h1>`
+				: "";
+			layoutText = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${this.cssClass || "stwText"}">${heading}${layoutText}</article>`;
+		}
 
 		if (records?.rows?.length) {
 			return records.rows.map((row) => {

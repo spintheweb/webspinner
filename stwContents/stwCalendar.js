@@ -27,7 +27,7 @@ class STWCalendar extends STWContent {
 		const firstRender = await layout.render(fields, firstPlaceholders, session, "", this.uuid, `stwFA${this.uuid}`);
 		const settings = firstRender.settings;
 		const mode = String(settings.get("mode") ?? "month");
-		const datetimeKey = String(settings.get("key") ?? "date");
+		const datetimeField = String(settings.get("field") ?? "date");
 		
 		let today = new Date(String(settings.get("date")));
 		if (isNaN(today.getTime())) today = new Date();
@@ -43,7 +43,7 @@ class STWCalendar extends STWContent {
 
 		const recordMap = {};
 		for (const row of records.rows || []) {
-			const dt = row[datetimeKey] ? new Date(row[datetimeKey]) : null;
+			const dt = row[datetimeField] ? new Date(row[datetimeField]) : null;
 			if (!dt || isNaN(dt.getTime())) continue;
 			let key = "";
 			if (mode === "month" || mode === "week") {

@@ -145,10 +145,15 @@ class STWContent extends STWElement {
 			if (HTML?.includes("data-stw-action-token") && !/<form\b/i.test(HTML)) {
 				HTML = `<form id="stwFA${this.uuid}"><input type="hidden" name="stwOrigin" value="${this.uuid}"></form>${HTML}`;
 			}
+			const effectiveSection = (ref || this).section;
+			const isPromotedModal = Boolean(ref) && ["modal", "modeless"].includes(effectiveSection) && effectiveSection !== this.section && this.type !== "Menus";
+			const heading = settings.has("caption")
+				? settings.get("caption")
+				: isPromotedModal ? (this.localize(session, "name") || this.type) : "";
 			if (!HTML) {
 				HTML = settings.has("nodata") ? `<article id="${this.uuid}" data-sequence="${this.sequence}" class="stwNoData">${settings.get("nodata") || ""}</article>` : "";
 			} else {
-				HTML = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${(ref || this).cssClass || "stw" + this.type}">\n${settings.has("caption") ? `<h1${collapsible()}>${settings.get("caption")}${closable(this.section)}</h1>` : ""}\n${settings.has("header") ? `<header>${settings.get("header") || ""}</header>` : ""}\n<section>${HTML}</section>\n${settings.has("footer") ? `<footer>${settings.get("footer") || ""}</footer>` : ""}\n</article>`;
+				HTML = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${(ref || this).cssClass || "stw" + this.type}">\n${heading ? `<h1${collapsible()}>${heading}${closable(effectiveSection)}</h1>` : ""}\n${settings.has("header") ? `<header>${settings.get("header") || ""}</header>` : ""}\n<section>${HTML}</section>\n${settings.has("footer") ? `<footer>${settings.get("footer") || ""}</footer>` : ""}\n</article>`;
 			}
 		} catch (error) {
 			return this.errorResponse(error, session, ref);

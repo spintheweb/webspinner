@@ -1,5 +1,6 @@
 /**
- * @fileoverview Validates and persists assistant-proposed WBOL changes.
+ * @fileoverview Validates and persists assistant-proposed WBOL changes strictly
+ * to the local webbase.wbol file.
  *
  * @author Copilot
  * @module stwAssistantPersistence
@@ -10,16 +11,22 @@ import { existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSy
 import { dirname, join, resolve } from "node:path";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { envGet } from "./stwConfig.js";
-import { isProtectedWebbaselet, markWebbaseletPersisted } from "./stwWebbaselets.js";
+import { isProtectedWebbaselet, markWebbaseletPersisted, webbaseletKind } from "./stwWebbaselets.js";
+import { linkedRoot } from "./stwLinkedWebbaselets.js";
 import { WBOL } from "./stwWBOL.js";
 import { normalizeMetadata, normalizeSlug, serializeSTWElement, STWElement } from "../stwElements/stwElement.js";
 import { STWContent } from "../stwElements/stwContent.js";
 
 const localized = ["name", "slug", "metadata", "layout"];
-const allowed = new Set([...localized, "query"]);
+const contentOnly = new Set(["query", "params", "cssClass", "layout"]);
+const allowed = new Set([...localized, "query", "params", "cssClass"]);
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 
 class AssistantConflictError extends Error {}
+
+function isWebbaseElement(element) {
+	return Boolean(element) && !webbaseletKind(element) && !linkedRoot(element);
+}
 
 function children(element, name) {
 	return Array.from(element.childNodes).filter((child) =>
@@ -28,15 +35,47 @@ function children(element, name) {
 
 function locate(element, uuid, matches) {
 	if (element.nodeType !== 1) return;
-	if (["webbase", "webbaselet", "area", "page", "content"].includes(element.localName || element.tagName) &&
-		element.getAttribute("uuid") === uuid) matches.push(element);
+	const tag = element.localName || element.tagName;
+	if (tag === "webbaselet" && element.parentNode?.nodeType === 1 && element.hasAttribute("src")) return;
+	if (["webbase", "webbaselet", "area", "page", "content"].includes(tag) && element.getAttribute("uuid") === uuid) {
+		matches.push(element);
+	}
 	for (const child of Array.from(element.childNodes)) locate(child, uuid, matches);
 }
 
-function sourceFor(uuid) {
+function sourceFor(uuid, { webbaseOnly = false } = {}) {
+	const webbaseConfigured = envGet("WEBBASE") || "./.data/webbase.wbol";
+	if (webbaseOnly) {
+		if (envGet("PORTAL_URL")) {
+			throw new Error("The Webbase is downloaded on startup and cannot be saved persistently here");
+		}
+		if (/^https?:\/\//i.test(webbaseConfigured)) {
+			throw new Error("The Webbase is remote and cannot be saved persistently here");
+		}
+		const path = resolve(webbaseConfigured);
+		if (!existsSync(path)) {
+			throw new Error("The local webbase.wbol source file was not found");
+		}
+		const source = readFileSync(path, "utf8");
+		const document = new DOMParser({
+			errorHandler: {
+				warning: (message) => { throw new Error(message); },
+				error: (message) => { throw new Error(message); },
+				fatalError: (message) => { throw new Error(message); }
+			}
+		}).parseFromString(source, "application/xml");
+		const nodes = [];
+		locate(document.documentElement, uuid, nodes);
+		if (nodes.length !== 1) {
+			throw new Error(nodes.length
+				? "The element UUID occurs multiple times in webbase.wbol"
+				: "The element is not in webbase.wbol");
+		}
+		return { path, source, document, node: nodes[0] };
+	}
 	const matches = [];
 	const paths = [...new Set([
-		envGet("WEBBASE") || "./.data/webbase.wbol",
+		webbaseConfigured,
 		envGet("COMMON_WEBBASELET") || "./webbaselets/stwCommon.wbol",
 		envGet("STUDIO_WEBBASELET") || "./webbaselets/stwStudio.wbol"
 	].filter((path) => !/^https?:\/\//i.test(path)).map((path) => resolve(path)))].filter(existsSync);
@@ -56,7 +95,7 @@ function sourceFor(uuid) {
 	if (matches.length !== 1) throw new Error(matches.length
 		? "The element UUID occurs in multiple WBOL sources"
 		: "The element has no configured local WBOL source");
-	if (envGet("PORTAL_URL") && matches[0].path === resolve(envGet("WEBBASE") || "./.data/webbase.wbol")) {
+	if (envGet("PORTAL_URL") && matches[0].path === resolve(webbaseConfigured)) {
 		throw new Error("The Webbase is downloaded on startup and cannot be saved persistently here");
 	}
 	return matches[0];
@@ -72,12 +111,16 @@ function findDefinition(element, uuid) {
 }
 
 function definitionValue(definition, field, locale) {
-	return field === "query" ? definition.query || "" : definition[field]?.[locale] || "";
+	if (field === "query") return definition.query || "";
+	if (field === "params") return definition.params || "";
+	if (field === "cssClass") return definition.class || "";
+	return definition[field]?.[locale] || "";
 }
 
-function captureRevision(element) {
+function captureRevision(element, { webbaseOnly = false } = {}) {
 	if (isProtectedWebbaselet(element)) throw new Error("Webbaselet is read-only");
-	const source = sourceFor(element.uuid);
+	if (webbaseOnly && !isWebbaseElement(element)) throw new Error("Assistant only works on elements in webbase.wbol");
+	const source = sourceFor(element.uuid, { webbaseOnly });
 	return {
 		path: source.path,
 		sourceHash: hash(source.source),
@@ -90,14 +133,15 @@ function validateChanges(element, locale, changes) {
 		Object.entries(changes).some(([field, value]) => !allowed.has(field) || typeof value !== "string" || value.length > 20000)) {
 		throw new TypeError("Invalid change proposal");
 	}
-	if (!(element instanceof STWContent) && ("query" in changes || "layout" in changes)) {
-		throw new TypeError("Only content elements have a query or layout");
+	if (!(element instanceof STWContent) && Object.keys(changes).some((field) => contentOnly.has(field))) {
+		throw new TypeError("Only content elements have a query, params, cssClass, or layout");
 	}
 	if ("slug" in changes && (!changes.slug || changes.slug !== normalizeSlug(changes.slug))) {
 		throw new TypeError("Slug must contain only lowercase letters, digits, underscores, hyphens or periods");
 	}
 	const definition = serializeSTWElement(element);
 	definition.children = [];
+	if (element instanceof STWContent) definition.class = element.cssClass;
 	const shadow = element instanceof STWContent ? new element.constructor(definition) : new STWElement(definition);
 	shadow.update({ placeholders: new Map([["@@stwlanguage", locale]]) }, changes);
 	for (const field of ["name", "slug"]) {
@@ -139,11 +183,12 @@ function writeLocalized(document, node, field, locale, value) {
 	else text.textContent = value;
 }
 
-function applyPersistentChanges(element, locale, changes, revision) {
+function applyPersistentChanges(element, locale, changes, revision, { webbaseOnly = false } = {}) {
 	if (isProtectedWebbaselet(element)) throw new Error("Webbaselet is read-only");
+	if (webbaseOnly && !isWebbaseElement(element)) throw new Error("Assistant only works on elements in webbase.wbol");
 	changes = stampMetadata(changes);
 	const shadow = validateChanges(element, locale, changes);
-	const source = sourceFor(element.uuid);
+	const source = sourceFor(element.uuid, { webbaseOnly });
 	if (source.path !== revision.path || hash(source.source) !== revision.sourceHash ||
 		hash(JSON.stringify(serializeSTWElement(element))) !== revision.elementHash) {
 		throw new AssistantConflictError("The element or WBOL source changed since the proposal; request a new proposal");
@@ -151,17 +196,30 @@ function applyPersistentChanges(element, locale, changes, revision) {
 	const definition = findDefinition(WBOL(source.source), element.uuid);
 	if (!definition) throw new Error("Element not found in WBOL source");
 	for (const field of Object.keys(changes)) {
-		const value = field === "query" ? element.query : element[field]?.get(locale);
-		const current = field === "query" ? value || "" : typeof value === "string" ? value : value?.wbll || "";
+		const current = field === "query"
+			? element.query || ""
+			: field === "params"
+				? element.params || ""
+				: field === "cssClass"
+					? element.cssClass || ""
+					: (() => {
+						const value = element[field]?.get(locale);
+						return typeof value === "string" ? value : value?.wbll || "";
+					})();
 		if (definitionValue(definition, field, locale) !== current) {
 			throw new AssistantConflictError(`The running ${field} differs from its WBOL source; save or reload first`);
 		}
 	}
 	for (const [field, value] of Object.entries(changes)) {
-		if (field === "query") {
+		if (field === "query" || field === "params") {
 			const query = children(source.node, "query");
 			if (query.length !== 1) throw new Error("The source must contain exactly one query to edit it");
-			query[0].textContent = value;
+			if (field === "query") query[0].textContent = value;
+			else if (value) query[0].setAttribute("parameters", value);
+			else query[0].removeAttribute("parameters");
+		} else if (field === "cssClass") {
+			if (value) source.node.setAttribute("class", value);
+			else source.node.removeAttribute("class");
 		} else {
 			writeLocalized(source.document, source.node, field, locale, value);
 		}
@@ -181,10 +239,12 @@ function applyPersistentChanges(element, locale, changes, revision) {
 	}
 	for (const field of Object.keys(changes)) {
 		if (field === "query") element.query = shadow.query;
+		else if (field === "params") element.params = shadow.params;
+		else if (field === "cssClass") element.cssClass = shadow.cssClass;
 		else element[field] = shadow[field];
 	}
 	element.modified = Date.now();
 	markWebbaseletPersisted(element, locale, changes);
 }
 
-export { applyPersistentChanges, AssistantConflictError, captureRevision, validateChanges };
+export { applyPersistentChanges, AssistantConflictError, captureRevision, isWebbaseElement, validateChanges };

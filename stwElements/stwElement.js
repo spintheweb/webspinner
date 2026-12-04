@@ -242,6 +242,46 @@ function normalizeSlug(slug) {
 	return assertSlugAllowed(slug.replace(/[^a-z0-9_.-]/gi, "").toLowerCase());
 }
 
+const GOVERNANCE_INDEX_KEYS = ["privacy", "security", "availability"];
+
+function validateGovernanceMetadata(metadata) {
+	for (const key of GOVERNANCE_INDEX_KEYS) {
+		if (!Object.hasOwn(metadata, key) || metadata[key] === undefined) continue;
+		const value = metadata[key];
+		if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 5) {
+			throw new TypeError(`metadata.${key} must be an integer from 0 to 5`);
+		}
+	}
+	if (Object.hasOwn(metadata, "policies") && metadata.policies !== undefined) {
+		if (!Array.isArray(metadata.policies)) {
+			throw new TypeError("metadata.policies must be an array");
+		}
+		for (const policy of metadata.policies) {
+			if (typeof policy === "string") {
+				if (!policy.trim()) throw new TypeError("metadata.policies entries must not be empty");
+				continue;
+			}
+			if (!policy || typeof policy !== "object" || Array.isArray(policy)) {
+				throw new TypeError("metadata.policies entries must be strings or policy objects");
+			}
+			if (typeof policy.id !== "string" || !policy.id.trim()) {
+				throw new TypeError("metadata.policies object entries require a non-empty id");
+			}
+			for (const field of ["category", "summary", "uri"]) {
+				if (policy[field] !== undefined && typeof policy[field] !== "string") {
+					throw new TypeError(`metadata.policies.${field} must be a string`);
+				}
+			}
+		}
+	}
+	if (Object.hasOwn(metadata, "tags") && metadata.tags !== undefined) {
+		if (!Array.isArray(metadata.tags) || !metadata.tags.every((tag) => typeof tag === "string" && tag.trim().length > 0)) {
+			throw new TypeError("metadata.tags must be an array of non-empty strings");
+		}
+	}
+	return metadata;
+}
+
 function parseMetadata(text) {
 	let metadata;
 	try {
@@ -251,7 +291,7 @@ function parseMetadata(text) {
 	}
 	if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata))
 		throw new TypeError("metadata must be a JSON object");
-	return metadata;
+	return validateGovernanceMetadata(metadata);
 }
 
 function formatMetadata(metadata) {
@@ -301,9 +341,11 @@ function serializeElementValue(value) {
 
 export {
 	assertSlugAllowed,
+	GOVERNANCE_INDEX_KEYS,
 	normalizeSlug,
 	normalizeMetadata,
 	STWElement,
 	serializeSTWElement,
-	snapshotSTWElement
+	snapshotSTWElement,
+	validateGovernanceMetadata
 };
