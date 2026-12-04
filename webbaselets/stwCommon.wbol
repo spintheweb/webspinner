@@ -1,45 +1,54 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<webbaselet xmlns="https://spintheweb.org/schemas/wbol.xsd"
-	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-	xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd ../public/schemas/wbol.xsd
-							  https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd"
-	uuid="a5HkpiOOQZesbwiQfOyF7hB"
-	langs="en it fr de nl" version="1.0">
+<webbaselet xmlns="https://spintheweb.org/schemas/wbol.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd ../public/schemas/wbol.xsd          https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd" uuid="a5HkpiOOQZesbwiQfOyF7hB" version="1.0" langs="en it fr de nl">
 	<name>
 		<text xml:lang="en" slug="stwc"><![CDATA[STW Commons]]></text>
 	</name>
 	<children>
-		<page uuid="p6Pi26Pas1d6yjlGSUVUi3s" origin="a5HkpiOOQZesbwiQfOyF7hB">
+		
+		
+		<!-- Mail client -->
+		
+		<!-- Password recovery, log on and log off -->
+		
+		
+		
+		
+		<!-- Handle environment settings -->
+		
+
+	<page uuid="p6Pi26Pas1d6yjlGSUVUi3s" origin="a5HkpiOOQZesbwiQfOyF7hB">
 			<name>
 				<text xml:lang="en" slug="profile"><![CDATA[Profile]]></text>
 			</name>
 			<visibility>
-				<role id="guest" visibility="false" />
-				<role id="user" visibility="true" />
+				<role id="guest" visibility="false"/>
+				<role id="user" visibility="true"/>
 			</visibility>
 			<children>
-				<content uuid="c7vfs2nNIc8Vf5mA0E1GJNx" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form"
-					section="main">
+				
+			<content uuid="c7vfs2nNIc8Vf5mA0E1GJNx" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main">
 					<name>
 						<text xml:lang="en" slug="password"><![CDATA[Change password]]></text>
 					</name>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="Change password"')l('Current password')w('old')\a('required autocomplete="current-password"')\rl('New password')w('new1')\a('required autocomplete="new-password"')\rl('Confirm new password')w('new2')\a('required autocomplete="new-password"')\rb('/stwc/profile;stwpwdreset')t('Change password')]]></text>
 					</layout>
-				</content>
-			</children>
-		</page>
-		<page uuid="p62eCggnWTgLCY38i1hS3Mo" origin="a5HkpiOOQZesbwiQfOyF7hB">
+				</content></children>
+		</page><page uuid="p62eCggnWTgLCY38i1hS3Mo" origin="a5HkpiOOQZesbwiQfOyF7hB">
 			<name>
 				<text xml:lang="en" slug="users"><![CDATA[Users]]></text>
 			</name>
 			<visibility>
-				<role id="administrator" visibility="true" />
-				<role id="guest" />
+				<role id="administrator" visibility="true"/>
+				<role id="guest"/>
 			</visibility>
 			<children>
-				<content uuid="c4kGaf3MFGyDasFe6MMYyWy" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table"
-					section="main">
+				
+				
+				
+				
+				
+			<content uuid="c4kGaf3MFGyDasFe6MMYyWy" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main">
 					<name>
 						<text xml:lang="en" slug="user-list"><![CDATA[Users]]></text>
 					</name>
@@ -57,9 +66,7 @@
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption='<i class="fas fa-fw fa-user"></i> Users' nodata="No users found"')l('User')a('/stwc/users/edit')p('manageduser;@@encodeduser')fl('Full Name')fl('Email')fl('Roles')f]]></text>
 					</layout>
-				</content>
-				<content uuid="c1L3CXKTx45bJDPLfnqcfEU" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form"
-					section="modal">
+				</content><content uuid="c1L3CXKTx45bJDPLfnqcfEU" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
 					<name>
 						<text xml:lang="en" slug="edit"><![CDATA[Edit User]]></text>
 					</name>
@@ -67,8 +74,7 @@
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="Edit User"')o('/stwc/users/user-details')p('manageduser;@@linkuser')o('/stwc/users/user-password')p('manageduser;@@linkuser')o('/stwc/users/user-roles')p('manageduser;@@linkuser')]]></text>
 					</layout>
-				</content>
-				<content uuid="c3AAQyTPxPz4YRtGYlS8Hnv" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
+				</content><content uuid="c3AAQyTPxPz4YRtGYlS8Hnv" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
 					<name>
 						<text xml:lang="en" slug="user-details"><![CDATA[User Details]]></text>
 					</name>
@@ -76,8 +82,7 @@
 					<layout>
 						<text xml:lang="en"><![CDATA[l('User')e(';user;@@user')\a('disabled')\rl('Name')e(';name;@@name')\rl('Email')e('email;email;@@email')\rb('/stwc/users;stwupdate;wbol;/users/@manageduser')p('manageduser;@@encodeduser')t('Save')]]></text>
 					</layout>
-				</content>
-				<content uuid="c5iciwhGWcBV46Ib9UaTBMW" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
+				</content><content uuid="c5iciwhGWcBV46Ib9UaTBMW" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
 					<name>
 						<text xml:lang="en" slug="user-password"><![CDATA[Password]]></text>
 					</name>
@@ -85,8 +90,7 @@
 					<layout>
 						<text xml:lang="en"><![CDATA[l('New password')w('password')\a('required autocomplete="new-password"')t(' ')b('/stwc/users;stwupdate;wbol;/users/@manageduser')p('manageduser;@@encodeduser')t('Change password')]]></text>
 					</layout>
-				</content>
-				<content uuid="c3mFHBX2v8swPhs2Vkrbd4D" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table">
+				</content><content uuid="c3mFHBX2v8swPhs2Vkrbd4D" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table">
 					<name>
 						<text xml:lang="en" slug="user-roles"><![CDATA[Roles]]></text>
 					</name>
@@ -134,21 +138,20 @@
 		}
 	};')]]></text>
 					</layout>
-				</content>
-			</children>
-		</page>
-		<!-- Mail client -->
-		<page uuid="p1hQ1ew1IUeWeAtyBFsgkjb" origin="a5HkpiOOQZesbwiQfOyF7hB">
+				</content></children>
+		</page><page uuid="p1hQ1ew1IUeWeAtyBFsgkjb" origin="a5HkpiOOQZesbwiQfOyF7hB">
 			<name>
 				<text xml:lang="en" slug="mail"><![CDATA[Mail]]></text>
 			</name>
 			<visibility>
-				<role id="root" visibility="true" />
-				<role id="leaddeveloper" visibility="true" />
+				<role id="root" visibility="true"/>
+				<role id="leaddeveloper" visibility="true"/>
 			</visibility>
 			<children>
-				<content uuid="c3rRZ8w4DOdxgtxUaPfTiv4" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table"
-					section="main" sequence="1">
+				
+				
+				
+			<content uuid="c3rRZ8w4DOdxgtxUaPfTiv4" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main" sequence="1">
 					<name>
 						<text xml:lang="en" slug="inbox"><![CDATA[Inbox]]></text>
 					</name>
@@ -156,9 +159,7 @@
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="Inbox" nodata="No messages"')l('From')l('Subject')l('Date')a('/stwc/mail/message')p('uid;@@uid')t('Open')]]></text>
 					</layout>
-				</content>
-				<content uuid="c210zzGYz7QPDJTYYUMExGb" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form"
-					section="modal">
+				</content><content uuid="c210zzGYz7QPDJTYYUMExGb" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
 					<name>
 						<text xml:lang="en" slug="message"><![CDATA[Message]]></text>
 					</name>
@@ -166,9 +167,7 @@
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="@@subject"')l('From')f\rl('To')f\rl('Date')f\rl('Message')f]]></text>
 					</layout>
-				</content>
-				<content uuid="c0PmyD8JT3rVKlB7OdrphTv" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form"
-					section="main">
+				</content><content uuid="c0PmyD8JT3rVKlB7OdrphTv" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main">
 					<name>
 						<text xml:lang="en" slug="compose"><![CDATA[Compose]]></text>
 					</name>
@@ -176,34 +175,29 @@
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="Compose"')l('To')e(';to;@@to')\a('type="email" required')\rl('Subject')e(';subject;@@subject')\a('required maxlength="200"')\rl('Message')m(';text;@@text')\a('required rows="8" maxlength="65536"')\rb('/stwc/mail;stwsubmit;smtpApi;send')t('Send')]]></text>
 					</layout>
-				</content>
-			</children>
-		</page>
-		<!-- Password recovery, log on and log off -->
-		<content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form"
-			section="modal">
+				</content></children>
+		</page><content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal" sequence="0">
 			<name>
 				<text xml:lang="en" slug="message"><![CDATA[Message]]></text>
 			</name>
-			<query connector="wbol" parameters="/session"><![CDATA[(
-				$s := $lowercase("@severity");
-				{
-					"icon": '<i class="fa-light fa-2x ' & (
-						$s = "success" ? "fa-circle-check"
-						: $s = "warning" ? "fa-triangle-exclamation"
-						: $s = "error" ? "fa-circle-xmark"
-						: "fa-circle-info"
-					) & '" aria-hidden="true"></i>'
-				}
-			)]]></query>
-			<layout>
-				<text xml:lang="en"><![CDATA[\s('caption="Message"')
-\A('style="display:flex;flex-basis:100%;align-items:center;gap:1rem;"')f v(';;@message')\a('role="status" aria-live="polite"')
-\n b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="margin-left:auto"')]]></text>
-			</layout>
-		</content>
-		<content uuid="c3FBW4GyPw2N8DhxtFncwNT" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form"
-			section="modal">
+			<query connector="wbol" parameters="/session">(
+	$s := $lowercase("@severity");
+	{
+		"icon": '&lt;i class="fa-light fa-2x ' &amp; (
+			$s = "success" ? "fa-circle-check"
+			: $s = "warning" ? "fa-triangle-exclamation"
+			: $s = "error" ? "fa-circle-xmark"
+			: "fa-circle-info"
+		) &amp; '" aria-hidden="true"&gt;&lt;/i&gt;',
+		"message": "{@message}"
+	}
+)</query>
+			<layout><text xml:lang="en">\s('caption="Message"')
+\A('style="display:flex;flex-basis:100%;align-items:center;gap:1rem;"')ff\n
+b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="margin-left:auto"')</text></layout>
+		<metadata><text xml:lang="en">{
+	"modified": "2026-12-04T10:48:44.527Z"
+}</text></metadata></content><content uuid="c3FBW4GyPw2N8DhxtFncwNT" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
 			<name>
 				<text xml:lang="en" slug="password-recovery"><![CDATA[Password Recovery]]></text>
 			</name>
@@ -211,10 +205,9 @@
 				<text xml:lang="en"><![CDATA[\s('caption="Password Recovery"')l('Email')e(';email')\rb(';stwpwdreset')t('Send Reset Link')]]></text>
 			</layout>
 			<visibility>
-				<role id="guest" visibility="true" />
+				<role id="guest" visibility="true"/>
 			</visibility>
-		</content>
-		<content uuid="c5NFNrQaPOxr4yZ4Po3oMwV" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
+		</content><content uuid="c5NFNrQaPOxr4yZ4Po3oMwV" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
 			<name>
 				<text xml:lang="en" slug="logon"><![CDATA[Log on]]></text>
 			</name>
@@ -223,13 +216,11 @@
 				<text xml:lang="en"><![CDATA[\s('caption="Log on"')e(';usr')\a('placeholder="username" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Logon')\rt('Forgot password? ')a('/stwc/password-recovery')t('click here')]]></text>
 			</layout>
 			<visibility>
-				<role id="guest" visibility="true" />
-				<role id="user" />
-				<role id="root" visibility="false" />
+				<role id="guest" visibility="true"/>
+				<role id="user"/>
+				<role id="root" visibility="false"/>
 			</visibility>
-		</content>
-		<content uuid="c3E8j7GKWTKU1z92E74cWfk" origin="w4xSP56cYx8n53DB5oxNXXH" type="form"
-			class="stwForm stwHorizontal">
+		</content><content uuid="c3E8j7GKWTKU1z92E74cWfk" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" class="stwForm stwHorizontal">
 			<name>
 				<text xml:lang="en" slug="log-off"><![CDATA[Log off]]></text>
 			</name>
@@ -258,12 +249,10 @@ j('{
 }')]]></text>
 			</layout>
 			<visibility>
-				<role id="guest" visibility="false" />
-				<role id="user" visibility="true" />
+				<role id="guest" visibility="false"/>
+				<role id="user" visibility="true"/>
 			</visibility>
-		</content>
-		<!-- Handle environment settings -->
-		<page uuid="p2QRzp9e4jh4XK8EEMPXEMH" origin="a1SbDf6uzrOfBICdIgscZx4">
+		</content><page uuid="p2QRzp9e4jh4XK8EEMPXEMH" origin="a5HkpiOOQZesbwiQfOyF7hB">
 			<name>
 				<text xml:lang="en" slug="configuration"><![CDATA[Configuration]]></text>
 			</name>
@@ -271,11 +260,11 @@ j('{
 				<text xml:lang="en"><![CDATA[{"description": "This page allows environment settings management, only the root is allowed to use it."}]]></text>
 			</metadata>
 			<visibility>
-				<role id="root" visibility="true" />
+				<role id="root" visibility="true"/>
 			</visibility>
 			<children>
-				<content uuid="c2mKzHtKJ9CAWaGfqxW60PS" origin="a1SbDf6uzrOfBICdIgscZx4" type="form"
-					section="main">
+				
+			<content uuid="c2mKzHtKJ9CAWaGfqxW60PS" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main">
 					<name>
 						<text xml:lang="en" slug="settings"><![CDATA[Settings]]></text>
 					</name>
@@ -283,12 +272,9 @@ j('{
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="Configuration"')l('HOST=')\te(';HOST;@@host')\a('required placeholder="e.g. www.spintheweb.org"')\nl('ALLOW_DEV=')\tD('ALLOW_DEV;@@allow_dev;1;false;true')\nb(';stwupdate;wbol;/configuration')t('Save')]]></text>
 					</layout>
-				</content>
-			</children>
-		</page>
-
-	</children>
+				</content></children>
+		</page></children>
 	<visibility>
-		<role id="user" />
+		<role id="user"/>
 	</visibility>
 </webbaselet>

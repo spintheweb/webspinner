@@ -123,9 +123,16 @@ sudo bash deployment/release/server.sh
 ```
 
 `build-server.sh` produces a self-extracting installer in the `release/` directory.
-The installer creates a PostgreSQL database and a `postgres` connector, and asks
-for an initial root password. Fresh installs set `ALLOW_DEV=true` and
-`ALLOW_ROOT=false`; enable root access in the installed `.env` if needed.
+The installer activates Node.js for systemd and login shells, can optionally
+provision a restricted `NODE_LAUNCHER` for the `node` connector, lets you select
+PostgreSQL, Microsoft SQL Server (Linux x86_64), both, or no database, can
+optionally install Ollama (`OLLAMA_NO_CLOUD=1`) and `spintheweb/assistant` with
+a local model, and asks for an initial root password. In-place upgrades also
+offer to add `NODE_LAUNCHER`, Microsoft SQL Server, or the AI Assistant when not
+yet configured, and automatically refresh `/opt/webspinner/assistant` when
+present (preserving its `.env` and `.data`). Fresh installs set
+`ALLOW_DEV=true` and `ALLOW_ROOT=false`; enable root access in the installed
+`.env` if needed.
 Fresh native installations set `TRUST_PROXY=true` for the configured nginx
 proxy. Existing installations must set it in `.env` and restart Webspinner
 when nginx terminates TLS.

@@ -152,6 +152,8 @@ if [ "$EUID" -ne 0 ]; then
   exit 1
 fi
 
+export PATH="/usr/local/bin:$PATH"
+
 echo "Webspinner Server Installer"
 
 INSTALL_DIR="/opt/webspinner"
@@ -205,11 +207,29 @@ if ! command -v node &> /dev/null || ! node -e 'const [major,minor]=process.vers
   fi
   tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1
   rm /tmp/node.tar.xz
+  hash -r
   if ! command -v node &> /dev/null; then
     echo -e "${RED}Error: Node.js installation failed.${NC}"
     exit 1
   fi
 fi
+
+# Resolve and activate Node.js binary for systemd and login shells
+if [ -x /usr/local/bin/node ] && /usr/local/bin/node -e 'const [major,minor]=process.versions.node.split(".").map(Number);process.exit(major>22 || (major===22 && minor>=18) ? 0 : 1)'; then
+  NODE_BIN="/usr/local/bin/node"
+else
+  NODE_BIN="$(command -v node)"
+fi
+if [ -d /etc/profile.d ] && [ "$NODE_BIN" = "/usr/local/bin/node" ]; then
+  cat > /etc/profile.d/webspinner-node.sh << 'EOF'
+case ":$PATH:" in
+  *:/usr/local/bin:*) ;;
+  *) export PATH="/usr/local/bin:$PATH" ;;
+esac
+EOF
+  chmod 644 /etc/profile.d/webspinner-node.sh
+fi
+echo "Using Node.js $( "$NODE_BIN" -v ) at $NODE_BIN"
 
 # Auto-install nginx if missing
 if ! command -v nginx &> /dev/null; then
@@ -251,74 +271,308 @@ if ! command -v certbot &> /dev/null; then
   fi
 fi
 
-# Auto-install PostgreSQL if missing
-if ! command -v psql &> /dev/null; then
-  echo "Installing PostgreSQL..."
-    
-  # Detect package manager and install
-  if command -v apt-get &> /dev/null; then
-    apt-get install -y postgresql postgresql-contrib >/dev/null 2>&1
-  elif command -v yum &> /dev/null; then
-    yum install -y postgresql-server postgresql-contrib >/dev/null 2>&1
-    postgresql-setup --initdb >/dev/null 2>&1
-  elif command -v dnf &> /dev/null; then
-    dnf install -y postgresql-server postgresql-contrib >/dev/null 2>&1
-    postgresql-setup --initdb >/dev/null 2>&1
-  elif command -v pacman &> /dev/null; then
-    pacman -S --noconfirm postgresql >/dev/null 2>&1
-    su - postgres -c "initdb -D /var/lib/postgres/data" >/dev/null 2>&1
-  fi
-    
-  # Enable and start PostgreSQL
-  systemctl enable postgresql >/dev/null 2>&1
-  systemctl start postgresql
-fi
+# Helper functions shared by fresh install and in-place upgrade
+set_env_var() {
+  local file="$1"
+  local key="$2"
+  local val="$3"
+  "$NODE_BIN" --input-type=module - "$file" "$key" "$val" <<'NODE'
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const [file, key, val] = process.argv.slice(2);
+const lines = existsSync(file) ? readFileSync(file, "utf8").split(/\r?\n/) : [];
+const prefix = `${key}=`;
+let found = false;
+const next = lines.map((line) => {
+  if (line.startsWith(prefix)) {
+    found = true;
+    return `${key}=${val}`;
+  }
+  return line;
+});
+if (!found) {
+  if (next.length && next.at(-1) === "") next.splice(next.length - 1, 0, `${key}=${val}`);
+  else next.push(`${key}=${val}`);
+}
+writeFileSync(file, next.join("\n").replace(/\n*$/, "\n"), { mode: 0o600 });
+NODE
+}
 
-# Ensure PostgreSQL cluster is initialized & running (covers edge cases where packaging didn't run initdb)
-echo "Verifying PostgreSQL cluster..."
-if ! su - postgres -c "psql -Atqc 'SELECT 1;'" >/dev/null 2>&1; then
-  echo "PostgreSQL not responding to simple query; attempting cluster initialization..."
-  # Common RedHat/Fedora path if install left empty data dir
-  if [ -d /var/lib/pgsql ] && [ ! -d /var/lib/pgsql/data ]; then
-    echo "Initializing cluster in /var/lib/pgsql/data ..."
-    su - postgres -c "initdb -D /var/lib/pgsql/data" >/dev/null 2>&1 || true
+provision_node_launcher() {
+  NODE_LAUNCHER_PATH="/usr/local/libexec/webspinner-node-launcher"
+  install -d -m 755 /usr/local/libexec
+  cat > "$NODE_LAUNCHER_PATH" << EOF
+#!/bin/bash
+exec "$NODE_BIN" --permission
+EOF
+  chown root:root "$NODE_LAUNCHER_PATH"
+  chmod 755 "$NODE_LAUNCHER_PATH"
+  echo "Provisioned Node connector launcher at $NODE_LAUNCHER_PATH"
+}
+
+prompt_mssql_options() {
+  if [ "$(uname -m)" != "x86_64" ]; then
+    echo -e "${RED}Error: Microsoft SQL Server on Linux requires x86_64 (detected $(uname -m)).${NC}" >&2
+    exit 1
   fi
-  # Debian/Ubuntu normally auto-initialize; fallback if empty (rare minimal containers)
-  if [ -d /var/lib/postgresql ] && [ -z "$(find /var/lib/postgresql -maxdepth 2 -type d -name main 2>/dev/null)" ]; then
-    # Choose latest installed version directory if present
-    PG_VER_DIR=$(find /usr/lib/postgresql -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -1)
-    if [ -n "$PG_VER_DIR" ]; then
-      PG_VERSION=${PG_VER_DIR##*/}
-      TARGET_DIR="/var/lib/postgresql/$PG_VERSION/main"
-      if [ ! -d "$TARGET_DIR" ]; then
-        echo "Initializing Debian-style cluster at $TARGET_DIR ..."
-        install -d -o postgres -g postgres "$TARGET_DIR"
-        su - postgres -c "/usr/lib/postgresql/$PG_VERSION/bin/initdb -D '$TARGET_DIR'" >/dev/null 2>&1 || true
-      fi
+  MEM_KB=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
+  if [ "$MEM_KB" -lt 1900000 ]; then
+    echo -e "${RED}Error: Microsoft SQL Server requires at least 2 GB of RAM.${NC}" >&2
+    exit 1
+  fi
+  read -p "Accept Microsoft SQL Server EULA (https://aka.ms/sqlserver-eula)? (y/n) [n]: " MSSQL_EULA
+  MSSQL_EULA=${MSSQL_EULA:-n}
+  if [[ ! "$MSSQL_EULA" =~ ^[Yy]$ ]]; then
+    echo -e "${RED}Error: Microsoft SQL Server EULA must be accepted to install MSSQL.${NC}" >&2
+    exit 1
+  fi
+  echo "Select SQL Server edition:"
+  echo "  1) Express (free, up to 10 GB per database) [default]"
+  echo "  2) Developer (free, non-production use only)"
+  read -p "Choice [1]: " MSSQL_ED_CHOICE
+  MSSQL_ED_CHOICE=${MSSQL_ED_CHOICE:-1}
+  case "$MSSQL_ED_CHOICE" in
+    1) MSSQL_PID="Express" ;;
+    2) MSSQL_PID="Developer" ;;
+    *)
+      echo -e "${RED}Error: Invalid SQL Server edition choice: $MSSQL_ED_CHOICE${NC}" >&2
+      exit 1
+      ;;
+  esac
+}
+
+install_mssql_server() {
+  echo "Installing Microsoft SQL Server ($MSSQL_PID)..."
+  if [ -f /etc/os-release ]; then
+    . /etc/os-release
+  fi
+  if command -v apt-get &> /dev/null && [ "${ID:-}" = "ubuntu" ]; then
+    case "${VERSION_ID:-}" in
+      20.04|22.04) MSSQL_UBUNTU_VER="$VERSION_ID" ;;
+      24.04) MSSQL_UBUNTU_VER="22.04" ;;
+      *)
+        echo -e "${RED}Error: Unsupported Ubuntu version for MSSQL Server: ${VERSION_ID:-unknown}.${NC}" >&2
+        exit 1
+        ;;
+    esac
+    apt-get install -y curl gnupg ca-certificates >/dev/null 2>&1
+    curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor --yes -o /usr/share/keyrings/microsoft-prod.gpg
+    curl -fsSL "https://packages.microsoft.com/config/ubuntu/${MSSQL_UBUNTU_VER}/mssql-server-2022.list" \
+      | sed 's|^deb \[|deb [signed-by=/usr/share/keyrings/microsoft-prod.gpg |; s|^deb http|deb [signed-by=/usr/share/keyrings/microsoft-prod.gpg] http|' \
+      > /etc/apt/sources.list.d/mssql-server-2022.list
+    curl -fsSL "https://packages.microsoft.com/config/ubuntu/${MSSQL_UBUNTU_VER}/prod.list" \
+      | sed 's|^deb \[|deb [signed-by=/usr/share/keyrings/microsoft-prod.gpg |; s|^deb http|deb [signed-by=/usr/share/keyrings/microsoft-prod.gpg] http|' \
+      > /etc/apt/sources.list.d/microsoft-prod.list
+    apt-get update -qq
+    ACCEPT_EULA=Y apt-get install -y mssql-server mssql-tools18 unixodbc-dev >/dev/null 2>&1
+  elif (command -v dnf &> /dev/null || command -v yum &> /dev/null) && [[ "${ID:-} ${ID_LIKE:-}" =~ (rhel|centos|rocky|almalinux) ]]; then
+    RHEL_MAJOR="${VERSION_ID%%.*}"
+    if [ "$RHEL_MAJOR" != "8" ] && [ "$RHEL_MAJOR" != "9" ]; then
+      echo -e "${RED}Error: Unsupported RHEL-family version for MSSQL Server: ${VERSION_ID:-unknown}.${NC}" >&2
+      exit 1
+    fi
+    curl -fsSL "https://packages.microsoft.com/config/rhel/${RHEL_MAJOR}/mssql-server-2022.repo" -o /etc/yum.repos.d/mssql-server-2022.repo
+    curl -fsSL "https://packages.microsoft.com/config/rhel/${RHEL_MAJOR}/prod.repo" -o /etc/yum.repos.d/microsoft-prod.repo
+    if command -v dnf &> /dev/null; then
+      ACCEPT_EULA=Y dnf install -y mssql-server mssql-tools18 unixodbc-devel >/dev/null 2>&1
+    else
+      ACCEPT_EULA=Y yum install -y mssql-server mssql-tools18 unixodbc-devel >/dev/null 2>&1
+    fi
+  else
+    echo -e "${RED}Error: Automated Microsoft SQL Server installation supports Ubuntu 20.04/22.04/24.04 and RHEL/Rocky/Alma 8/9.${NC}" >&2
+    exit 1
+  fi
+
+  MSSQL_SA_PASS="Stw!$(openssl rand -hex 12)9A"
+  MSSQL_SA_PASSWORD="$MSSQL_SA_PASS" MSSQL_PID="$MSSQL_PID" /opt/mssql/bin/mssql-conf -n setup accept-eula >/dev/null 2>&1
+  systemctl enable mssql-server >/dev/null 2>&1
+  systemctl start mssql-server
+
+  echo "Waiting for Microsoft SQL Server to start..."
+  MSSQL_READY=false
+  for _ in $(seq 1 30); do
+    if /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASS" -C -Q "SELECT 1" >/dev/null 2>&1; then
+      MSSQL_READY=true
+      break
+    fi
+    sleep 1
+  done
+  if [ "$MSSQL_READY" != true ]; then
+    unset MSSQL_SA_PASS
+    echo -e "${RED}Error: Microsoft SQL Server is not responding. Check service logs (journalctl -u mssql-server).${NC}" >&2
+    exit 1
+  fi
+
+  EXISTING_MSSQL=$(/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASS" -C -h -1 -W -Q "SET NOCOUNT ON; SELECT 1 FROM sys.databases WHERE name = '$DB_NAME' UNION SELECT 1 FROM sys.server_principals WHERE name = '$DB_USER'" 2>/dev/null | tr -d '[:space:]')
+  if [ -n "$EXISTING_MSSQL" ]; then
+    unset MSSQL_SA_PASS
+    echo -e "${RED}Error: MSSQL login or database '$DB_NAME' already exists; resolve the conflict before installation.${NC}" >&2
+    exit 1
+  fi
+  echo "Microsoft SQL Server ready."
+}
+
+setup_mssql_database() {
+  echo "Setting up Microsoft SQL Server database..."
+  MSSQL_DB_PASS="Stw!$(openssl rand -hex 12)9a"
+  /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASS" -C -b -Q \
+    "CREATE LOGIN [$DB_USER] WITH PASSWORD = N'$MSSQL_DB_PASS', CHECK_POLICY = OFF; CREATE DATABASE [$DB_NAME];"
+  /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASS" -C -b -d "$DB_NAME" -Q \
+    "CREATE USER [$DB_USER] FOR LOGIN [$DB_USER]; ALTER ROLE [db_owner] ADD MEMBER [$DB_USER];"
+
+  STW_CONNECTORS_FILE="$INSTALL_DIR/.data/connectors.json" STW_DB_PASSWORD="$MSSQL_DB_PASS" "$NODE_BIN" --input-type=module <<'NODE'
+import { readFileSync, writeFileSync } from "node:fs";
+const path = process.env.STW_CONNECTORS_FILE;
+const connectors = JSON.parse(readFileSync(path, "utf8"));
+if (!Array.isArray(connectors) || connectors.some((connector) => connector.id === "mssql")) {
+  throw new Error("Cannot add MSSQL connector: invalid configuration or duplicate ID");
+}
+connectors.push({
+  id: "mssql", name: "mssql", type: "mssql",
+  host: "localhost", port: 1433, database: "webspinner",
+  user: "webspinner", password: process.env.STW_DB_PASSWORD
+});
+writeFileSync(path, JSON.stringify(connectors, null, 2) + "\n", { mode: 0o600 });
+NODE
+  unset MSSQL_DB_PASS MSSQL_SA_PASS
+  chmod 600 "$INSTALL_DIR/.data/connectors.json"
+}
+
+prompt_ai_model() {
+  echo "Select local Ollama model for the AI Assistant:"
+  echo "  1) gemma3:4b        (~3.3 GB, 128K context — lightweight / 8 GB RAM)"
+  echo "  2) gemma3:12b       (~8.1 GB, 128K context — recommended / 16 GB+ RAM) [default]"
+  echo "  3) gemma3:27b       (~17 GB,  128K context — highest quality / 24 GB+ RAM)"
+  echo "  4) qwen2.5-coder:7b (~4.7 GB, code-specialized alternative)"
+  echo "  5) Custom model tag"
+  read -p "Choice [2]: " AI_MODEL_CHOICE
+  AI_MODEL_CHOICE=${AI_MODEL_CHOICE:-2}
+  case "$AI_MODEL_CHOICE" in
+    1) AI_MODEL="gemma3:4b" ;;
+    2) AI_MODEL="gemma3:12b" ;;
+    3) AI_MODEL="gemma3:27b" ;;
+    4) AI_MODEL="qwen2.5-coder:7b" ;;
+    5)
+      read -p "Custom Ollama model tag [gemma3:12b]: " CUSTOM_AI_MODEL
+      AI_MODEL=${CUSTOM_AI_MODEL:-gemma3:12b}
+      ;;
+    *)
+      echo -e "${RED}Error: Invalid model choice: $AI_MODEL_CHOICE${NC}" >&2
+      exit 1
+      ;;
+  esac
+}
+
+fetch_assistant_files() {
+  echo "Fetching Spin the Web AI Assistant from GitHub..."
+  local assistant_dir="$INSTALL_DIR/assistant"
+  local assistant_tmp
+  assistant_tmp=$(mktemp -d)
+  local assistant_tar="$assistant_tmp/assistant.tar.gz"
+  local assistant_url="https://github.com/spintheweb/assistant/archive/refs/heads/main.tar.gz"
+  if command -v curl &> /dev/null; then
+    curl -fsSL "$assistant_url" -o "$assistant_tar"
+  elif command -v wget &> /dev/null; then
+    wget -qO "$assistant_tar" "$assistant_url"
+  else
+    rm -rf "$assistant_tmp"
+    echo -e "${RED}Error: Neither curl nor wget found. Cannot fetch AI Assistant.${NC}" >&2
+    exit 1
+  fi
+  mkdir -p "$assistant_dir/.data"
+  tar -xzf "$assistant_tar" -C "$assistant_tmp" --strip-components=1
+  cp "$assistant_tmp/server.js" "$assistant_tmp/assistant.js" "$assistant_tmp/log.js" "$assistant_tmp/package.json" "$assistant_dir/"
+  [ -f "$assistant_tmp/LICENSE" ] && cp "$assistant_tmp/LICENSE" "$assistant_dir/"
+  [ -f "$assistant_tmp/README.md" ] && cp "$assistant_tmp/README.md" "$assistant_dir/"
+  rm -rf "$assistant_tmp"
+}
+
+install_ai_assistant() {
+  echo "Installing Ollama..."
+  if ! command -v ollama &> /dev/null; then
+    if command -v curl &> /dev/null; then
+      curl -fsSL https://ollama.com/install.sh | sh
+    else
+      echo -e "${RED}Error: curl is required to install Ollama.${NC}" >&2
+      exit 1
     fi
   fi
-  # Generic helper if available
-  if command -v postgresql-setup &>/dev/null; then
-    echo "Running postgresql-setup --initdb (if not already initialized)..."
-    postgresql-setup --initdb >/dev/null 2>&1 || true
-  fi
-  # Retry start
-  systemctl start postgresql 2>/dev/null || systemctl restart postgresql 2>/dev/null || true
-fi
 
-# Final sanity check
-if su - postgres -c "psql -Atqc 'SELECT 1;'" >/dev/null 2>&1; then
-  echo "PostgreSQL cluster ready."
-else
-  echo "Error: PostgreSQL is not responding. Check service logs (journalctl -u postgresql)." >&2
-  exit 1
-fi
+  mkdir -p /etc/systemd/system/ollama.service.d
+  cat > /etc/systemd/system/ollama.service.d/webspinner.conf << 'EOF'
+[Service]
+Environment="OLLAMA_HOST=127.0.0.1:11434"
+Environment="OLLAMA_NO_CLOUD=1"
+EOF
+  systemctl daemon-reload
+  systemctl enable ollama >/dev/null 2>&1 || true
+  systemctl restart ollama
+
+  echo "Waiting for Ollama service..."
+  OLLAMA_READY=false
+  for _ in $(seq 1 30); do
+    if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+      OLLAMA_READY=true
+      break
+    fi
+    sleep 1
+  done
+  if [ "$OLLAMA_READY" != true ]; then
+    echo -e "${RED}Error: Ollama is not responding on 127.0.0.1:11434. Check: journalctl -u ollama${NC}" >&2
+    exit 1
+  fi
+
+  echo "Pulling Ollama model '$AI_MODEL' (this may take a few minutes)..."
+  ollama pull "$AI_MODEL"
+
+  fetch_assistant_files
+
+  STW_ASSISTANT_TOKEN=$(openssl rand -hex 32)
+  ALLOW_AI="true"
+  cat > "$INSTALL_DIR/assistant/.env" << EOF
+STW_ASSISTANT_TOKEN=$STW_ASSISTANT_TOKEN
+STW_ASSISTANT_MODEL=$AI_MODEL
+STW_ASSISTANT_PORT=$STW_ASSISTANT_PORT
+EOF
+  chmod 600 "$INSTALL_DIR/assistant/.env"
+  echo "AI Assistant installed in $INSTALL_DIR/assistant (model: $AI_MODEL)"
+}
+
+install_assistant_service() {
+  cat > /etc/systemd/system/webspinner-assistant.service << EOF
+[Unit]
+Description=Spin the Web Studio AI Assistant
+After=network.target ollama.service
+Wants=ollama.service
+
+[Service]
+Type=simple
+User=$SERVICE_USER
+WorkingDirectory=$INSTALL_DIR/assistant
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=$INSTALL_DIR/assistant/.env
+ExecStart=$NODE_BIN server.js
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable webspinner-assistant >/dev/null 2>&1
+  if [ "$INSTALL_AI_ASSISTANT" = true ]; then
+    systemctl start webspinner-assistant
+  fi
+}
 
 # Check if this is an upgrade
 UPGRADE_MODE=false
+RESTART_ASSISTANT_SERVICE=false
+UPDATE_AI_ASSISTANT=false
 if [ -f "$INSTALL_DIR/.install-incomplete" ]; then
   echo -e "${RED}Error: A previous fresh installation did not complete.${NC}" >&2
-  echo "Inspect $INSTALL_DIR and PostgreSQL before removing the incomplete installation and retrying." >&2
+  echo "Inspect $INSTALL_DIR and configured databases before removing the incomplete installation and retrying." >&2
   exit 1
 fi
 if [ -d "$INSTALL_DIR" ] && [ -f "$INSTALL_DIR/stwSpinner.js" ]; then
@@ -340,23 +594,78 @@ if [ -d "$INSTALL_DIR" ] && [ -f "$INSTALL_DIR/stwSpinner.js" ]; then
   [ -f "$INSTALL_DIR/.env" ] && cp "$INSTALL_DIR/.env" "$BACKUP_DIR/"
   [ -d "$INSTALL_DIR/.data" ] && cp -r "$INSTALL_DIR/.data" "$BACKUP_DIR/"
   [ -d "$INSTALL_DIR/.cert" ] && cp -r "$INSTALL_DIR/.cert" "$BACKUP_DIR/"
+  [ -f "$INSTALL_DIR/assistant/.env" ] && cp "$INSTALL_DIR/assistant/.env" "$BACKUP_DIR/assistant.env"
     
-  # Stop service if running
+  # Stop services if running
   if [ "$SERVICE_INSTALL" = true ] && systemctl is-active --quiet webspinner; then
     systemctl stop webspinner
     RESTART_SERVICE=true
   fi
+  if [ "$SERVICE_INSTALL" = true ] && systemctl is-active --quiet webspinner-assistant; then
+    systemctl stop webspinner-assistant
+    RESTART_ASSISTANT_SERVICE=true
+  fi
+fi
+
+INSTALL_POSTGRES=false
+INSTALL_MSSQL=false
+ENABLE_NODE_CONNECTOR=false
+NODE_LAUNCHER_PATH=""
+INSTALL_AI_ASSISTANT=false
+AI_MODEL="gemma3:12b"
+STW_ASSISTANT_TOKEN=""
+STW_ASSISTANT_PORT=11435
+MSSQL_PID="Express"
+DB_NAME="webspinner"
+DB_USER="webspinner"
+
+if [ "$UPGRADE_MODE" = true ]; then
+  # Offer to enable optional components not yet configured on this server
+  if [ ! -f "$INSTALL_DIR/.env" ] || ! grep -qE '^NODE_LAUNCHER=.+' "$INSTALL_DIR/.env"; then
+    echo ""
+    read -p "Activate Node connector (restricted NODE_LAUNCHER)? (y/n) [n]: " NODE_CONN_ANSWER
+    NODE_CONN_ANSWER=${NODE_CONN_ANSWER:-n}
+    if [[ "$NODE_CONN_ANSWER" =~ ^[Yy]$ ]]; then
+      ENABLE_NODE_CONNECTOR=true
+    fi
+  elif grep -qE '^NODE_LAUNCHER=/usr/local/libexec/webspinner-node-launcher$' "$INSTALL_DIR/.env"; then
+    # Keep managed launcher synced with the active Node binary
+    provision_node_launcher
+  fi
+
+  HAS_MSSQL_CONNECTOR=false
+  if [ -f "$INSTALL_DIR/.data/connectors.json" ] && "$NODE_BIN" -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.exit(Array.isArray(c)&&c.some(x=>x.id==="mssql")?0:1)' "$INSTALL_DIR/.data/connectors.json" 2>/dev/null; then
+    HAS_MSSQL_CONNECTOR=true
+  fi
+  if [ ! -x /opt/mssql/bin/sqlservr ] && [ "$HAS_MSSQL_CONNECTOR" = false ]; then
+    echo ""
+    read -p "Install Microsoft SQL Server (Linux x86_64)? (y/n) [n]: " UPGRADE_MSSQL_ANSWER
+    UPGRADE_MSSQL_ANSWER=${UPGRADE_MSSQL_ANSWER:-n}
+    if [[ "$UPGRADE_MSSQL_ANSWER" =~ ^[Yy]$ ]]; then
+      INSTALL_MSSQL=true
+      prompt_mssql_options
+      install_mssql_server
+    fi
+  fi
+
+  if [ -f "$INSTALL_DIR/assistant/server.js" ]; then
+    UPDATE_AI_ASSISTANT=true
+  else
+    echo ""
+    read -p "Install Spin the Web AI Assistant (Ollama)? (y/n) [n]: " AI_ANSWER
+    AI_ANSWER=${AI_ANSWER:-n}
+    if [[ "$AI_ANSWER" =~ ^[Yy]$ ]]; then
+      INSTALL_AI_ASSISTANT=true
+      prompt_ai_model
+    fi
+  fi
 fi
 
 if [ "$UPGRADE_MODE" = false ]; then
-  DB_NAME="webspinner"
-  DB_USER="webspinner"
-  EXISTING_ROLE=$(su - postgres -c "psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='$DB_USER'\"")
-  EXISTING_DATABASE=$(su - postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='$DB_NAME'\"")
-  if [ -n "$EXISTING_ROLE" ] || [ -n "$EXISTING_DATABASE" ]; then
-    echo -e "${RED}Error: PostgreSQL role or database '$DB_NAME' already exists; resolve the conflict before installation.${NC}" >&2
-    exit 1
-  fi
+  echo ""
+  read -p "Domain/Hostname [labs.spintheweb.org]: " HOST
+  HOST=${HOST:-labs.spintheweb.org}
+
   echo "Choose the initial root password:"
   read -r -s -p "Password: " ROOT_PASSWORD
   echo
@@ -365,6 +674,110 @@ if [ "$UPGRADE_MODE" = false ]; then
   if [ -z "$ROOT_PASSWORD" ] || [ "$ROOT_PASSWORD" != "$ROOT_PASSWORD_CONFIRM" ]; then
     echo -e "${RED}Error: Root passwords must be non-empty and match.${NC}" >&2
     exit 1
+  fi
+
+  echo ""
+  read -p "Activate Node connector (restricted NODE_LAUNCHER)? (y/n) [n]: " NODE_CONN_ANSWER
+  NODE_CONN_ANSWER=${NODE_CONN_ANSWER:-n}
+  if [[ "$NODE_CONN_ANSWER" =~ ^[Yy]$ ]]; then
+    ENABLE_NODE_CONNECTOR=true
+  fi
+
+  echo ""
+  echo "Select database(s) to install:"
+  echo "  1) PostgreSQL (default)"
+  echo "  2) Microsoft SQL Server (Linux x86_64)"
+  echo "  3) Both PostgreSQL and Microsoft SQL Server"
+  echo "  4) None"
+  read -p "Choice [1]: " DB_CHOICE
+  DB_CHOICE=${DB_CHOICE:-1}
+  case "$DB_CHOICE" in
+    1) INSTALL_POSTGRES=true ;;
+    2) INSTALL_MSSQL=true ;;
+    3) INSTALL_POSTGRES=true; INSTALL_MSSQL=true ;;
+    4) ;;
+    *)
+      echo -e "${RED}Error: Invalid database selection: $DB_CHOICE${NC}" >&2
+      exit 1
+      ;;
+  esac
+
+  if [ "$INSTALL_MSSQL" = true ]; then
+    prompt_mssql_options
+  fi
+
+  echo ""
+  read -p "Install Spin the Web AI Assistant (Ollama)? (y/n) [n]: " AI_ANSWER
+  AI_ANSWER=${AI_ANSWER:-n}
+  if [[ "$AI_ANSWER" =~ ^[Yy]$ ]]; then
+    INSTALL_AI_ASSISTANT=true
+    prompt_ai_model
+  fi
+
+  # Install PostgreSQL if selected
+  if [ "$INSTALL_POSTGRES" = true ]; then
+    if ! command -v psql &> /dev/null; then
+      echo "Installing PostgreSQL..."
+      if command -v apt-get &> /dev/null; then
+        apt-get install -y postgresql postgresql-contrib >/dev/null 2>&1
+      elif command -v yum &> /dev/null; then
+        yum install -y postgresql-server postgresql-contrib >/dev/null 2>&1
+        postgresql-setup --initdb >/dev/null 2>&1
+      elif command -v dnf &> /dev/null; then
+        dnf install -y postgresql-server postgresql-contrib >/dev/null 2>&1
+        postgresql-setup --initdb >/dev/null 2>&1
+      elif command -v pacman &> /dev/null; then
+        pacman -S --noconfirm postgresql >/dev/null 2>&1
+        su - postgres -c "initdb -D /var/lib/postgres/data" >/dev/null 2>&1
+      fi
+      systemctl enable postgresql >/dev/null 2>&1
+      systemctl start postgresql
+    fi
+
+    echo "Verifying PostgreSQL cluster..."
+    if ! su - postgres -c "psql -Atqc 'SELECT 1;'" >/dev/null 2>&1; then
+      echo "PostgreSQL not responding to simple query; attempting cluster initialization..."
+      if [ -d /var/lib/pgsql ] && [ ! -d /var/lib/pgsql/data ]; then
+        echo "Initializing cluster in /var/lib/pgsql/data ..."
+        su - postgres -c "initdb -D /var/lib/pgsql/data" >/dev/null 2>&1 || true
+      fi
+      if [ -d /var/lib/postgresql ] && [ -z "$(find /var/lib/postgresql -maxdepth 2 -type d -name main 2>/dev/null)" ]; then
+        PG_VER_DIR=$(find /usr/lib/postgresql -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -1)
+        if [ -n "$PG_VER_DIR" ]; then
+          PG_VERSION=${PG_VER_DIR##*/}
+          TARGET_DIR="/var/lib/postgresql/$PG_VERSION/main"
+          if [ ! -d "$TARGET_DIR" ]; then
+            echo "Initializing Debian-style cluster at $TARGET_DIR ..."
+            install -d -o postgres -g postgres "$TARGET_DIR"
+            su - postgres -c "/usr/lib/postgresql/$PG_VERSION/bin/initdb -D '$TARGET_DIR'" >/dev/null 2>&1 || true
+          fi
+        fi
+      fi
+      if command -v postgresql-setup &>/dev/null; then
+        echo "Running postgresql-setup --initdb (if not already initialized)..."
+        postgresql-setup --initdb >/dev/null 2>&1 || true
+      fi
+      systemctl start postgresql 2>/dev/null || systemctl restart postgresql 2>/dev/null || true
+    fi
+
+    if su - postgres -c "psql -Atqc 'SELECT 1;'" >/dev/null 2>&1; then
+      echo "PostgreSQL cluster ready."
+    else
+      echo "Error: PostgreSQL is not responding. Check service logs (journalctl -u postgresql)." >&2
+      exit 1
+    fi
+
+    EXISTING_ROLE=$(su - postgres -c "psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='$DB_USER'\"")
+    EXISTING_DATABASE=$(su - postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='$DB_NAME'\"")
+    if [ -n "$EXISTING_ROLE" ] || [ -n "$EXISTING_DATABASE" ]; then
+      echo -e "${RED}Error: PostgreSQL role or database '$DB_NAME' already exists; resolve the conflict before installation.${NC}" >&2
+      exit 1
+    fi
+  fi
+
+  # Install Microsoft SQL Server if selected
+  if [ "$INSTALL_MSSQL" = true ]; then
+    install_mssql_server
   fi
 fi
 
@@ -558,11 +971,7 @@ NGINXHTTP
 if [ "$UPGRADE_MODE" = false ]; then
 echo ""
 
-# Only prompt for domain/hostname
-read -p "Domain/Hostname [labs.spintheweb.org]: " HOST
-HOST=${HOST:-labs.spintheweb.org}
-
-# Auto-configure everything else
+# Auto-configure runtime defaults
 USE_NGINX_PROXY=true
 WEBSPINNER_PORT=8080
 PORT=$WEBSPINNER_PORT
@@ -572,8 +981,20 @@ KEYFILE=""
 SESSION_TIMEOUT=24
 MAX_USERS=0
 MAX_UPLOADSIZE=200
+DEPLOYED="true"
 ALLOW_DEV="true"
 ALLOW_ROOT="false"
+ALLOW_AI="false"
+
+# Provision restricted Node connector launcher if requested
+if [ "$ENABLE_NODE_CONNECTOR" = true ]; then
+  provision_node_launcher
+fi
+
+# Install Ollama and Spin the Web AI Assistant if requested
+if [ "$INSTALL_AI_ASSISTANT" = true ]; then
+  install_ai_assistant
+fi
 
 # Create .env file
 cat > "$INSTALL_DIR/.env" << EOF
@@ -591,19 +1012,26 @@ WEBBASE="./.data/webbase.wbol"
 COMMON_WEBBASELET="./webbaselets/stwCommon.wbol"
 MAX_UPLOADSIZE=$MAX_UPLOADSIZE
 CONNECTORS="./.data/connectors.json"
+NODE_LAUNCHER=$NODE_LAUNCHER_PATH
 USERS="./.data/users.json"
+DEPLOYED=$DEPLOYED
 ALLOW_DEV=$ALLOW_DEV
 ALLOW_ROOT=$ALLOW_ROOT
+ALLOW_AI=$ALLOW_AI
+STW_ASSISTANT_TOKEN=$STW_ASSISTANT_TOKEN
+STW_ASSISTANT_PORT=$STW_ASSISTANT_PORT
 EOF
+unset STW_ASSISTANT_TOKEN
 
-# Setup PostgreSQL database
+# Setup PostgreSQL database if selected
+if [ "$INSTALL_POSTGRES" = true ]; then
 echo "Setting up PostgreSQL database..."
 DB_PASS=$(openssl rand -hex 24)
 su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE USER $DB_USER WITH PASSWORD '$DB_PASS';\""
 su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE DATABASE $DB_NAME OWNER $DB_USER;\""
 
 # Register the generated database credentials in the connector configuration.
-STW_CONNECTORS_FILE="$INSTALL_DIR/.data/connectors.json" STW_DB_PASSWORD="$DB_PASS" node --input-type=module <<'NODE'
+STW_CONNECTORS_FILE="$INSTALL_DIR/.data/connectors.json" STW_DB_PASSWORD="$DB_PASS" "$NODE_BIN" --input-type=module <<'NODE'
 import { readFileSync, writeFileSync } from "node:fs";
 const path = process.env.STW_CONNECTORS_FILE;
 const connectors = JSON.parse(readFileSync(path, "utf8"));
@@ -618,11 +1046,18 @@ connectors.push({
 writeFileSync(path, JSON.stringify(connectors, null, 2) + "\n", { mode: 0o600 });
 NODE
 unset DB_PASS
+fi
+
+# Setup Microsoft SQL Server database if selected
+if [ "$INSTALL_MSSQL" = true ]; then
+  setup_mssql_database
+fi
+
 chmod 600 "$INSTALL_DIR/.data/connectors.json" "$INSTALL_DIR/.env"
 
 (
 cd "$INSTALL_DIR"
-USERS="$INSTALL_DIR/.data/users.json" STW_INITIAL_ROOT_PASSWORD="$ROOT_PASSWORD" node --input-type=module <<'NODE'
+USERS="$INSTALL_DIR/.data/users.json" STW_INITIAL_ROOT_PASSWORD="$ROOT_PASSWORD" "$NODE_BIN" --input-type=module <<'NODE'
 import { STWSecurity } from "./stwComponents/stwSecurity.js";
 await STWSecurity.updateUser("root", { password: process.env.STW_INITIAL_ROOT_PASSWORD });
 NODE
@@ -654,6 +1089,38 @@ else
 fi
 
 # Close the upgrade mode conditional (configuration wizard was skipped if upgrade)
+fi
+
+# Apply optional component additions and assistant updates during in-place upgrades
+if [ "$UPGRADE_MODE" = true ]; then
+  if [ "$ENABLE_NODE_CONNECTOR" = true ]; then
+    provision_node_launcher
+    set_env_var "$INSTALL_DIR/.env" "NODE_LAUNCHER" "$NODE_LAUNCHER_PATH"
+    chown "$SERVICE_USER" "$INSTALL_DIR/.env"
+    chmod 600 "$INSTALL_DIR/.env"
+  fi
+
+  if [ "$INSTALL_MSSQL" = true ]; then
+    setup_mssql_database
+    chown "$SERVICE_USER" "$INSTALL_DIR/.data/connectors.json"
+  fi
+
+  if [ "$UPDATE_AI_ASSISTANT" = true ]; then
+    echo "Updating Spin the Web AI Assistant in $INSTALL_DIR/assistant..."
+    fetch_assistant_files
+    chown -R "$SERVICE_USER" "$INSTALL_DIR/assistant"
+    [ -f "$INSTALL_DIR/assistant/.env" ] && chmod 600 "$INSTALL_DIR/assistant/.env"
+    echo "AI Assistant updated."
+  elif [ "$INSTALL_AI_ASSISTANT" = true ]; then
+    install_ai_assistant
+    chown -R "$SERVICE_USER" "$INSTALL_DIR/assistant"
+    set_env_var "$INSTALL_DIR/.env" "ALLOW_AI" "true"
+    set_env_var "$INSTALL_DIR/.env" "STW_ASSISTANT_TOKEN" "$STW_ASSISTANT_TOKEN"
+    set_env_var "$INSTALL_DIR/.env" "STW_ASSISTANT_PORT" "$STW_ASSISTANT_PORT"
+    unset STW_ASSISTANT_TOKEN
+    chown "$SERVICE_USER" "$INSTALL_DIR/.env"
+    chmod 600 "$INSTALL_DIR/.env"
+  fi
 fi
 
 # Update nginx configuration during upgrades (if nginx is configured)
@@ -698,7 +1165,8 @@ After=network.target
 Type=simple
 User=$SERVICE_USER
 WorkingDirectory=$INSTALL_DIR
-ExecStart=/usr/bin/env node stwSpinner.js
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=$NODE_BIN stwSpinner.js
 Restart=always
 RestartSec=10
 StandardOutput=journal
@@ -708,6 +1176,10 @@ StandardError=journal
 WantedBy=multi-user.target
 EOF
 
+  if [ "$INSTALL_AI_ASSISTANT" = true ] || [ "$UPDATE_AI_ASSISTANT" = true ]; then
+    install_assistant_service
+  fi
+
   systemctl daemon-reload
   systemctl enable webspinner >/dev/null 2>&1
   systemctl start webspinner
@@ -715,10 +1187,10 @@ fi
 
 # Create start script for non-service installations
 if [ "$SERVICE_INSTALL" = false ]; then
-  cat > "$INSTALL_DIR/start.sh" << 'EOF'
+  cat > "$INSTALL_DIR/start.sh" << EOF
 #!/bin/bash
-cd "$(dirname "$0")"
-node stwSpinner.js
+cd "\$(dirname "\$0")"
+exec "$NODE_BIN" stwSpinner.js
 EOF
   chmod +x "$INSTALL_DIR/start.sh"
 fi
@@ -736,10 +1208,23 @@ if [ "$UPGRADE_MODE" = true ]; then
       echo -e "${RED}Error: Service failed to restart. Check: journalctl -u webspinner${NC}"
     fi
   fi
+  if [ "$RESTART_ASSISTANT_SERVICE" = true ]; then
+    systemctl start webspinner-assistant
+    sleep 1
+    if ! systemctl is-active --quiet webspinner-assistant; then
+      echo -e "${RED}Error: AI Assistant service failed to start. Check: journalctl -u webspinner-assistant${NC}"
+    fi
+  fi
+  [ "$ENABLE_NODE_CONNECTOR" = true ] && echo "Node connector launcher: $NODE_LAUNCHER_PATH"
+  [ "$INSTALL_MSSQL" = true ] && echo "Microsoft SQL Server installed and registered as 'mssql' connector"
+  [ "$INSTALL_AI_ASSISTANT" = true ] && echo "AI Assistant service: webspinner-assistant (model: $AI_MODEL)"
+  [ "$UPDATE_AI_ASSISTANT" = true ] && echo "AI Assistant updated in $INSTALL_DIR/assistant"
 else
   rm "$INSTALL_DIR/.install-incomplete"
   echo "Installation complete!"
   echo "Access your site at: https://$HOST"
+  [ "$ENABLE_NODE_CONNECTOR" = true ] && echo "Node connector launcher: $NODE_LAUNCHER_PATH"
+  [ "$INSTALL_AI_ASSISTANT" = true ] && echo "AI Assistant service: webspinner-assistant (model: $AI_MODEL)"
 fi
 
 exit 0
@@ -838,10 +1323,11 @@ Production-ready self-extracting installer for Linux systems. Includes complete 
 
 - Spin the Web framework
 - public directory
-- Node.js runtime
+- Node.js runtime (with optional restricted \`NODE_LAUNCHER\`)
 - nginx reverse proxy
 - Let's Encrypt SSL/TLS
-- PostgreSQL database
+- Selectable database (PostgreSQL, Microsoft SQL Server, both, or none)
+- Optional local AI Assistant (Ollama + \`spintheweb/assistant\`)
 - systemd service
 
 ### Security

@@ -323,9 +323,10 @@ Self-extracting installer for Linux systems. Includes the runtime, automated dep
 ### Components
 
 - Spin the Web framework and public directory
-- Node.js runtime
+- Node.js runtime (with optional restricted \`NODE_LAUNCHER\`)
 - nginx reverse proxy and Let's Encrypt SSL/TLS
-- PostgreSQL database and connector
+- Selectable database (PostgreSQL, Microsoft SQL Server, both, or none)
+- Optional local AI Assistant (Ollama + \`spintheweb/assistant\`)
 - systemd service
 
 ### Security
