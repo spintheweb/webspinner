@@ -150,6 +150,26 @@ it as incomplete and refuses to treat it as an upgrade. Inspect the installation
 and PostgreSQL resources before removing the incomplete installation and
 resolving any database or role conflicts for a retry.
 
+## Native Windows Server (optional)
+
+For a native Windows Server installation (kept separate from the Linux `server.sh` release):
+
+```powershell
+.\deployment\build-windows.ps1 -NonInteractive
+# Run as Administrator on the destination Windows Server:
+.\deployment\release\server.ps1
+```
+
+`build-windows.ps1` produces a self-extracting PowerShell installer
+`deployment/release/server.ps1` and its SHA-256 checksum `server.ps1.sha256`.
+The installer:
+- Installs and activates Node.js 26 (`C:\Program Files\nodejs\node.exe`) on Machine `PATH`
+- Keeps `msnodesqlv8` installed so SQL Server Windows Integrated Authentication (`windowsAuth: true`) is available
+- Can optionally compile and register a restricted `NODE_LAUNCHER` executable (`webspinner-node-launcher.exe`) using Node's `--permission` model
+- Can optionally install and configure Microsoft SQL Server (Express or Developer, SQL or Windows Integrated Auth), Caddy for automatic HTTPS reverse proxying, and the local AI Assistant (Ollama with `OLLAMA_NO_CLOUD=1` + `spintheweb/assistant`)
+- Runs `Webspinner` (and optionally `WebspinnerAssistant` and `WebspinnerCaddy`) as Windows Services via WinSW
+- Supports in-place upgrades (`.\server.ps1`) that preserve `.env`, `.data`, `.cert`, and `assistant\.env`, refresh `/assistant` when present, and offer to add `NODE_LAUNCHER`, MSSQL, or the AI Assistant if not yet configured.
+
 ## Maintainers: build (and optionally push) the Docker image
 
 Use `deployment/build-docker.sh` to build locally or build-and-push to GHCR. It:
