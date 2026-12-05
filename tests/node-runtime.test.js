@@ -61,7 +61,7 @@ import { signAction, verifyAction } from "../stwComponents/stwActionToken.js";
 import { STWActionRouter } from "../stwComponents/stwActions.js";
 import { handleHttp } from "../stwComponents/stwHttpHandler.js";
 import { handleStudioFiles } from "../stwComponents/stwStudioFiles.js";
-import { STWConnectors } from "../stwComponents/stwConnectors.js";
+import { STWConnectors, parseConnectorConnection, resolveApiUrl, resolveConnectorConfiguration } from "../stwComponents/stwConnectors.js";
 import { executeImapQuery, executeSmtpAction, parseImapCommand } from "../stwComponents/stwMailConnector.js";
 import { STWSecurity, resolveRoles } from "../stwComponents/stwSecurity.js";
 import { STWSession } from "../stwComponents/stwSession.js";
@@ -1608,6 +1608,76 @@ test("accordion instances remember their open panels", async () => {
 	assert.equal(mount("accordion-b")[1].dd.style.display, undefined);
 });
 
+test("accordion and tabs honor closable boolean settings and overrides", async () => {
+	const fixed = new STWTable({
+		uuid: "acc-fixed-panel", subtype: "Table", name: { en: "Fixed" }, layout: { en: `\\s('closable="false"')` }
+	});
+	const collapsible = new STWTable({
+		uuid: "acc-closable-panel", subtype: "Table", name: { en: "Closable" }, layout: { en: `\\s('closable="true"')` }
+	});
+	const plain = new STWTable({
+		uuid: "acc-plain-panel", subtype: "Table", name: { en: "Plain" }, layout: { en: "" }
+	});
+	for (const el of [fixed, collapsible, plain]) {
+		el.isVisible = () => 1;
+		STWIndex.set(el.uuid, el);
+	}
+	const session = {
+		roles: ["guest"],
+		placeholders: new Map([["@@stwlanguage", "en"]]),
+		portal: { find: (_session, ref) => STWIndex.get(ref) }
+	};
+	try {
+		// Accordion defaults to closable=true; child closable="false" removes angle icon and stays open.
+		const accDefault = new STWAccordion({
+			uuid: "acc-closable-default",
+			options: [{ ref: plain.uuid }, { ref: fixed.uuid }]
+		});
+		const defaultHtml = await accDefault.render(new Request("http://localhost/"), session);
+		assert.match(defaultHtml, new RegExp(`data-ref="${plain.uuid}"><i class="fa-light fa-angle-down"></i>Plain</dt>`));
+		assert.match(defaultHtml, new RegExp(`data-ref="${fixed.uuid}">Fixed</dt><dd style="display:block">`));
+
+		// Accordion-level closable="false" applies to plain children while child closable="true" overrides it.
+		const accLocked = new STWAccordion({
+			uuid: "acc-closable-locked",
+			layout: { en: `\\s('closable="false"')` },
+			options: [{ ref: plain.uuid }, { ref: collapsible.uuid }]
+		});
+		const lockedHtml = await accLocked.render(new Request("http://localhost/"), session);
+		assert.match(lockedHtml, new RegExp(`data-ref="${plain.uuid}">Plain</dt><dd>`));
+		assert.match(lockedHtml, new RegExp(`data-ref="${collapsible.uuid}"><i class="fa-light fa-angle-right"></i>Closable</dt>`));
+
+		// Clicking a non-closable accordion header does not collapse its panel.
+		const script = defaultHtml.match(/<script name="STWAccordion"[^>]*>([\s\S]*?)<\/script>/)[1];
+		let listener;
+		const fixedDd = { style: { display: "block" } };
+		const fixedDt = { getAttribute: () => fixed.uuid, querySelector: () => null, nextElementSibling: fixedDd };
+		fixedDt.closest = () => fixedDt;
+		const list = { querySelectorAll: () => [fixedDt], addEventListener: (_, fn) => { listener = fn; } };
+		const ctx = {
+			sessionStorage: { getItem: () => "[]", setItem() {} },
+			self: { document: { getElementById: () => ({ querySelector: () => list }) } }
+		};
+		runInNewContext(script, ctx);
+		runInNewContext(`fnSTWAccordion("acc-closable-default")`, ctx);
+		listener({ target: fixedDt, stopImmediatePropagation() {} });
+		assert.equal(fixedDd.style.display, "block");
+
+		// Tabs default to closable=false and honor explicit closable="true" / closable="false".
+		const tabs = new STWTabs({
+			uuid: "tabs-closable-explicit",
+			options: [{ ref: plain.uuid }, { ref: fixed.uuid }, { ref: collapsible.uuid }],
+			layout: { en: "" }
+		});
+		const tabsHtml = await tabs.render(new Request("http://localhost/"), session, { fields: [] });
+		assert.doesNotMatch(tabsHtml, new RegExp(`data-ref="${plain.uuid}"[^>]*><span class="stwTabLabel">Plain</span><i class="fa-light fa-xmark">`));
+		assert.doesNotMatch(tabsHtml, new RegExp(`data-ref="${fixed.uuid}"[^>]*><span class="stwTabLabel">Fixed</span><i class="fa-light fa-xmark">`));
+		assert.match(tabsHtml, new RegExp(`data-ref="${collapsible.uuid}"[^>]*><span class="stwTabLabel">Closable</span><i class="fa-light fa-xmark">`));
+	} finally {
+		for (const el of [fixed, collapsible, plain]) STWIndex.delete(el.uuid);
+	}
+});
+
 test("content options apply role visibility and still enforce referenced content visibility", async () => {
 	const visible = new STWContent({ uuid: "option-visible", subtype: "Text" });
 	const hidden = new STWContent({ uuid: "option-hidden", subtype: "Text" });
@@ -2494,8 +2564,8 @@ test("assistant API scopes strictly to webbase.wbol, shares connector schemas wi
 	try {
 		await writeFile(webbaseFile, webbaseSource);
 		await writeFile(connectorsFile, JSON.stringify([
-			{ id: "sqlschema", name: "Main SQL", type: "mysql", host: "127.0.0.1", user: "secret-user", password: "secret-password", database: "app" },
-			{ id: "mongoschema", name: "Docs", type: "mongodb", host: "127.0.0.1", database: "docs" }
+			{ id: "sqlschema", name: "Main SQL", connection: "mysql://secret-user@127.0.0.1/app", password: "secret-password" },
+			{ id: "mongoschema", name: "Docs", connection: "mongodb://127.0.0.1/docs" }
 		]));
 		process.env.WEBBASE = webbaseFile;
 		process.env.CONNECTORS = connectorsFile;
@@ -3436,8 +3506,8 @@ test("failed connector initialization preserves its cause without blocking healt
 	const directory = await mkdtemp(join(tmpdir(), "webspinner-connector-error-"));
 	const path = join(directory, "connectors.json");
 	await writeFile(path, JSON.stringify([
-		{ id: "broken", name: "broken", type: "mysql" },
-		{ id: "healthy", name: "healthy", type: "postgres" }
+		{ id: "broken", name: "broken", connection: "mysql://portal@127.0.0.1/app" },
+		{ id: "healthy", name: "healthy", connection: "postgres://portal@127.0.0.1/app" }
 	]));
 	process.env.CONNECTORS = path;
 	let fail = true;
@@ -4921,13 +4991,13 @@ test("Studio search result records retain order and exclude inaccessible element
 	try {
 		const response = await call(encode([visible.uuid, hidden.uuid, area.uuid, "missing"]));
 		assert.deepEqual(await response.json(), [
-			{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text", icon: "align-left" },
-			{ name: "Zone", uuid: area.uuid, type: "Area", subtype: "Area", icon: "folder" }
+			{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text", icon: "align-left", pathname: "/newtext" },
+			{ name: "Zone", uuid: area.uuid, type: "Area", subtype: "Area", icon: "folder", pathname: "/newarea" }
 		]);
 		const records = await STWConnectors.query(session, "wbol",
 			`/search-results?ids=${encode([visible.uuid, hidden.uuid])}&locale=fr`, { throwOnError: true });
-		assert.deepEqual(records.fields, ["name", "uuid", "type", "subtype", "icon"]);
-		assert.deepEqual(records.rows, [{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text", icon: "align-left" }]);
+		assert.deepEqual(records.fields, ["name", "uuid", "type", "subtype", "icon", "pathname"]);
+		assert.deepEqual(records.rows, [{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text", icon: "align-left", pathname: "/newtext" }]);
 		assert.equal((await call(encode([visible.uuid]), { roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]), portal })).status, 403);
 		assert.equal((await call("not-valid!")).status, 400);
 	} finally {
@@ -4988,13 +5058,13 @@ test("WBOL search endpoint searches accessible elements in memory with case, wor
 		const queryMatch = await search({ q: "SecretTable", locale: "en" });
 		assert.equal(queryMatch.status, 200);
 		assert.deepEqual(await queryMatch.json(), [
-			{ name: "Widget List", uuid: devItem.uuid, type: "Content", subtype: "Text", icon: "align-left" }
+			{ name: "Widget List", uuid: devItem.uuid, type: "Content", subtype: "Text", icon: "align-left", pathname: "/catalog/widget-list" }
 		]);
 
 		// Case sensitivity and whole-word matching.
 		assert.deepEqual(await (await search({ q: "secrettable", locale: "en", case: "true" })).json(), []);
 		assert.deepEqual(await (await search({ q: "Widget", locale: "en", word: "true" })).json(), [
-			{ name: "Widget List", uuid: devItem.uuid, type: "Content", subtype: "Text", icon: "align-left" }
+			{ name: "Widget List", uuid: devItem.uuid, type: "Content", subtype: "Text", icon: "align-left", pathname: "/catalog/widget-list" }
 		]);
 		assert.deepEqual(await (await search({ q: "Widg", locale: "en", word: "true" })).json(), []);
 
@@ -5004,7 +5074,7 @@ test("WBOL search endpoint searches accessible elements in memory with case, wor
 
 		// SEO role matches SEO fields (localized name/slug/metadata) without leaking developer queries.
 		assert.deepEqual(await (await search({ q: "Catalogue", locale: "fr" }, seoSession)).json(), [
-			{ name: "Catalogue", uuid: area.uuid, type: "Area", subtype: "Area", icon: "folder" }
+			{ name: "Catalogue", uuid: area.uuid, type: "Area", subtype: "Area", icon: "folder", pathname: "/catalogue" }
 		]);
 		assert.deepEqual(await (await search({ q: "SecretTable", locale: "en" }, seoSession)).json(), []);
 
@@ -5017,6 +5087,73 @@ test("WBOL search endpoint searches accessible elements in memory with case, wor
 		STWIndex.delete(hiddenItem.uuid);
 		STWIndex.delete(area.uuid);
 		STWIndex.delete(portal.uuid);
+	}
+});
+
+test("WBOL search filters by preview visibility roles, including empty query", async () => {
+	const portal = new STWPortal({
+		uuid: "w-role-search-portal",
+		langs: ["en"],
+		name: { en: "Role Search Portal" },
+		slug: { en: "" },
+		visibility: { developer: true, guest: true }
+	});
+	const area = new STWArea({
+		uuid: "a-role-search-area",
+		name: { en: "Public Area" },
+		slug: { en: "public" },
+		visibility: { developer: true, guest: true }
+	});
+	area.parent = portal;
+	const guestItem = new STWText({
+		uuid: "c-role-search-guest",
+		subtype: "Text",
+		name: { en: "Guest Widget" },
+		slug: { en: "guest-widget" },
+		visibility: { developer: true, guest: true }
+	});
+	guestItem.parent = area;
+	const memberItem = new STWText({
+		uuid: "c-role-search-member",
+		subtype: "Text",
+		name: { en: "Member Widget" },
+		slug: { en: "member-widget" },
+		visibility: { developer: true, guest: false, member: true }
+	});
+	memberItem.parent = area;
+	const inaccessibleItem = new STWText({
+		uuid: "c-role-search-inaccessible",
+		subtype: "Text",
+		name: { en: "Inaccessible Widget" },
+		slug: { en: "inaccessible-widget" },
+		visibility: { developer: false, guest: true }
+	});
+	inaccessibleItem.parent = area;
+	area.children.push(guestItem, memberItem, inaccessibleItem);
+	portal.children.push(area);
+	for (const el of [portal, area, guestItem, memberItem, inaccessibleItem]) STWIndex.set(el.uuid, el);
+
+	const devSession = { roles: ["developer"], placeholders: new Map([["@@stwlanguage", "en"]]), portal };
+	const search = (queryString, requestSession = devSession) =>
+		handleWbolApi(new Request(`http://localhost/wbol/search?${queryString}`), requestSession);
+
+	try {
+		// Empty query with roles returns all accessible elements visible to the selected role set.
+		const guestAll = await (await search("q=&locale=en&roles=guest")).json();
+		assert.deepEqual(guestAll.map(item => item.uuid), [area.uuid, guestItem.uuid]);
+
+		// Multiple roles return the union of visible accessible elements.
+		const bothAll = await (await search("q=&locale=en&roles=guest&roles=member")).json();
+		assert.deepEqual(bothAll.map(item => item.uuid), [area.uuid, guestItem.uuid, memberItem.uuid]);
+
+		// Query combined with roles intersects text match with role visibility.
+		const memberWidgets = await (await search("q=Widget&locale=en&roles=member")).json();
+		assert.deepEqual(memberWidgets.map(item => item.uuid), [memberItem.uuid]);
+
+		const guestWidgets = await (await search("q=Widget&locale=en&roles=guest")).json();
+		assert.deepEqual(guestWidgets.map(item => item.uuid), [guestItem.uuid]);
+	} finally {
+		for (const el of [inaccessibleItem, memberItem, guestItem, area, portal]) STWIndex.delete(el.uuid);
 	}
 });
 
@@ -8039,19 +8176,19 @@ test("only root can configure a Node launcher", async () => {
 		const create = (roles, connector) => handleWbolApi(new Request("http://localhost/wbol/connectors", {
 			method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(connector)
 		}), { roles });
-		const connector = { id: "node-scripts", name: "node-scripts", type: "node", host: process.execPath };
+		const connector = { id: "node-scripts", name: "node-scripts", connection: `node://${process.execPath}` };
 		assert.equal((await create(["leaddeveloper"], connector)).status, 403);
-		assert.equal((await create(["root"], { ...connector, host: "node" })).status, 400);
-		assert.equal((await create(["root"], { id: "node-local", type: "node" })).status, 400);
+		assert.equal((await create(["root"], { ...connector, connection: "node://node" })).status, 400);
+		assert.equal((await create(["root"], { id: "node-local", connection: "node://" })).status, 400);
 		assert.equal((await create(["root"], connector)).status, 201);
 		const response = await handleWbolApi(new Request("http://localhost/wbol/connectors/node-scripts", {
 			method: "PATCH", headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ type: "api", host: "https://example.test" })
+			body: JSON.stringify({ connection: "https://example.test" })
 		}), { roles: ["leaddeveloper"] });
 		assert.equal(response.status, 403);
 		const changeLauncher = await handleWbolApi(new Request("http://localhost/wbol/connectors/node-scripts", {
 			method: "PATCH", headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ host: process.execPath })
+			body: JSON.stringify({ connection: `node://${process.execPath}` })
 		}), { roles: ["leaddeveloper"] });
 		assert.equal(changeLauncher.status, 403);
 		const remove = await handleWbolApi(new Request("http://localhost/wbol/connectors/node-scripts", {
@@ -8059,7 +8196,7 @@ test("only root can configure a Node launcher", async () => {
 		}), { roles: ["leaddeveloper"] });
 		assert.equal(remove.status, 403);
 		process.env.DEPLOYED = "false";
-		assert.equal((await create(["root"], { id: "node-local", type: "node" })).status, 201);
+		assert.equal((await create(["root"], { id: "node-local", connection: "node://" })).status, 201);
 	} finally {
 		await STWConnectors.resetRuntime();
 		if (previousConnectorsPath === undefined) delete process.env.CONNECTORS;
@@ -8075,7 +8212,7 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 	const directory = await mkdtemp(join(tmpdir(), "webspinner-connectors-api-"));
 	const connectorsPath = join(directory, "connectors.json");
 	await writeFile(connectorsPath, JSON.stringify([
-		{ id: "sample", name: "Sample API", type: "api", host: "https://api.example.test", password: "secret" }
+		{ id: "sample", name: "Sample API", connection: "https://api.example.test", password: "secret" }
 	]));
 	process.env.CONNECTORS = connectorsPath;
 	try {
@@ -8084,9 +8221,8 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 		assert.deepEqual(await response.json(), [{
 			id: "sample",
 			name: "Sample API",
-			type: "api",
 			language: "text",
-			host: "https://api.example.test",
+			connection: "https://api.example.test",
 			hasPassword: true
 		}]);
 		const names = await handleWbolApi(new Request("http://localhost/wbol/connectors/names"), { roles: ["developer"] });
@@ -8104,15 +8240,15 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 			method, headers: { "Content-Type": "application/json" },
 			...(body === undefined ? {} : { body: JSON.stringify(body) })
 		}), lead);
-		const created = await update("POST", "", { id: "extra", type: "api", host: "https://example.test", language: "wbll" });
+		const created = await update("POST", "", { id: "extra", connection: "https://example.test", language: "wbll" });
 		assert.equal(created.status, 201);
 		const createdConnector = await created.json();
 		assert.equal(createdConnector.name, "extra");
 		assert.equal(createdConnector.language, "wbll");
 		assert.equal((await update("PATCH", "/extra", { language: "not-a-language" })).status, 400);
-		assert.equal((await update("POST", "", { id: "extra", name: "Other", type: "api", host: "https://example.test" })).status, 409);
+		assert.equal((await update("POST", "", { id: "extra", name: "Other", connection: "https://example.test" })).status, 409);
 		for (const id of ["json", "node", "wbol", "assistant", "names", "reconnect"]) {
-			assert.equal((await update("POST", "", { id, type: "api", host: "https://example.test" })).status, 400);
+			assert.equal((await update("POST", "", { id, connection: "https://example.test" })).status, 400);
 		}
 		assert.equal((await update("PATCH", "/extra", { id: "changed" })).status, 400);
 		assert.equal((await update("PATCH", "/extra", { name: "Renamed connector" })).status, 200);
@@ -8121,7 +8257,7 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 		const renamedChoices = await handleWbolApi(new Request("http://localhost/wbol/connectors/names"), { roles: ["developer"] });
 		assert.ok((await renamedChoices.json()).some(({ id, name, language }) =>
 			id === "extra" && name === "Renamed connector" && language === "wbll"));
-		assert.equal((await update("POST", "", { id: "another", name: "Renamed connector", type: "api", host: "https://example.test" })).status, 201);
+		assert.equal((await update("POST", "", { id: "another", name: "Renamed connector", connection: "https://example.test" })).status, 201);
 		assert.equal((await update("DELETE", "/another")).status, 204);
 		const referencingContent = new STWText({ uuid: "connector-id-reference-test", connector: "extra" });
 		STWIndex.set(referencingContent.uuid, referencingContent);
@@ -8130,8 +8266,8 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 		} finally {
 			STWIndex.delete(referencingContent.uuid);
 		}
-		assert.equal((await update("PATCH", "/extra", { host: "https://other.example.test" })).status, 200);
-		assert.equal((await update("PATCH", "/extra", { type: "node", host: process.execPath })).status, 403);
+		assert.equal((await update("PATCH", "/extra", { connection: "https://other.example.test;contentType=application/json" })).status, 200);
+		assert.equal((await update("PATCH", "/extra", { connection: `node://${process.execPath}` })).status, 403);
 		assert.equal((await update("DELETE", "/extra")).status, 204);
 		const saveConfigurations = STWConnectors.saveConfigurations;
 		STWConnectors.saveConfigurations = async (configurations) => {
@@ -8139,15 +8275,21 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 		};
 		try {
 			const windowsSql = await update("POST", "", {
-				id: "windows-sql", type: "mssql", host: "localhost", database: "AdventureWorks2025",
-				windowsAuth: true, odbcDriver: "ODBC Driver 18 for SQL Server"
+				id: "windows-sql",
+				connection: "mssql://localhost\\SQLEXPRESS/AdventureWorks2025;windowsAuth=true;odbcDriver=ODBC Driver 18 for SQL Server"
 			});
 			assert.equal(windowsSql.status, 201);
 			const windowsConfig = await windowsSql.json();
-			assert.equal(windowsConfig.windowsAuth, true);
-			assert.equal(windowsConfig.odbcDriver, "ODBC Driver 18 for SQL Server");
+			assert.equal(windowsConfig.connection, "mssql://localhost\\SQLEXPRESS/AdventureWorks2025;windowsAuth=true;odbcDriver=ODBC Driver 18 for SQL Server");
+			assert.equal("type" in windowsConfig, false);
+			const resolvedWindows = resolveConnectorConfiguration(windowsConfig);
+			assert.equal(resolvedWindows.type, "mssql");
+			assert.equal(resolvedWindows.host, "localhost\\SQLEXPRESS");
+			assert.equal(resolvedWindows.database, "AdventureWorks2025");
+			assert.equal(resolvedWindows.windowsAuth, true);
+			assert.equal(resolvedWindows.odbcDriver, "ODBC Driver 18 for SQL Server");
 			assert.equal((await update("POST", "", {
-				id: "invalid-windows-auth", type: "api", host: "https://example.test", windowsAuth: true
+				id: "invalid-type-field", type: "api", connection: "https://example.test"
 			})).status, 400);
 		} finally {
 			STWConnectors.saveConfigurations = saveConfigurations;
@@ -8163,8 +8305,8 @@ test("LeadDeveloper manages non-Node connectors while developers can list names"
 		);
 		assert.equal(legacyResponse.status, 404);
 		await writeFile(connectorsPath, JSON.stringify([
-			{ id: "duplicate", name: "First", type: "api", host: "https://example.test" },
-			{ id: "duplicate", name: "Second", type: "api", host: "https://example.test" }
+			{ id: "duplicate", name: "First", connection: "https://example.test" },
+			{ id: "duplicate", name: "Second", connection: "https://example.test" }
 		]));
 		await assert.rejects(STWConnectors.getConfigurations(), /Duplicate connector ID: duplicate/);
 		await STWConnectors.resetRuntime();
@@ -8195,52 +8337,159 @@ test("IMAP and SMTP connector settings validate and redact credentials", async (
 		);
 		const imap = await create({
 			id: "imapApi", name: "imapApi",
-			type: "imap",
-			host: "imap.example.test",
-			user: "mailbox@example.test",
+			connection: "imap://mailbox@example.test@imap.example.test",
 			passwordEnv: "WEBSPINNER_TEST_IMAP_PASSWORD"
 		});
 		assert.equal(imap.status, 201);
 		const imapConfiguration = await imap.json();
-		assert.equal(imapConfiguration.port, 993);
-		assert.equal(imapConfiguration.secure, true);
+		assert.equal(imapConfiguration.connection, "imap://mailbox%40example.test@imap.example.test");
+		const resolvedImap = resolveConnectorConfiguration(imapConfiguration);
+		assert.equal(resolvedImap.type, "imap");
+		assert.equal(resolvedImap.host, "imap.example.test");
+		assert.equal(resolvedImap.user, "mailbox@example.test");
+		assert.equal(resolvedImap.port, 993);
+		assert.equal(resolvedImap.secure, true);
 		assert.equal(imapConfiguration.hasPassword, true);
 		assert.equal("password" in imapConfiguration, false);
 
 		const smtp = await create({
 			id: "smtpApi", name: "smtpApi",
-			type: "smtp",
-			host: "smtp.example.test",
-			port: 587,
-			secure: false,
-			user: "mailer",
-			passwordEnv: "WEBSPINNER_TEST_SMTP_PASSWORD",
-			from: "noreply@example.test"
+			connection: "smtp://mailer@smtp.example.test:587;from=noreply@example.test",
+			passwordEnv: "WEBSPINNER_TEST_SMTP_PASSWORD"
 		});
 		assert.equal(smtp.status, 201);
 		const smtpConfiguration = await smtp.json();
-		assert.equal(smtpConfiguration.secure, false);
-		assert.equal(smtpConfiguration.from, "noreply@example.test");
+		const resolvedSmtp = resolveConnectorConfiguration(smtpConfiguration);
+		assert.equal(resolvedSmtp.type, "smtp");
+		assert.equal(resolvedSmtp.port, 587);
+		assert.equal(resolvedSmtp.secure, false);
+		assert.equal(resolvedSmtp.from, "noreply@example.test");
 		assert.equal(smtpConfiguration.hasPassword, true);
 
 		const insecureImap = await create({
 			id: "insecureImap", name: "insecureImap",
-			type: "imap",
-			host: "imap.example.test",
-			user: "mailbox@example.test",
-			password: "secret",
-			secure: false
+			connection: "imap://mailbox@example.test@imap.example.test;secure=false",
+			password: "secret"
 		});
 		assert.equal(insecureImap.status, 400);
 		const missingFrom = await create({
 			id: "missingFrom", name: "missingFrom",
-			type: "smtp",
-			host: "smtp.example.test",
-			user: "mailer",
+			connection: "smtps://mailer@smtp.example.test",
 			password: "secret"
 		});
 		assert.equal(missingFrom.status, 400);
 	} finally {
+		await STWConnectors.resetRuntime();
+		if (previousConnectorsPath === undefined) delete process.env.CONNECTORS;
+		else process.env.CONNECTORS = previousConnectorsPath;
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("connector connection strings infer type from scheme, strip embedded passwords, preserve secrets on PATCH, and merge API params", async () => {
+	const mysql = parseConnectorConnection("mysql://alice:s3cr%40t@db.example.test:3307/shop");
+	assert.equal(mysql.type, "mysql");
+	assert.equal(mysql.host, "db.example.test");
+	assert.equal(mysql.port, 3307);
+	assert.equal(mysql.user, "alice");
+	assert.equal(mysql.database, "shop");
+	assert.equal(mysql.embeddedPassword, "s3cr@t");
+	assert.equal(mysql.connection, "mysql://alice@db.example.test:3307/shop");
+
+	const pg = parseConnectorConnection("postgresql://pguser@pg.example.test/portal");
+	assert.equal(pg.type, "postgres");
+	assert.equal(pg.host, "pg.example.test");
+	assert.equal(pg.user, "pguser");
+	assert.equal(pg.database, "portal");
+
+	const mssql = parseConnectorConnection("mssql://localhost\\SQLEXPRESS/AdventureWorks2025;windowsAuth=true;odbcDriver=ODBC Driver 18 for SQL Server");
+	assert.equal(mssql.type, "mssql");
+	assert.equal(mssql.host, "localhost\\SQLEXPRESS");
+	assert.equal(mssql.database, "AdventureWorks2025");
+	assert.equal(mssql.windowsAuth, true);
+	assert.equal(mssql.odbcDriver, "ODBC Driver 18 for SQL Server");
+
+	const mongo = parseConnectorConnection("mongodb+srv://muser:mpass@cluster.example.test/docs?retryWrites=true");
+	assert.equal(mongo.type, "mongodb");
+	assert.equal(mongo.database, "docs");
+	assert.equal(mongo.user, "muser");
+	assert.equal(mongo.embeddedPassword, "mpass");
+	assert.equal(mongo.connection.includes("mpass"), false);
+
+	const api = parseConnectorConnection("https://api.example.test/v1/items?lang=en;contentType=application/json");
+	assert.equal(api.type, "api");
+	assert.equal(api.host, "https://api.example.test/v1/items?lang=en");
+	assert.equal(api.contentType, "application/json");
+
+	const nodeConn = parseConnectorConnection(`node://${process.execPath}`);
+	assert.equal(nodeConn.type, "node");
+	assert.equal(nodeConn.host, process.execPath);
+
+	assert.equal(resolveApiUrl("https://api.example.test/v1/items", ""), "https://api.example.test/v1/items");
+	assert.equal(resolveApiUrl("https://api.example.test/v1/items", "limit=10"), "https://api.example.test/v1/items?limit=10");
+	assert.equal(resolveApiUrl("https://api.example.test/v1/items?lang=en", "limit=10"), "https://api.example.test/v1/items?lang=en&limit=10");
+	assert.equal(resolveApiUrl("https://api.example.test/v1/items?lang=en", "?limit=10"), "https://api.example.test/v1/items?lang=en&limit=10");
+	assert.equal(resolveApiUrl("https://api.example.test/v1/items", "/v2/orders?status=open"), "https://api.example.test/v2/orders?status=open");
+	assert.throws(() => resolveApiUrl("https://api.example.test/v1/items", "//evil.test/steal"), /configured connector origin/);
+
+	const previousConnectorsPath = process.env.CONNECTORS;
+	const directory = await mkdtemp(join(tmpdir(), "webspinner-connstr-api-"));
+	const connectorsPath = join(directory, "connectors.json");
+	await writeFile(connectorsPath, "[]");
+	process.env.CONNECTORS = connectorsPath;
+	const saveConfigurations = STWConnectors.saveConfigurations;
+	STWConnectors.saveConfigurations = async (configurations) => {
+		await writeFile(connectorsPath, JSON.stringify(configurations));
+	};
+	try {
+		const session = { roles: ["leaddeveloper"] };
+		const call = (method, path, body) => handleWbolApi(new Request(`http://localhost/wbol/connectors${path}`, {
+			method, headers: { "Content-Type": "application/json" },
+			...(body === undefined ? {} : { body: JSON.stringify(body) })
+		}), session);
+
+		const created = await call("POST", "", {
+			id: "shopdb", name: "Shop DB", language: "sql",
+			connection: "mysql://alice:pasted-secret@db.example.test:3306/shop"
+		});
+		assert.equal(created.status, 201);
+		const redacted = await created.json();
+		assert.equal(redacted.connection, "mysql://alice@db.example.test:3306/shop");
+		assert.equal(redacted.hasPassword, true);
+		assert.equal("password" in redacted, false);
+		assert.equal("type" in redacted, false);
+
+		const storedAfterCreate = JSON.parse(await readFile(connectorsPath, "utf8"));
+		assert.equal(storedAfterCreate[0].connection, "mysql://alice@db.example.test:3306/shop");
+		assert.equal(storedAfterCreate[0].password, "pasted-secret");
+		assert.equal("type" in storedAfterCreate[0], false);
+
+		// Studio Edit form submits blank password="" when unchanged; secret must be preserved.
+		const renamed = await call("PATCH", "/shopdb", {
+			name: "Shop DB Renamed", language: "sql",
+			connection: "mysql://alice@db.example.test:3306/shop", passwordEnv: "", password: ""
+		});
+		assert.equal(renamed.status, 200);
+		assert.equal((await renamed.json()).hasPassword, true);
+		const storedAfterPatch = JSON.parse(await readFile(connectorsPath, "utf8"));
+		assert.equal(storedAfterPatch[0].password, "pasted-secret");
+
+		// Switching to passwordEnv clears the inline password.
+		const switched = await call("PATCH", "/shopdb", {
+			name: "Shop DB Renamed", language: "sql",
+			connection: "mysql://alice@db.example.test:3306/shop", passwordEnv: "SHOP_DB_PASSWORD", password: ""
+		});
+		assert.equal(switched.status, 200);
+		const storedAfterEnv = JSON.parse(await readFile(connectorsPath, "utf8"));
+		assert.equal(storedAfterEnv[0].passwordEnv, "SHOP_DB_PASSWORD");
+		assert.equal("password" in storedAfterEnv[0], false);
+
+		// Supplying both password and passwordEnv is rejected.
+		assert.equal((await call("PATCH", "/shopdb", {
+			password: "inline", passwordEnv: "SHOP_DB_PASSWORD"
+		})).status, 400);
+	} finally {
+		STWConnectors.saveConfigurations = saveConfigurations;
 		await STWConnectors.resetRuntime();
 		if (previousConnectorsPath === undefined) delete process.env.CONNECTORS;
 		else process.env.CONNECTORS = previousConnectorsPath;
@@ -8254,8 +8503,8 @@ test("LeadDeveloper connector reconnect resets and attempts every configured con
 	const directory = await mkdtemp(join(tmpdir(), "webspinner-connector-retry-"));
 	const connectorsPath = join(directory, "connectors.json");
 	const originalConfigurations = [
-		{ id: "mysqlsample", name: "mysqlsample", type: "mysql", host: "old-db.example.test", user: "portal", database: "portal" },
-		{ id: "pgsample", name: "pgsample", type: "postgres", host: "pg.example.test", user: "portal", database: "portal" }
+		{ id: "mysqlsample", name: "mysqlsample", connection: "mysql://portal@old-db.example.test/portal" },
+		{ id: "pgsample", name: "pgsample", connection: "postgres://portal@pg.example.test/portal" }
 	];
 	await writeFile(connectorsPath, JSON.stringify(originalConfigurations));
 	process.env.CONNECTORS = connectorsPath;
@@ -8302,7 +8551,7 @@ test("LeadDeveloper connector reconnect resets and attempts every configured con
 
 		const changedConfigurations = originalConfigurations.map((configuration) =>
 			configuration.name === "mysqlsample"
-				? { ...configuration, host: "new-db.example.test" }
+				? { ...configuration, connection: "mysql://portal@new-db.example.test/portal" }
 				: configuration
 		);
 		await writeFile(connectorsPath, JSON.stringify(changedConfigurations));

@@ -1,5 +1,5 @@
 dialog[data-stw-modal-menu] {
-	font-size: smaller;
+	font-size: small;
 	width: min(15rem, calc(100vw - 2rem));
 	min-width: 0;
 }

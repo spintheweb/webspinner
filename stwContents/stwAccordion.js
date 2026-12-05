@@ -15,6 +15,7 @@ import { STWContent, loadOptions, optionIsVisible } from "../stwElements/stwCont
 import { localizedValue } from "../stwComponents/stwLocalization.js";
 import { WBPL } from "../stwComponents/stwWBPL.js";
 import { newId } from "../stwComponents/stwIds.js";
+import { STWLayout, parseSettingBoolean } from "../stwComponents/stwWBLL.js";
 
 class STWAccordion extends STWContent {
 	icon = "bars-staggered";
@@ -35,18 +36,38 @@ class STWAccordion extends STWContent {
 		};
 	}
 
-	async render(_req, session, _records, placeholders = session.placeholders) {
+	async render(_req, session, _records, placeholders = session.placeholders, _ref, settings) {
 		let body = "";
 		const search = new URL(_req.url).search;
-		this.options.forEach((option) => {
-			if (!optionIsVisible(option, session, true)) return;
+		let defaultClosable = true;
+		if (settings?.has("closable")) {
+			defaultClosable = parseSettingBoolean(settings.get("closable"));
+		} else if (!settings) {
+			const accordionLayout = this.getLayout(session);
+			if (accordionLayout instanceof STWLayout) {
+				const accordionSettings = (await accordionLayout.render([], placeholders, session)).settings;
+				if (accordionSettings.has("closable"))
+					defaultClosable = parseSettingBoolean(accordionSettings.get("closable"));
+			}
+		}
+		for (const option of this.options) {
+			if (!optionIsVisible(option, session, true)) continue;
 			const element = session.portal.find(session, option.ref || "");
 			if (element instanceof STWContent && (element.isVisible(session) & 1)) {
 				const name = WBPL(localizedValue(option.name, session) || element.localize(session, "name") || option.ref, placeholders);
 				const contentSearch = option.parameters ? `${search}${search ? "&" : "?"}${option.parameters.replace(/^[?&]/, "")}` : search;
-				body += `<dt data-ref="${element.uuid}"><i class="fa-light fa-angle-${body ? "right" : "down"}"></i>${name}</dt><dd><article id="${newId("c")}" href="${option.ref}${contentSearch}"><i class="fa-light fa-loader fa-spin stwLoading"></i></article></dd>`;
+				let panelClosable = defaultClosable;
+				const childLayout = element.getLayout(session);
+				if (childLayout instanceof STWLayout) {
+					const childSettings = (await childLayout.render([], session.placeholders, session)).settings;
+					if (childSettings.has("closable"))
+						panelClosable = parseSettingBoolean(childSettings.get("closable"));
+				}
+				const icon = panelClosable ? `<i class="fa-light fa-angle-${body ? "right" : "down"}"></i>` : "";
+				const ddAttr = !panelClosable && body ? ' style="display:block"' : "";
+				body += `<dt data-ref="${element.uuid}">${icon}${name}</dt><dd${ddAttr}><article id="${newId("c")}" href="${option.ref}${contentSearch}"><i class="fa-light fa-loader fa-spin stwLoading"></i></article></dd>`;
 			}
-		});
+		}
 		if (body === "")
 			return "";
 		return `<dl>${body}</dl>
@@ -55,6 +76,7 @@ class STWAccordion extends STWContent {
 		const accordion = self.document.getElementById(id);
 		const list = accordion.querySelector("dl");
 		const stateKey = "stwAccordion:" + id;
+		const angle = dt => dt.querySelector(":scope > i.fa-angle-down, :scope > i.fa-angle-right");
 		const panels = () => {
 			const seen = {};
 			return [...list.querySelectorAll(":scope > dt")].map(dt => {
@@ -64,7 +86,8 @@ class STWAccordion extends STWContent {
 			});
 		};
 		const setOpen = (dt, open) => {
-			const icon = dt.querySelector("i");
+			const icon = angle(dt);
+			if (!icon) return;
 			icon.classList.toggle("fa-angle-down", open);
 			icon.classList.toggle("fa-angle-right", !open);
 			dt.nextElementSibling.style.display = open ? "block" : "none";
@@ -76,11 +99,12 @@ class STWAccordion extends STWContent {
 		list.addEventListener("click", event => {
 			event.stopImmediatePropagation();
 			const dt = event.target.closest("dt");
-			if (!dt || (event.target.tagName === "I" && !event.target.className.includes("fa-angle-"))) return;
-			setOpen(dt, !dt.querySelector("i").classList.contains("fa-angle-down"));
+			const icon = dt && angle(dt);
+			if (!icon || (event.target.tagName === "I" && !event.target.className.includes("fa-angle-"))) return;
+			setOpen(dt, !icon.classList.contains("fa-angle-down"));
 			try {
 				sessionStorage.setItem(stateKey, JSON.stringify(panels()
-					.filter(({ dt }) => dt.querySelector("i").classList.contains("fa-angle-down")).map(({ key }) => key)));
+					.filter(({ dt }) => angle(dt)?.classList.contains("fa-angle-down")).map(({ key }) => key)));
 			} catch {}
 		});
 	}

@@ -1533,5 +1533,6 @@ function Field(runtime, separator = "") {
 export {
 	FLAGS,
 	STWLayout,
-	numberFormatSpec
+	numberFormatSpec,
+	parseSettingBoolean
 };

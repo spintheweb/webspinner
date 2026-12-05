@@ -61,13 +61,12 @@ import { STWArea } from "../stwElements/stwArea.js";
 import { STWPage } from "../stwElements/stwPage.js";
 import { STWPortal } from "../stwElements/stwPortal.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
-import { STWConnectors, assertConnectorId, connectorLanguages } from "./stwConnectors.js";
+import { STWConnectors, assertConnectorId, connectorLanguages, parseConnectorConnection } from "./stwConnectors.js";
 import { STWSecurity, assertRoleCombinationAllowed, isAiAgentSession } from "./stwSecurity.js";
 import { addPeer, deletePeer, listPeers, updatePeer } from "./stwAgentPeers.js";
 import { envGet, readBooleanSetting } from "./stwConfig.js";
 import { canDevelopElement, isDeployed, isProtectedWebbaselet, webbaseletKind } from "./stwWebbaselets.js";
 import { WebbaseletApprovalConflict, approveLinkedWebbaselet, linkedRoot } from "./stwLinkedWebbaselets.js";
-import { isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { XMLSerializer } from "@xmldom/xmldom";
 import { broadcastElementBlock, broadcastElementDeletion, broadcastStudioTreeChange } from "./stwStudioEvents.js";
@@ -200,16 +199,19 @@ async function handleWbolApi(request, session) {
 		const query = url.searchParams.get("q") || "";
 		if (query.length > MAX_SEARCH_QUERY_LENGTH)
 			return jsonResponse({ error: "Search query is too long" }, 400);
+		const roles = url.searchParams.getAll("roles").flatMap((value) => value.trim().split(/\s+/).filter(Boolean));
 		let locale, matcher;
 		try {
 			locale = resolveEditingLocale(url, session);
-			if (!query) return jsonResponse([]);
-			matcher = buildSearchMatcher(
-				query,
-				url.searchParams.get("regex") === "true",
-				url.searchParams.get("case") === "true",
-				url.searchParams.get("word") === "true"
-			);
+			if (!query && !roles.length) return jsonResponse([]);
+			if (query) {
+				matcher = buildSearchMatcher(
+					query,
+					url.searchParams.get("regex") === "true",
+					url.searchParams.get("case") === "true",
+					url.searchParams.get("word") === "true"
+				);
+			}
 		} catch (error) {
 			if (error instanceof SyntaxError)
 				return jsonResponse({ error: `Invalid regular expression: ${error.message}` }, 400);
@@ -219,6 +221,7 @@ async function handleWbolApi(request, session) {
 		}
 		const portal = session.portal instanceof STWPortal ? session.portal : STWPortal.instance;
 		const localizedSession = withLocale(session, locale);
+		const visibilitySession = roles.length ? { portal, roles } : null;
 		const hasSeoRole = session.roles.includes("seo");
 		const results = [];
 		const visit = (element, root = false) => {
@@ -226,13 +229,15 @@ async function handleWbolApi(request, session) {
 			const developerVisible = canEditElement(session, element);
 			const seoVisible = hasSeoRole && Boolean(element.isVisible(session, "seo") & 1);
 			if (!root && !developerVisible && !seoVisible) return;
-			if ((developerVisible || seoVisible) && elementMatchesSearch(element, matcher, locale, localizedSession, developerVisible)) {
+			const roleVisible = !visibilitySession || Boolean(element.isVisible(visibilitySession) & 1);
+			if ((developerVisible || seoVisible) && roleVisible && (!matcher || elementMatchesSearch(element, matcher, locale, localizedSession, developerVisible))) {
 				results.push({
 					name: localizedValue(element, "name", localizedSession) || element.uuid,
 					uuid: element.uuid,
 					type: element instanceof STWContent ? "Content" : element.type,
 					subtype: element.subtype || element.type,
-					icon: element.icon
+					icon: element.icon,
+					pathname: element.pathname(localizedSession) || "/"
 				});
 			}
 			for (const child of element.children) visit(child, false);
@@ -273,7 +278,8 @@ async function handleWbolApi(request, session) {
 				uuid: id,
 				type: element instanceof STWContent ? "Content" : element.type,
 				subtype: element.subtype || element.type,
-				icon: element.icon
+				icon: element.icon,
+				pathname: element.pathname(localizedSession) || "/"
 			});
 		}
 		return jsonResponse(results);
@@ -1424,7 +1430,6 @@ function jsonResponse(body, status = 200, headers) {
 		headers: { "Content-Type": "application/json; charset=utf-8", ...Object.fromEntries(new Headers(headers)) }
 	});
 }
-const connectorTypes = new Set(["api", "imap", "mysql", "postgres", "mssql", "mongodb", "node", "smtp"]);
 const leadAssignableRoles = ["developer", "seo", "ai_agent"];
 async function handleWbolAdminApi(request, session, segments) {
 	const [resource, rawId, action] = segments;
@@ -1665,11 +1670,11 @@ async function connectorsRoute(request, method, id, isRoot) {
 		const body = await readAdminJson(request);
 		if (!isRecord(body)) throw new AdminApiError(400, "Expected a connector object");
 		validateConnectorFields(body);
+		if (!isRoot && /^node:\/\//i.test(String(body.connection ?? "").trim()))
+			throw new AdminApiError(403, "Only root can configure Node connectors");
 		const connector = validateConnector({
 			...body, name: body.name === void 0 || body.name === "" ? body.id : body.name
-		});
-		if (connector.type === "node" && !isRoot)
-			throw new AdminApiError(403, "Only root can configure Node connectors");
+		}, { explicitPassword: typeof body.password === "string" && body.password.length > 0 });
 		const configurations = await STWConnectors.getConfigurations();
 		if (configurations.some((item) => item.id === connector.id)) {
 			throw new AdminApiError(409, "Connector ID already exists");
@@ -1689,9 +1694,26 @@ async function connectorsRoute(request, method, id, isRoot) {
 		const index = configurations.findIndex((item) => item.id === id);
 		if (index < 0) throw new AdminApiError(404, "Connector not found");
 		const old = configurations[index];
-		if (!isRoot && (old.type === "node" || body.type === "node"))
+		const oldIsNode = /^node:\/\//i.test(String(old.connection ?? "").trim());
+		const newIsNode = body.connection !== void 0 && /^node:\/\//i.test(String(body.connection).trim());
+		if (!isRoot && (oldIsNode || newIsNode))
 			throw new AdminApiError(403, "Only root can configure Node connectors");
-		const updated = validateConnector({ ...old, ...body, id });
+		const explicitPassword = typeof body.password === "string" && body.password.length > 0;
+		const merged = { ...old, ...body, id };
+		if (body.password === "") {
+			if (old.password !== void 0) merged.password = old.password;
+			else delete merged.password;
+		}
+		if (body.passwordEnv === "") {
+			delete merged.passwordEnv;
+		}
+		if (explicitPassword && body.passwordEnv === void 0) {
+			delete merged.passwordEnv;
+		}
+		if (typeof body.passwordEnv === "string" && body.passwordEnv.trim() !== "" && !explicitPassword) {
+			delete merged.password;
+		}
+		const updated = validateConnector(merged, { explicitPassword });
 		configurations[index] = updated;
 		await STWConnectors.saveConfigurations(configurations);
 		return jsonResponse(redactConnector(updated));
@@ -1700,7 +1722,7 @@ async function connectorsRoute(request, method, id, isRoot) {
 		const configurations = await STWConnectors.getConfigurations();
 		const index = configurations.findIndex((item) => item.id === id);
 		if (index < 0) throw new AdminApiError(404, "Connector not found");
-		if (configurations[index].type === "node" && !isRoot)
+		if (/^node:\/\//i.test(String(configurations[index].connection ?? "").trim()) && !isRoot)
 			throw new AdminApiError(403, "Only root can configure Node connectors");
 		if (isConnectorReferenced(id)) {
 			throw new AdminApiError(409, "Connector is used by one or more content elements");
@@ -1805,77 +1827,50 @@ function isConnectorReferenced(name) {
 	}
 	return false;
 }
-function validateConnector(value) {
+function validateConnector(value, { explicitPassword = false } = {}) {
 	const id = requireNonEmptyString(value.id, "id");
 	assertConnectorId(id);
 	const name = requireNonEmptyString(value.name, "name");
-	const type = requireNonEmptyString(value.type, "type");
-	if (!connectorTypes.has(type)) throw new AdminApiError(400, `Unsupported connector type: ${type}`);
-	const result = { id, name, type };
 	const language = value.language === void 0 ? "text" : requireNonEmptyString(value.language, "language");
 	if (!connectorLanguages.has(language)) {
 		throw new AdminApiError(400, `Unsupported connector language: ${language}`);
 	}
-	result.language = language;
-	for (const key of ["host", "user", "password", "passwordEnv", "database", "contentType", "from"]) {
-		if (value[key] !== void 0) result[key] = requireString(value[key], key);
+	if (value.connection === void 0) {
+		throw new AdminApiError(400, "Connector requires connection");
 	}
-	if (value.windowsAuth !== void 0) {
-		if (typeof value.windowsAuth !== "boolean") throw new AdminApiError(400, "windowsAuth must be a boolean");
-		if (type !== "mssql") throw new AdminApiError(400, "windowsAuth is only supported for mssql connectors");
-		result.windowsAuth = value.windowsAuth;
+	const rawConnection = requireString(value.connection, "connection");
+	let parsed;
+	try {
+		parsed = parseConnectorConnection(rawConnection);
+	} catch (error) {
+		throw new AdminApiError(400, error instanceof Error ? error.message : String(error));
 	}
-	if (value.odbcDriver !== void 0) {
-		if (type !== "mssql" || result.windowsAuth !== true) {
-			throw new AdminApiError(400, "odbcDriver requires Windows authentication on an mssql connector");
-		}
-		result.odbcDriver = requireNonEmptyString(value.odbcDriver, "odbcDriver");
+	if (parsed.type === "node" && !parsed.host && isDeployed()) {
+		throw new AdminApiError(400, "node connector requires an absolute launcher path in connection");
 	}
-	if (value.secure !== void 0) {
-		if (typeof value.secure !== "boolean") throw new AdminApiError(400, "secure must be a boolean");
-		result.secure = value.secure;
+	const result = { id, name, language, connection: parsed.connection };
+	const password = value.password === void 0 ? "" : requireString(value.password, "password");
+	const passwordEnv = value.passwordEnv === void 0 ? "" : requireString(value.passwordEnv, "passwordEnv").trim();
+	if (passwordEnv && !/^[A-Z_][A-Z0-9_]*$/.test(passwordEnv)) {
+		throw new AdminApiError(400, "passwordEnv must be an environment variable name");
 	}
-	if (value.port !== void 0) {
-		if (typeof value.port !== "number" || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535) {
-			throw new AdminApiError(400, "port must be an integer from 1 to 65535");
-		}
-		result.port = value.port;
+	if (password && passwordEnv) {
+		throw new AdminApiError(400, "Specify either password or passwordEnv, not both");
 	}
-	const windowsAuth = type === "mssql" && result.windowsAuth === true;
-	if (["mysql", "postgres", "mssql"].includes(type) &&
-		(!result.host || (!windowsAuth && !result.user) || !result.database)) {
-		throw new AdminApiError(400, windowsAuth
-			? "mssql connector requires host and database"
-			: `${type} connector requires host, user, and database`);
+	if (parsed.embeddedPassword !== undefined && !explicitPassword && !passwordEnv) {
+		result.password = parsed.embeddedPassword;
+	} else if (password) {
+		result.password = password;
+	} else if (passwordEnv) {
+		result.passwordEnv = passwordEnv;
 	}
-	if (type === "mongodb" && (!result.host || !result.database)) {
-		throw new AdminApiError(400, "mongodb connector requires host and database");
-	}
-	if (type === "api" && !result.host) throw new AdminApiError(400, "api connector requires host");
-	if (["imap", "smtp"].includes(type)) {
-		if (!result.host || !result.user) throw new AdminApiError(400, `${type} connector requires host and user`);
-		if (Boolean(result.password) === Boolean(result.passwordEnv)) {
-			throw new AdminApiError(400, `${type} connector requires exactly one of password or passwordEnv`);
-		}
-		if (result.passwordEnv && !/^[A-Z_][A-Z0-9_]*$/.test(result.passwordEnv)) {
-			throw new AdminApiError(400, "passwordEnv must be an environment variable name");
-		}
-		result.port ??= type === "imap" ? 993 : 465;
-		result.secure ??= type === "imap" || result.port === 465;
-		if (type === "imap" && !result.secure) {
-			throw new AdminApiError(400, "imap connector requires TLS");
-		}
-		if (type === "smtp" && !result.from) {
-			throw new AdminApiError(400, "smtp connector requires a configured from address");
-		}
-	}
-	if (type === "node" && (result.host ? !isAbsolute(result.host) : isDeployed())) {
-		throw new AdminApiError(400, "node connector requires an absolute launcher path in host");
+	if (["imap", "smtp"].includes(parsed.type) && !result.password && !result.passwordEnv) {
+		throw new AdminApiError(400, `${parsed.type} connector requires exactly one of password or passwordEnv`);
 	}
 	return result;
 }
 function validateConnectorFields(value) {
-	const allowed = new Set(["id", "name", "type", "language", "host", "user", "password", "passwordEnv", "database", "contentType", "port", "secure", "from", "windowsAuth", "odbcDriver"]);
+	const allowed = new Set(["id", "name", "language", "connection", "password", "passwordEnv"]);
 	for (const key of Object.keys(value)) {
 		if (!allowed.has(key)) throw new AdminApiError(400, `Unsupported connector field: ${key}`);
 	}
@@ -1885,7 +1880,7 @@ function redactConnector(configuration) {
 	return {
 		...safe,
 		language: configuration.language ?? "text",
-		hasPassword: typeof password === "string" && password.length > 0 || typeof configuration.passwordEnv === "string"
+		hasPassword: (typeof password === "string" && password.length > 0) || (typeof configuration.passwordEnv === "string" && configuration.passwordEnv.length > 0)
 	};
 }
 async function readAdminJson(request) {

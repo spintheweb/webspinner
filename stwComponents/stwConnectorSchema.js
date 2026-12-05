@@ -181,9 +181,16 @@ async function collectConnectorSchemas({ connectorIds, initialize = false, timeo
 
 	const referenced = connectorIds ? new Set(connectorIds) : null;
 	const dbTypes = new Set(["mysql", "postgres", "mssql", "mongodb"]);
+	const resolvedConfigs = configs.map((cfg) => {
+		try {
+			return STWConnectors.resolveConfiguration(cfg);
+		} catch {
+			return cfg;
+		}
+	});
 	const needsInit = initialize || (
 		STWConnectors.connectors.size === 0 &&
-		configs.some((cfg) => dbTypes.has(cfg.type) && (!referenced || referenced.has(cfg.id)))
+		resolvedConfigs.some((cfg) => dbTypes.has(cfg.type) && (!referenced || referenced.has(cfg.id)))
 	);
 	if (needsInit) {
 		try {
@@ -194,7 +201,7 @@ async function collectConnectorSchemas({ connectorIds, initialize = false, timeo
 		} catch {}
 	}
 
-	for (const cfg of configs) {
+	for (const cfg of resolvedConfigs) {
 		const entry = {
 			id: cfg.id,
 			name: cfg.name || cfg.id,

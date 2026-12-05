@@ -38,7 +38,7 @@ fieldset.stwGroup {
 	content: "\f105";
 	font-family: "Font Awesome 7 Pro";
 	font-weight: var(--fa-style);
-	font-size: smaller;
+	font-size: small;
 	display: inline-block;
 	width: 1.5rem;
 }

@@ -8,7 +8,7 @@
 .stwCompact form {
 	flex-direction: row;
 	flex-wrap: wrap;
-	font-size: smaller;
+	font-size: small;
 }
 
 .stwHorizontal form {

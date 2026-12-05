@@ -15,7 +15,7 @@ import { STWContent, loadOptions, optionIsVisible } from "../stwElements/stwCont
 import { localizedValue } from "../stwComponents/stwLocalization.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { newId } from "../stwComponents/stwIds.js";
-import { STWLayout } from "../stwComponents/stwWBLL.js";
+import { STWLayout, parseSettingBoolean } from "../stwComponents/stwWBLL.js";
 
 class STWTabs extends STWContent {
 	icon = "window-restore";
@@ -147,7 +147,7 @@ class STWTabs extends STWContent {
 				const layout2 = tab.getLayout(session2);
 				if (layout2 instanceof STWLayout) {
 					const settings2 = (await layout2.render([], session2.placeholders, session2)).settings;
-					if (settings2.get("closable") === true)
+					if (settings2.has("closable") && parseSettingBoolean(settings2.get("closable")))
 						return `<i class="fa-light fa-xmark"></i>`;
 				}
 			}

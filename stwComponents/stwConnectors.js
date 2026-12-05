@@ -27,6 +27,320 @@ import { isDeployed } from "./stwWebbaselets.js";
 
 const reservedConnectorIds = new Set(["json", "node", "wbol", "assistant", "names", "reconnect"]);
 const connectorLanguages = new Set(["text", "html", "css", "javascript", "json", "wbll", "sql"]);
+const CONNECTION_SCHEMES = new Map([
+	["http", "api"],
+	["https", "api"],
+	["mysql", "mysql"],
+	["postgres", "postgres"],
+	["postgresql", "postgres"],
+	["mssql", "mssql"],
+	["mongodb", "mongodb"],
+	["mongodb+srv", "mongodb"],
+	["imap", "imap"],
+	["imaps", "imap"],
+	["smtp", "smtp"],
+	["smtps", "smtp"],
+	["node", "node"]
+]);
+const CONNECTION_OPTION_KEYS = new Map([
+	["from", "from"],
+	["contenttype", "contentType"],
+	["windowsauth", "windowsAuth"],
+	["odbcdriver", "odbcDriver"],
+	["secure", "secure"],
+	["port", "port"],
+	["database", "database"],
+	["user", "user"]
+]);
+const ALLOWED_CONNECTION_OPTIONS = {
+	mysql: new Set(["port", "user", "database"]),
+	postgres: new Set(["port", "user", "database"]),
+	mssql: new Set(["port", "user", "database", "windowsAuth", "odbcDriver"]),
+	mongodb: new Set(["user", "database"]),
+	api: new Set(["contentType"]),
+	imap: new Set(["port", "secure", "user"]),
+	smtp: new Set(["port", "secure", "user", "from"]),
+	node: new Set()
+};
+
+function parseConnectionBoolean(value, name) {
+	const normalized = String(value).trim().toLowerCase();
+	if (normalized === "true") return true;
+	if (normalized === "false") return false;
+	throw new TypeError(`${name} must be true or false`);
+}
+
+function parseConnectionPort(value) {
+	if (!/^\d+$/.test(String(value).trim())) {
+		throw new TypeError("port must be an integer from 1 to 65535");
+	}
+	const port = Number(value);
+	if (!Number.isInteger(port) || port < 1 || port > 65535) {
+		throw new TypeError("port must be an integer from 1 to 65535");
+	}
+	return port;
+}
+
+function splitConnectionOptions(raw, type) {
+	const allowed = ALLOWED_CONNECTION_OPTIONS[type];
+	if (!allowed) throw new TypeError(`Unsupported connector type: ${type}`);
+	const options = new Map();
+	const suffix = [];
+	let base = String(raw ?? "").trim();
+	while (true) {
+		const semi = base.lastIndexOf(";");
+		if (semi < 0) break;
+		const segment = base.slice(semi + 1).trim();
+		const eq = segment.indexOf("=");
+		if (eq <= 0) break;
+		const rawKey = segment.slice(0, eq).trim();
+		if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(rawKey)) break;
+		const canonical = CONNECTION_OPTION_KEYS.get(rawKey.toLowerCase());
+		if (!canonical || !allowed.has(canonical)) {
+			if (type === "api") break;
+			throw new TypeError(`Unsupported connection option "${rawKey}" for ${type} connector`);
+		}
+		const val = segment.slice(eq + 1).trim();
+		if (!options.has(canonical)) options.set(canonical, val);
+		suffix.unshift(`${canonical}=${val}`);
+		base = base.slice(0, semi).trim();
+	}
+	return { base, options, suffix };
+}
+
+function decodeConnectionComponent(value) {
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		throw new TypeError("Invalid percent-encoding in connection string");
+	}
+}
+
+function parseAuthorityHostPort(hostPort) {
+	if (!hostPort) throw new TypeError("Missing host in connection string");
+	if (hostPort.startsWith("[")) {
+		const match = /^\[([^\]]+)\](?::(\d+))?$/.exec(hostPort);
+		if (!match) throw new TypeError("Invalid host in connection string");
+		return { host: match[1], port: match[2] !== undefined ? parseConnectionPort(match[2]) : undefined };
+	}
+	const colon = hostPort.lastIndexOf(":");
+	if (colon > 0 && /^\d+$/.test(hostPort.slice(colon + 1))) {
+		return { host: hostPort.slice(0, colon), port: parseConnectionPort(hostPort.slice(colon + 1)) };
+	}
+	if (colon >= 0) throw new TypeError("Invalid port in connection string");
+	return { host: hostPort, port: undefined };
+}
+
+function inferConnectorType(rawConnection = "") {
+	const match = /^([a-z][a-z0-9+.-]*):\/\//i.exec(String(rawConnection ?? "").trim());
+	if (!match) {
+		throw new TypeError("Connector connection must start with a supported scheme (http://, https://, mysql://, postgres://, mssql://, mongodb://, imap://, smtp://, node://)");
+	}
+	const type = CONNECTION_SCHEMES.get(match[1].toLowerCase());
+	if (!type) {
+		throw new TypeError(`Unsupported connector scheme: ${match[1]}://`);
+	}
+	return type;
+}
+
+function parseConnectorConnection(rawConnection = "") {
+	const type = inferConnectorType(rawConnection);
+	const { base, options, suffix } = splitConnectionOptions(rawConnection, type);
+	const suffixText = suffix.length ? `;${suffix.join(";")}` : "";
+
+	if (type === "node") {
+		const launcher = base.replace(/^node:\/\//i, "");
+		if (launcher && !isAbsolute(launcher)) {
+			throw new TypeError("node connector requires an absolute launcher path in connection");
+		}
+		return { type, host: launcher, connection: `node://${launcher}` };
+	}
+
+	if (type === "api") {
+		let parsed;
+		try {
+			parsed = new URL(base);
+		} catch {
+			throw new TypeError("api connector connection must be a valid HTTP or HTTPS URL");
+		}
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+			throw new TypeError("api connector connection must use http:// or https://");
+		}
+		const contentType = options.get("contentType");
+		return {
+			type,
+			host: base,
+			...(contentType ? { contentType } : {}),
+			connection: `${base}${suffixText}`
+		};
+	}
+
+	if (type === "mongodb") {
+		let parsed;
+		try {
+			parsed = new URL(base);
+		} catch {
+			throw new TypeError("mongodb connector connection must be a valid MongoDB URI");
+		}
+		const embeddedPassword = parsed.password ? decodeConnectionComponent(parsed.password) : undefined;
+		const user = options.get("user") || (parsed.username ? decodeConnectionComponent(parsed.username) : undefined);
+		const pathDb = decodeConnectionComponent(parsed.pathname.replace(/^\/+/, "").split("/")[0] || "");
+		const database = options.get("database") || pathDb;
+		if (!parsed.hostname || !database) {
+			throw new TypeError("mongodb connector requires host and database in connection");
+		}
+		const cleanUrl = new URL(base);
+		cleanUrl.password = "";
+		const cleanBase = cleanUrl.href;
+		const clientUrl = new URL(base);
+		if (user) {
+			clientUrl.username = "";
+			clientUrl.password = "";
+		}
+		return {
+			type,
+			host: clientUrl.href,
+			database,
+			...(user ? { user } : {}),
+			...(embeddedPassword !== undefined ? { embeddedPassword } : {}),
+			connection: `${cleanBase}${suffixText}`
+		};
+	}
+
+	const expectedSchemes = {
+		mysql: ["mysql"],
+		postgres: ["postgres", "postgresql"],
+		mssql: ["mssql"],
+		imap: ["imap", "imaps"],
+		smtp: ["smtp", "smtps"]
+	}[type];
+	const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]+)(?:\/([^?#]*))?$/i.exec(base);
+	if (!match) {
+		throw new TypeError(`${type} connector connection must be a valid ${expectedSchemes[0]}:// URI`);
+	}
+	const scheme = match[1].toLowerCase();
+	const authority = match[2];
+	const atIndex = authority.lastIndexOf("@");
+	const rawUserInfo = atIndex >= 0 ? authority.slice(0, atIndex) : undefined;
+	const hostPortPart = atIndex >= 0 ? authority.slice(atIndex + 1) : authority;
+	let uriUser;
+	let embeddedPassword;
+	if (rawUserInfo !== undefined) {
+		const sep = rawUserInfo.indexOf(":");
+		if (sep >= 0) {
+			uriUser = decodeConnectionComponent(rawUserInfo.slice(0, sep));
+			embeddedPassword = decodeConnectionComponent(rawUserInfo.slice(sep + 1));
+		} else {
+			uriUser = decodeConnectionComponent(rawUserInfo);
+		}
+	}
+	const { host, port: uriPort } = parseAuthorityHostPort(hostPortPart);
+	const port = options.has("port") ? parseConnectionPort(options.get("port")) : uriPort;
+	const user = options.get("user") || uriUser || "";
+	const pathValue = match[3] !== undefined ? decodeConnectionComponent(match[3]) : "";
+	const cleanUserPart = uriUser !== undefined ? `${encodeURIComponent(uriUser)}@` : "";
+	const cleanPathPart = match[3] !== undefined ? `/${match[3]}` : "";
+	const cleanConnection = `${scheme}://${cleanUserPart}${hostPortPart}${cleanPathPart}${suffixText}`;
+
+	if (type === "mysql" || type === "postgres") {
+		const database = options.get("database") || pathValue;
+		if (!host || !user || !database) {
+			throw new TypeError(`${type} connector requires host, user, and database in connection`);
+		}
+		return {
+			type,
+			host,
+			user,
+			database,
+			...(port !== undefined ? { port } : {}),
+			...(embeddedPassword !== undefined ? { embeddedPassword } : {}),
+			connection: cleanConnection
+		};
+	}
+
+	if (type === "mssql") {
+		const database = options.get("database") || pathValue;
+		const windowsAuth = options.has("windowsAuth") ? parseConnectionBoolean(options.get("windowsAuth"), "windowsAuth") : false;
+		const odbcDriver = options.get("odbcDriver");
+		if (odbcDriver !== undefined && !windowsAuth) {
+			throw new TypeError("odbcDriver requires windowsAuth=true on an mssql connector");
+		}
+		if (!host || !database || (!windowsAuth && !user)) {
+			throw new TypeError(windowsAuth
+				? "mssql connector requires host and database in connection"
+				: "mssql connector requires host, user, and database in connection");
+		}
+		return {
+			type,
+			host,
+			database,
+			...(user ? { user } : {}),
+			...(port !== undefined ? { port } : {}),
+			...(windowsAuth ? { windowsAuth: true } : {}),
+			...(odbcDriver ? { odbcDriver } : {}),
+			...(embeddedPassword !== undefined ? { embeddedPassword } : {}),
+			connection: cleanConnection
+		};
+	}
+
+	if (type === "imap" || type === "smtp") {
+		if (pathValue) {
+			throw new TypeError(`${type} connector connection must not include a path`);
+		}
+		if (!host || !user) {
+			throw new TypeError(`${type} connector requires host and user in connection`);
+		}
+		const effectivePort = port ?? (type === "imap" ? 993 : (scheme === "smtps" ? 465 : 587));
+		const secure = options.has("secure")
+			? parseConnectionBoolean(options.get("secure"), "secure")
+			: (type === "imap" || scheme === "smtps" || effectivePort === 465);
+		if (type === "imap" && !secure) {
+			throw new TypeError("imap connector requires TLS");
+		}
+		const from = options.get("from");
+		if (type === "smtp" && !from) {
+			throw new TypeError("smtp connector requires ;from=<address> in connection");
+		}
+		return {
+			type,
+			host,
+			user,
+			port: effectivePort,
+			secure,
+			...(from ? { from } : {}),
+			...(embeddedPassword !== undefined ? { embeddedPassword } : {}),
+			connection: cleanConnection
+		};
+	}
+
+	throw new TypeError(`Unsupported connector type: ${type}`);
+}
+
+function resolveConnectorConfiguration(configuration) {
+	if (!configuration || typeof configuration !== "object") return configuration;
+	const parsed = parseConnectorConnection(configuration.connection ?? "");
+	const password = configuration.passwordEnv ? envGet(configuration.passwordEnv) : configuration.password;
+	return {
+		...configuration,
+		...parsed,
+		...(password !== undefined ? { password } : {})
+	};
+}
+
+function resolveApiUrl(baseHost, rawParams) {
+	const params = String(rawParams ?? "").trim();
+	if (!params) return baseHost;
+	if (params.startsWith("/")) {
+		const base = new URL(baseHost);
+		const resolved = new URL(params, base);
+		if (resolved.origin !== base.origin) {
+			throw new TypeError("API query URL must use the configured connector origin");
+		}
+		return resolved.href;
+	}
+	const cleaned = params.replace(/^[?&]/, "");
+	return `${baseHost}${baseHost.includes("?") ? "&" : "?"}${cleaned}`;
+}
 
 function connectorErrorMessage(error) {
 	if (error instanceof AggregateError && !error.message && error.errors.length)
@@ -159,8 +473,9 @@ class STWConnectors {
 					);
 					return;
 				}
-				for (const settings of connectors) {
+				for (const rawSettings of connectors) {
 					try {
+						const settings = resolveConnectorConfiguration(rawSettings);
 						if (SQL_CONNECTOR_TYPES.has(settings.type) || settings.type === "mongodb") {
 							this.connectorConfigs.set(settings.id, settings);
 						}
@@ -170,11 +485,7 @@ class STWConnectors {
 								break;
 							case "imap":
 							case "smtp":
-								this.connectors.set(settings.id, {
-									...settings,
-									port: settings.port ?? (settings.type === "imap" ? 993 : 465),
-									secure: settings.secure ?? (settings.type === "imap" || settings.port === 465)
-								});
+								this.connectors.set(settings.id, settings);
 								break;
 							case "node":
 								this.connectors.set(settings.id, settings);
@@ -191,8 +502,8 @@ class STWConnectors {
 								throw new TypeError(`Unsupported connector type: ${settings.type}`);
 						}
 					} catch (error) {
-						this.#connectorErrors.set(settings.id, new Error(
-							`Connector "${settings.id}" failed to initialize: ${connectorErrorMessage(error)}`,
+						this.#connectorErrors.set(rawSettings.id, new Error(
+							`Connector "${rawSettings.id}" failed to initialize: ${connectorErrorMessage(error)}`,
 							{ cause: error }
 						));
 						console.error(
@@ -208,8 +519,14 @@ class STWConnectors {
 		if (strict && this.#connectorErrors.size)
 			throw new AggregateError([...this.#connectorErrors.values()], "One or more connectors failed to initialize");
 	}
+	static resolveConfiguration(configuration) {
+		return resolveConnectorConfiguration(configuration);
+	}
 	static async connectDatabase(settings) {
-		return await createDatabaseConnection(settings);
+		const resolved = settings && "connection" in settings && !settings.host
+			? resolveConnectorConfiguration(settings)
+			: settings;
+		return await createDatabaseConnection(resolved);
 	}
 	static async reconnectAll() {
 		let resetError;
@@ -747,7 +1064,8 @@ function quoteIdentifier(identifier, type) {
 async function fetchAPIData(session, content, connector) {
 	const query = WBPL(content.query, session.placeholders);
 	const expr = jsonata(query);
-	const response = await fetch(`${connector.host}?${WBPL(content.params, session.placeholders)}`, {
+	const url = resolveApiUrl(connector.host, WBPL(content.params, session.placeholders));
+	const response = await fetch(url, {
 		headers: { "Content-Type": connector.contentType || "application/json" }
 	});
 	if (!response.ok) throw new Error(`API query failed with status ${response.status}`);
@@ -828,5 +1146,5 @@ async function executeAssistantConnector(session, command, method, fields = {}, 
 	};
 }
 export {
-	STWConnectors, assertConnectorId, connectorLanguages
+	STWConnectors, assertConnectorId, connectorLanguages, inferConnectorType, parseConnectorConnection, resolveApiUrl, resolveConnectorConfiguration
 };
