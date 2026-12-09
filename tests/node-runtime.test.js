@@ -56,7 +56,7 @@ import { approveLinkedWebbaselet, linkedRoot, loadLinkedWebbaselets } from "../s
 import { getWBOLExportSources, getWBOLFragmentSizes, exportWBOL, registerWBOLExportSource } from "../stwComponents/stwWBOLExport.js";
 import { applyPersistentChanges, captureRevision } from "../stwComponents/stwAssistantPersistence.js";
 import { STWLayout } from "../stwComponents/stwWBLL.js";
-import { WBPL } from "../stwComponents/stwWBPL.js";
+import { PlaceholderMap, WBPL } from "../stwComponents/stwWBPL.js";
 import { signAction, verifyAction } from "../stwComponents/stwActionToken.js";
 import { STWActionRouter } from "../stwComponents/stwActions.js";
 import { handleHttp } from "../stwComponents/stwHttpHandler.js";
@@ -8982,6 +8982,18 @@ test("WBLL c, r, i, and n handle inline choices, escaping, checked state, and co
 	assert.match(groupedInline, /type="checkbox" value="b"> B/);
 	assert.match(groupedInline, /type="checkbox" value="c" checked> C/);
 
+	// c() renders normal two-state checkboxes while C() marks tristate checkboxes with data-stw-tristate.
+	const normalStandalone = (await new STWLayout("c('flag;true')").render([], placeholders, session)).HTML;
+	assert.match(normalStandalone, /type="checkbox"/);
+	assert.doesNotMatch(normalStandalone, /data-stw-tristate/);
+	const tristateStandalone = (await new STWLayout("C('visibility;;')").render([], placeholders, session)).HTML;
+	assert.match(tristateStandalone, /type="checkbox"/);
+	assert.match(tristateStandalone, /data-stw-tristate/);
+	const tristateMulti = (await new STWLayout("C('tags;@@tags;2;a;Alpha;b;Beta')").render([], placeholders, session)).HTML;
+	assert.doesNotMatch(tristateMulti, /<input type="hidden"[^>]*data-stw-tristate/);
+	assert.match(tristateMulti, /type="checkbox" value="a" data-stw-tristate checked> Alpha/);
+	assert.match(tristateMulti, /type="checkbox" value="b" data-stw-tristate> Beta/);
+
 	// i and n support inline arities 1 and 2 as well as 1- and 2-column connector queries, including inside anchors.
 	const iArity1 = (await new STWLayout("i('1;img0.png;img1.png')\\a('alt=\"State\"')").render(["status"], placeholders, session)).HTML;
 	assert.equal(iArity1, '<img alt="State" src="img1.png">');
@@ -9745,6 +9757,152 @@ test("Graph renders Markov process SVG with nodes, curved opposing edges, self-l
 	const cal = new STWCalendar({ uuid: "cal-field", subtype: "Calendar", layout: { en: "\\s('mode=\"month\" field=\"starts_at\" date=\"2026-11-18\"')v(';;@@title')" } });
 	const calHtml = await cal.render(null, session, { fields: ["starts_at", "title"], rows: [{ starts_at: "2026-11-18T10:00:00Z", title: "Launch" }] });
 	assert.match(calHtml, /Launch/);
+});
+
+test("Studio Explorer and Query Builder use authenticated /wbol endpoints without NODE_LAUNCHER", async () => {
+	const devSession = {
+		user: "dev",
+		roles: ["developer"],
+		placeholders: new PlaceholderMap([
+			["@@stwlanguage", "en"],
+			["@@stwdefaultlanguage", "en"],
+			["@@stwlogin", "dev"],
+			["@@stwloginid", "1"]
+		])
+	};
+	const nonDevSession = { user: "viewer", roles: ["seo"], placeholders: new PlaceholderMap() };
+
+	// 1. Studio file tree endpoint: auth, method check, tree structure, and connector="wbol" execution.
+	assert.equal((await handleWbolApi(new Request("http://localhost/wbol/studio-files/tree"), nonDevSession)).status, 403);
+	assert.equal((await handleWbolApi(new Request("http://localhost/wbol/studio-files/tree", { method: "POST" }), devSession)).status, 405);
+	const treeRes = await handleWbolApi(new Request("http://localhost/wbol/studio-files/tree"), devSession);
+	assert.equal(treeRes.status, 200);
+	const fileTree = await treeRes.json();
+	assert.deepEqual(Object.keys(fileTree).slice(0, 2), ["icon", "name"]);
+	assert.equal(fileTree.name, "public");
+	assert.ok(Array.isArray(fileTree.children));
+	assert.ok(!fileTree.children.some(child => child.name.startsWith(".")));
+	const wbolTreeRecords = await STWConnectors.execute(devSession, {
+		connector: "wbol",
+		params: "/studio-files/tree",
+		query: "$"
+	}, { throwOnError: true });
+	assert.deepEqual(wbolTreeRecords.fields.slice(0, 2), ["icon", "name"]);
+	assert.equal(wbolTreeRecords.rows[0].name, "public");
+
+	// 2. Query Builder schema & run endpoints: auth, CSRF protection, and in-process DB execution.
+	assert.equal((await handleWbolApi(new Request("http://localhost/wbol/query-builder/schema?connector=wbol"), nonDevSession)).status, 403);
+	assert.equal((await handleWbolApi(new Request("http://localhost/wbol/query-builder/run"), nonDevSession)).status, 403);
+	assert.equal((await handleWbolApi(new Request("http://localhost/wbol/query-builder/run?stwqb=e30"), devSession)).status, 405);
+
+	const emptySchema = await (await handleWbolApi(new Request("http://localhost/wbol/query-builder/schema?connector="), devSession)).json();
+	assert.equal(emptySchema.id, "none");
+	assert.deepEqual(Object.keys(emptySchema).slice(0, 2), ["icon", "name"]);
+
+	const previousDeployed = process.env.DEPLOYED;
+	const previousLauncher = process.env.NODE_LAUNCHER;
+	const previousGetConfigs = STWConnectors.getConfigurations;
+	const previousInit = STWConnectors.initialize;
+	const previousGetMysql = STWConnectors.getMySqlConnection;
+	const hadMysql = STWConnectors.connectors.has("qb_mysql");
+	const previousMysql = STWConnectors.connectors.get("qb_mysql");
+	const fakeMysqlConn = {
+		type: "mysql",
+		client: {
+			query: async (sql) => {
+				if (sql.includes("INFORMATION_SCHEMA.TABLES")) {
+					return [[{ name: "customers", kind: "BASE TABLE" }], []];
+				}
+				if (sql.includes("INFORMATION_SCHEMA.COLUMNS")) {
+					return [[
+						{ tbl: "customers", col: "id", dtype: "int", nullable: "NO", ckey: "PRI" },
+						{ tbl: "customers", col: "name", dtype: "varchar", nullable: "YES", ckey: "" }
+					], []];
+				}
+				return [[{ id: 1, name: "Acme", note: null }], [{ name: "id" }, { name: "name" }, { name: "note" }]];
+			},
+			end: async () => {}
+		}
+	};
+	process.env.DEPLOYED = "true";
+	process.env.NODE_LAUNCHER = "";
+	STWConnectors.getConfigurations = async () => [{
+		id: "qb_mysql",
+		name: "mysqlsample",
+		connection: "mysql://user@localhost/sample"
+	}];
+	STWConnectors.initialize = async () => {};
+	STWConnectors.getMySqlConnection = async (id) => id === "qb_mysql" ? fakeMysqlConn : null;
+	STWConnectors.connectors.set("qb_mysql", fakeMysqlConn);
+	try {
+		const schemaSession = {
+			...devSession,
+			placeholders: new PlaceholderMap([...devSession.placeholders, ["@connector", "qb_mysql"]])
+		};
+		const schemaRecords = await STWConnectors.execute(schemaSession, {
+			connector: "wbol",
+			params: "/query-builder/schema?connector=@connector",
+			query: "$"
+		}, { throwOnError: true });
+		assert.deepEqual(schemaRecords.fields.slice(0, 2), ["icon", "name"]);
+		assert.equal(schemaRecords.rows[0].name, "mysqlsample");
+		assert.equal(schemaRecords.rows[0].children[0].children[0].name, "customers");
+		assert.equal(schemaRecords.rows[0].children[0].children[0].children.length, 2);
+
+		// Initial empty Query Builder results (no @stwqb) returns 0 rows.
+		const initialRun = await STWConnectors.execute(devSession, {
+			connector: "wbol",
+			params: "/query-builder/run?stwqb=@stwqb",
+			query: "$"
+		}, { throwOnError: true });
+		assert.deepEqual(initialRun.rows, []);
+
+		// Internal connector="wbol" execution runs the SQL query in-process without NODE_LAUNCHER.
+		const encoded = Buffer.from(JSON.stringify({
+			connector: "qb_mysql",
+			command: "SELECT * FROM customers WHERE [name LIKE '%@txt%']",
+			params: "",
+			placeholders: { "@txt": "Ac" }
+		}), "utf8").toString("base64url");
+		const runSession = {
+			...devSession,
+			placeholders: new PlaceholderMap([...devSession.placeholders, ["@stwqb", encoded]])
+		};
+		const runRecords = await STWConnectors.execute(runSession, {
+			connector: "wbol",
+			params: "/query-builder/run?stwqb=@stwqb",
+			query: "$"
+		}, { throwOnError: true });
+		assert.deepEqual(runRecords.fields, ["id", "name", "note"]);
+		assert.equal(runRecords.rows[0].name, "Acme");
+		assert.match(runRecords.rows[0].note, /NULL/);
+
+		// External HTTP POST works with JSON body.
+		const postRes = await handleWbolApi(new Request("http://localhost/wbol/query-builder/run", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ connector: "json", command: '[{"ok":true}]', params: "", placeholders: {} })
+		}), devSession);
+		assert.equal(postRes.status, 200);
+		assert.deepEqual(await postRes.json(), [{ ok: true }]);
+	} finally {
+		if (previousDeployed === undefined) delete process.env.DEPLOYED; else process.env.DEPLOYED = previousDeployed;
+		if (previousLauncher === undefined) delete process.env.NODE_LAUNCHER; else process.env.NODE_LAUNCHER = previousLauncher;
+		STWConnectors.getConfigurations = previousGetConfigs;
+		STWConnectors.initialize = previousInit;
+		STWConnectors.getMySqlConnection = previousGetMysql;
+		if (hadMysql) STWConnectors.connectors.set("qb_mysql", previousMysql);
+		else STWConnectors.connectors.delete("qb_mysql");
+	}
+
+	// 3. stwStudio.wbol uses connector="wbol" (no connector="node") and parses cleanly as XML.
+	const studioXml = await readFile("webbaselets/stwStudio.wbol", "utf8");
+	assert.doesNotMatch(studioXml, /connector="node"/);
+	assert.match(studioXml, /parameters="\/studio-files\/tree"/);
+	assert.match(studioXml, /parameters="\/query-builder\/schema\?connector=@connector"/);
+	assert.match(studioXml, /parameters="\/query-builder\/run\?stwqb=@stwqb"/);
+	const parsedStudio = new DOMParser().parseFromString(studioXml, "application/xml");
+	assert.equal(parsedStudio.getElementsByTagName("parsererror").length, 0);
 });
 
 function createFakeSqlClient(type, capture) {

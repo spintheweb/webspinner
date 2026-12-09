@@ -1,6 +1,12 @@
 .stwLanguages nav {
 	display: flex;
+	align-items: center;
 	gap: 1rem;
-	margin: var(--padding);
+	margin: 0 var(--padding);
 	line-height: 2rem;
+}
+
+.stwMenus .stwLanguages nav {
+	margin: 0 1rem;
+	line-height: inherit;
 }

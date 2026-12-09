@@ -13,7 +13,7 @@ import { WBPL } from "./stwWBPL.js";
 import { signAction } from "./stwActionToken.js";
 import { newId } from "./stwIds.js";
 
-const WBLL = { a, A, b, c, d, D, e, f, h, i, j, k, l, L, m, n, o, O, r, s, S, t, u, v, w, x, y, z, $s, $A, $r, $n, $t, $mc };
+const WBLL = { a, A, b, c, C, d, D, e, f, h, i, j, k, l, L, m, n, o, O, r, s, S, t, u, v, w, x, y, z, $s, $A, $r, $n, $t, $mc };
 const FLAGS = {
 	stwnone: 0,
 	stwinsert: 1,
@@ -154,7 +154,7 @@ class STWLayout {
 				/(\\[aAs])(?:\('([^]*?)'\))/,
 				/(\\[nt])(?:\('([^]*?)'\))?/,
 				/(j)(?:\('((?:\\'|\\(?!')|[^\\])*?)'\))?/,
-				/(?:([aAcefhilLmoOpquwxyz]))(?:\('([^]*?)'\))?/,
+				/(?:([aAcCefhilLmoOpquwxyz]))(?:\('([^]*?)'\))?/,
 				/(?:([bdDnrsStvk]))(?:\('([^]*?)'\))/,
 				/\/\/.*$/,
 				/\/\*[^]*?\*\//,
@@ -929,7 +929,10 @@ class ChoiceSymbol extends FormSymbol {
 		const mode = supportsGroups && this.args[3] === "3" ? 3 : [, "1", "2"].indexOf(this.args[3]);
 		if (mode !== -1) {
 			const tagName = this.attrs.get("type");
+			const tristate = this.attrs.has("data-stw-tristate");
+			const tristateAttr = tristate ? " data-stw-tristate" : "";
 			this.attrs.delete("type");
+			this.attrs.delete("data-stw-tristate");
 			let htmlAttrs = [...this.attrs.entries()].map(([key, value]) => value === true ? ` ${key}` : ` ${key}="${escapeAttribute(value ?? "")}"`).join("");
 			if ((this.options || mode === 3) && (tagName === "checkbox" || tagName === "radio")) {
 				const options = this.choiceItems(this.args, mode);
@@ -946,7 +949,7 @@ class ChoiceSymbol extends FormSymbol {
 					fragment += `<fieldset>${group ? `<legend>${escapeAttribute(group)}</legend>` : ""}`;
 					for (const option of groupedOptions) {
 						const checked = tagName === "checkbox" ? selected.includes(option.value) : option.value === raw;
-						fragment += `<label><input type="${tagName}" value="${escapeAttribute(option.value)}"${checked ? " checked" : ""}${this.attrs.has("disabled") || option.label.charAt(0) === "!" ? " disabled" : ""}> ${escapeAttribute(option.label)}</label>`;
+						fragment += `<label><input type="${tagName}" value="${escapeAttribute(option.value)}"${tagName === "checkbox" ? tristateAttr : ""}${checked ? " checked" : ""}${this.attrs.has("disabled") || option.label.charAt(0) === "!" ? " disabled" : ""}> ${escapeAttribute(option.label)}</label>`;
 					}
 					fragment += "</fieldset>";
 				}
@@ -968,7 +971,7 @@ class ChoiceSymbol extends FormSymbol {
 					const checked = mode === 1
 						? (raw.trim() !== "" && Number.isFinite(bits) && Boolean(bits & bit))
 						: selected.includes(this.args[i2]);
-					fragment += `<label><input type="checkbox" value="${escapeAttribute(optValue)}"${checked ? " checked" : ""}${this.attrs.has("disabled") || label.charAt(0) === "!" ? " disabled" : ""}> ${escapeAttribute(label)}</label>`;
+					fragment += `<label><input type="checkbox" value="${escapeAttribute(optValue)}"${tristateAttr}${checked ? " checked" : ""}${this.attrs.has("disabled") || label.charAt(0) === "!" ? " disabled" : ""}> ${escapeAttribute(label)}</label>`;
 				}
 				fragment += "</fieldset>";
 			} else if (tagName === "radio") {
@@ -1211,6 +1214,13 @@ function c(args, index, runtime) {
 	runtime.Index = index;
 	const symbol = new ConnectorChoiceSymbol(args, "checkbox", runtime);
 	symbol.attrs.set("type", "checkbox");
+	return symbol;
+}
+function C(args, index, runtime) {
+	runtime.Index = index;
+	const symbol = new ConnectorChoiceSymbol(args, "checkbox", runtime);
+	symbol.attrs.set("type", "checkbox");
+	symbol.attrs.set("data-stw-tristate", true);
 	return symbol;
 }
 function d(args, index, runtime) {

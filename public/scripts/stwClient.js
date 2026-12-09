@@ -153,7 +153,8 @@ function _stwControlChanged(control) {
 		return control.value !== initial;
 	}
 	if (control.type === "checkbox" || control.type === "radio") {
-		return Boolean(control.checked) !== Boolean(control.defaultChecked);
+		return Boolean(control.checked) !== Boolean(control.defaultChecked) ||
+			(control.hasAttribute?.("data-stw-tristate") && Boolean(control.indeterminate));
 	}
 	if (control.type === "file") {
 		return (control.files?.length ?? 0) > 0;
@@ -300,10 +301,10 @@ window.addEventListener("load", () => {
 });
 
 function setup() {
-	document.body.querySelectorAll("input[type=checkbox]").forEach(checkbox => {
+	document.body.querySelectorAll("input[type=checkbox][data-stw-tristate]").forEach(checkbox => {
 		if (checkbox.tristate) return;
-		checkbox.tristate = checkbox.checked ? 1 : 2;
-		checkbox.addEventListener("click", e => {
+		checkbox.tristate = checkbox.indeterminate ? 3 : checkbox.checked ? 1 : 2;
+		checkbox.addEventListener("click", () => {
 			checkbox.checked = [null, true, false][++checkbox.tristate % 3];
 			checkbox.indeterminate = checkbox.tristate % 3 == 0;
 		});

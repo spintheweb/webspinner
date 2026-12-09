@@ -14,7 +14,13 @@ import { envGet } from "./stwConfig.js";
 import { isProtectedWebbaselet, markWebbaseletPersisted, webbaseletKind } from "./stwWebbaselets.js";
 import { linkedRoot } from "./stwLinkedWebbaselets.js";
 import { WBOL } from "./stwWBOL.js";
+import { newId } from "./stwIds.js";
+import { STWFactory } from "./stwFactory.js";
 import { normalizeMetadata, normalizeSlug, serializeSTWElement, STWElement } from "../stwElements/stwElement.js";
+import { STWIndex } from "../stwElements/stwIndex.js";
+import { STWPortal } from "../stwElements/stwPortal.js";
+import { STWArea } from "../stwElements/stwArea.js";
+import { STWPage } from "../stwElements/stwPage.js";
 import { STWContent } from "../stwElements/stwContent.js";
 
 const localized = ["name", "slug", "metadata", "layout"];
@@ -247,4 +253,277 @@ function applyPersistentChanges(element, locale, changes, revision, { webbaseOnl
 	markWebbaseletPersisted(element, locale, changes);
 }
 
-export { applyPersistentChanges, AssistantConflictError, captureRevision, isWebbaseElement, validateChanges };
+function loadWebbaseDocument() {
+	const webbaseConfigured = envGet("WEBBASE") || "./.data/webbase.wbol";
+	if (envGet("PORTAL_URL")) {
+		throw new Error("The Webbase is downloaded on startup and cannot be saved persistently here");
+	}
+	if (/^https?:\/\//i.test(webbaseConfigured)) {
+		throw new Error("The Webbase is remote and cannot be saved persistently here");
+	}
+	const path = resolve(webbaseConfigured);
+	if (!existsSync(path)) {
+		throw new Error("The local webbase.wbol source file was not found");
+	}
+	const source = readFileSync(path, "utf8");
+	const document = new DOMParser({
+		errorHandler: {
+			warning: (message) => { throw new Error(message); },
+			error: (message) => { throw new Error(message); },
+			fatalError: (message) => { throw new Error(message); }
+		}
+	}).parseFromString(source, "application/xml");
+	return { path, source, document };
+}
+
+function captureWebbaseRevision() {
+	const { path, source } = loadWebbaseDocument();
+	return { path, sourceHash: hash(source) };
+}
+
+function validateCreates(portal, locale, creates) {
+	if (!Array.isArray(creates) || !creates.length || creates.length > 25) {
+		throw new TypeError("Invalid element creation proposal");
+	}
+	const refIdToPlan = new Map();
+	const plan = [];
+	const usedUuids = new Set(STWIndex.keys());
+	const allocateId = (prefix) => {
+		let candidate = newId(prefix);
+		while (usedUuids.has(candidate)) candidate = newId(prefix);
+		usedUuids.add(candidate);
+		return candidate;
+	};
+
+	for (const raw of creates) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("Invalid create item");
+		const { type, name, slug } = raw;
+		if (!["Area", "Page", "Content"].includes(type)) throw new TypeError(`Unsupported element type: ${type}`);
+		if (typeof name !== "string" || !name.trim() || name.length > 500) throw new TypeError("Each created element requires a valid name");
+		if (typeof slug !== "string" || !slug || slug !== normalizeSlug(slug)) {
+			throw new TypeError("Slug must contain only lowercase letters, digits, underscores, hyphens or periods");
+		}
+		const parentRefId = typeof raw.parentRefId === "string" ? raw.parentRefId.trim() : "";
+		const parentUuid = typeof raw.parentUuid === "string" ? raw.parentUuid.trim() : "";
+		let parentKind;
+		let resolvedParentUuid = parentUuid;
+		let parentElement = null;
+		if (parentRefId) {
+			const parentPlan = refIdToPlan.get(parentRefId);
+			if (!parentPlan) throw new TypeError(`Unknown parentRefId: ${parentRefId}`);
+			parentKind = parentPlan.type;
+			resolvedParentUuid = parentPlan.uuid;
+		} else if (parentUuid) {
+			parentElement = STWIndex.get(parentUuid);
+			if (!parentElement || !isWebbaseElement(parentElement) || isProtectedWebbaselet(parentElement)) {
+				throw new TypeError(`Parent element ${parentUuid} is not editable in webbase.wbol`);
+			}
+			parentKind = parentElement instanceof STWPortal ? "Portal"
+				: parentElement instanceof STWArea ? "Area"
+				: parentElement instanceof STWPage ? "Page"
+				: "Content";
+		} else {
+			throw new TypeError("Each created element requires parentUuid or parentRefId");
+		}
+		const allowedParents = type === "Content" ? ["Portal", "Area", "Page"] : ["Portal", "Area"];
+		if (!allowedParents.includes(parentKind)) {
+			throw new TypeError(`Cannot create ${type} under ${parentKind}`);
+		}
+
+		const prefix = type === "Area" ? "a" : type === "Page" ? "p" : "c";
+		const uuid = allocateId(prefix);
+		const refId = typeof raw.refId === "string" && raw.refId.trim() ? raw.refId.trim() : "";
+		if (refId && refIdToPlan.has(refId)) throw new TypeError(`Duplicate refId: ${refId}`);
+
+		const subtype = type === "Content" ? (typeof raw.subtype === "string" && raw.subtype.trim() ? raw.subtype.trim() : "Text") : type;
+		const Ctor = STWFactory[subtype];
+		if (!Ctor || (type === "Content" && !(Ctor.prototype instanceof STWContent))) {
+			throw new TypeError(`Unknown content subtype: ${subtype}`);
+		}
+
+		const metadata = typeof raw.metadata === "string" && raw.metadata.trim()
+			? normalizeMetadata(JSON.stringify({ ...JSON.parse(normalizeMetadata(raw.metadata)), modified: new Date().toISOString() }))
+			: "";
+
+		const resolveRef = (val) => {
+			if (typeof val !== "string") return "";
+			const trimmed = val.trim();
+			return refIdToPlan.has(trimmed) ? refIdToPlan.get(trimmed).uuid : trimmed;
+		};
+
+		const definition = {
+			uuid,
+			origin: portal.uuid,
+			type,
+			...(type === "Content" ? { subtype } : {}),
+			name: { [locale]: name },
+			slug: { [locale]: slug },
+			...(metadata ? { metadata: { [locale]: metadata } } : {})
+		};
+		if (type === "Content") {
+			if (typeof raw.section === "string") definition.section = raw.section;
+			if (typeof raw.sequence === "string") definition.sequence = raw.sequence;
+			if (typeof raw.cssClass === "string" && raw.cssClass) definition.class = raw.cssClass;
+			if (typeof raw.connector === "string" && raw.connector) definition.connector = raw.connector;
+			if (typeof raw.params === "string" && raw.params) definition.params = raw.params;
+			if (typeof raw.query === "string" && raw.query) definition.query = raw.query;
+			if (typeof raw.layout === "string" && raw.layout) definition.layout = { [locale]: raw.layout };
+			if (typeof raw.ref === "string" && raw.ref) definition.ref = resolveRef(raw.ref);
+			if (Array.isArray(raw.options) && raw.options.length) {
+				definition.options = raw.options.map((opt) => ({
+					name: { [locale]: String(opt.name || "") },
+					...(opt.ref ? { ref: resolveRef(opt.ref) } : {}),
+					...(opt.parameters ? { parameters: String(opt.parameters) } : {})
+				}));
+			}
+		}
+
+		// Instantiate shadow to validate WBLL layout and element constraints before touching disk.
+		const previousIds = new Set(STWIndex.keys());
+		let shadow;
+		try {
+			shadow = new Ctor(definition);
+		} finally {
+			for (const id of STWIndex.keys()) {
+				if (!previousIds.has(id)) STWIndex.delete(id);
+			}
+		}
+
+		const itemPlan = {
+			uuid,
+			refId,
+			parentUuid: resolvedParentUuid,
+			parentRefId,
+			type,
+			subtype,
+			definition,
+			shadow
+		};
+		if (refId) refIdToPlan.set(refId, itemPlan);
+		plan.push(itemPlan);
+	}
+	return plan;
+}
+
+function buildWbolElementNode(document, ns, itemPlan, locale) {
+	const { type, subtype, definition } = itemPlan;
+	const tag = type.toLowerCase();
+	const node = document.createElementNS(ns, tag);
+	node.setAttribute("uuid", definition.uuid);
+	node.setAttribute("origin", definition.origin);
+	if (type === "Content") {
+		node.setAttribute("type", subtype.toLowerCase());
+		if (definition.section !== undefined) node.setAttribute("section", definition.section);
+		if (definition.sequence !== undefined && definition.sequence !== "") node.setAttribute("sequence", definition.sequence);
+		if (definition.class) node.setAttribute("class", definition.class);
+		if (definition.ref) node.setAttribute("ref", definition.ref);
+	}
+	const nameEl = document.createElementNS(ns, "name");
+	const nameText = document.createElementNS(ns, "text");
+	nameText.setAttribute("xml:lang", locale);
+	nameText.setAttribute("slug", definition.slug[locale]);
+	nameText.textContent = definition.name[locale];
+	nameEl.appendChild(nameText);
+	node.appendChild(nameEl);
+
+	if (type === "Content") {
+		if (definition.connector || definition.query || definition.params) {
+			const queryEl = document.createElementNS(ns, "query");
+			if (definition.connector) queryEl.setAttribute("connector", definition.connector);
+			if (definition.params) queryEl.setAttribute("parameters", definition.params);
+			if (definition.query) queryEl.appendChild(document.createTextNode(definition.query));
+			node.appendChild(queryEl);
+		}
+		if (definition.layout?.[locale]) {
+			const layoutEl = document.createElementNS(ns, "layout");
+			const layoutText = document.createElementNS(ns, "text");
+			layoutText.setAttribute("xml:lang", locale);
+			layoutText.appendChild(document.createTextNode(definition.layout[locale]));
+			layoutEl.appendChild(layoutText);
+			node.appendChild(layoutEl);
+		}
+		if (Array.isArray(definition.options) && definition.options.length) {
+			const optionsEl = document.createElementNS(ns, "options");
+			for (const opt of definition.options) {
+				const optEl = document.createElementNS(ns, "option");
+				if (opt.ref) optEl.setAttribute("ref", opt.ref);
+				if (opt.parameters) optEl.setAttribute("parameters", opt.parameters);
+				const optText = document.createElementNS(ns, "text");
+				optText.setAttribute("xml:lang", locale);
+				optText.textContent = opt.name[locale] || "";
+				optEl.appendChild(optText);
+				optionsEl.appendChild(optEl);
+			}
+			node.appendChild(optionsEl);
+		}
+	}
+	if (definition.metadata?.[locale]) {
+		const metaEl = document.createElementNS(ns, "metadata");
+		const metaText = document.createElementNS(ns, "text");
+		metaText.setAttribute("xml:lang", locale);
+		metaText.textContent = definition.metadata[locale];
+		metaEl.appendChild(metaText);
+		node.appendChild(metaEl);
+	}
+	return node;
+}
+
+function applyPersistentCreates(portal, locale, creates, revision) {
+	const plan = validateCreates(portal, locale, creates);
+	const { path, source, document } = loadWebbaseDocument();
+	if (path !== revision.path || hash(source) !== revision.sourceHash) {
+		throw new AssistantConflictError("The WBOL source changed since the proposal; request a new proposal");
+	}
+	const ns = document.documentElement.namespaceURI;
+	const createdDomNodes = new Map();
+	for (const item of plan) {
+		let parentNode = createdDomNodes.get(item.parentUuid);
+		if (!parentNode) {
+			const matches = [];
+			locate(document.documentElement, item.parentUuid, matches);
+			if (matches.length !== 1) throw new Error(`Parent element ${item.parentUuid} not found in webbase.wbol`);
+			parentNode = matches[0];
+		}
+		const childrenContainer = childOrCreate(document, parentNode, "children");
+		const newNode = buildWbolElementNode(document, ns, item, locale);
+		childrenContainer.appendChild(newNode);
+		createdDomNodes.set(item.uuid, newNode);
+	}
+	const xml = new XMLSerializer().serializeToString(document);
+	const parsed = WBOL(xml);
+	for (const item of plan) {
+		if (!findDefinition(parsed, item.uuid)) {
+			throw new Error(`WBOL source did not round-trip created element ${item.uuid}`);
+		}
+	}
+	const temporary = join(dirname(path), `.stw-assistant-${randomUUID()}.tmp`);
+	try {
+		writeFileSync(temporary, xml, { flag: "wx", mode: statSync(path).mode });
+		if (hash(readFileSync(path, "utf8")) !== revision.sourceHash) {
+			throw new AssistantConflictError("WBOL source changed while saving");
+		}
+		renameSync(temporary, path);
+	} finally {
+		if (existsSync(temporary)) unlinkSync(temporary);
+	}
+	// Mount live elements into portal tree and STWIndex.
+	for (const item of plan) {
+		const parent = STWIndex.get(item.parentUuid);
+		if (!parent) throw new Error(`Parent element ${item.parentUuid} is no longer mounted`);
+		item.shadow.parent = parent;
+		parent.children.push(item.shadow);
+		STWIndex.set(item.uuid, item.shadow);
+	}
+	return plan.map((item) => item.shadow);
+}
+
+export {
+	applyPersistentChanges,
+	applyPersistentCreates,
+	AssistantConflictError,
+	captureRevision,
+	captureWebbaseRevision,
+	isWebbaseElement,
+	validateChanges,
+	validateCreates
+};

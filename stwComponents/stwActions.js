@@ -165,7 +165,7 @@ class STWActionRouter {
 		}
 		try {
 			const batch = operation === "update" ? submittedRows(formData) : null;
-			const supportsCrud = await STWConnectors.supportsCrud(connector);
+			const supportsCrud = await STWConnectors.supportsCrud(connector, ctx.session);
 			let key;
 			if (supportsCrud) {
 				key = content?.key;

@@ -54,7 +54,7 @@ class STWPortal extends STWElement {
 		for (const role of this.visibility.keys()) this.visibility.set(role, role === "root");
 		this.visibility.set("root", true);
 		this.langs = portal.langs || ["en"];
-		this.connectors = new Map(Object.entries(portal.connectors || { name: "STW", value: "" }));
+		this.connectors = new Map(Object.entries(portal.connectors || {}));
 		this.mainpage = portal.mainpage;
 		this.version = portal.version || `v1.0.0 ${(new Date()).toISOString()}`;
 		STWIndex.set(this.uuid, this);

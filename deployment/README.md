@@ -20,7 +20,7 @@ docker run --rm \
 
 Notes:
 - Images are tagged locally as `ghcr.io/spintheweb/webspinner:latest` by default but are not pushed anywhere unless you explicitly use `--push`.
-- Open `http://localhost:8080` and sign in as `root` with the example password `password` to use `/stwc/configuration`.
+- Open `http://localhost:8080` and sign in as `root` with the example password `password` to use `/stwc/admin/configuration`.
 - A new empty volume receives the example webbase, connector configuration, users and Docker settings. Existing volume files are not replaced.
 - Docker settings are stored in `/app/.data/.env.docker` and survive container recreation. Changes require a restart; explicitly supplied environment variables take precedence.
 - The example users have a publicly known password. Change or remove them before exposing the service, and disable root access when it is no longer needed. Loopback port binding does not restrict access from other Docker containers.

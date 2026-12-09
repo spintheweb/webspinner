@@ -5,20 +5,87 @@
  * @license Apache-2.0
  */
 import { createHash } from "node:crypto";
-import { readFile, realpath, writeFile } from "node:fs/promises";
-import { extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { secureResponse } from "./stwResponse.js";
 
 const editableExtensions = new Set([".css", ".js", ".html", ".htm", ".txt"]);
+const imageExtensions = new Set([".avif", ".bmp", ".gif", ".ico", ".jpeg", ".jpg", ".png", ".svg", ".tif", ".tiff", ".webp"]);
 const maxBodySize = 2 * 1024 * 1024;
 const pendingWrites = new Map();
 const revision = contents => createHash("sha256").update(contents).digest("hex");
+const escapeHtml = value => String(value)
+	.replaceAll("&", "&amp;")
+	.replaceAll("<", "&lt;")
+	.replaceAll(">", "&gt;")
+	.replaceAll('"', "&quot;")
+	.replaceAll("'", "&#39;");
 
 function json(body, status = 200, headers = {}) {
 	return secureResponse(JSON.stringify(body), {
 		status,
 		headers: { "Content-Type": "application/json", ...headers }
 	});
+}
+
+function isWithinRoot(root, target) {
+	const rel = relative(root, target);
+	return rel === "" || (!isAbsolute(rel) && !rel.startsWith(`..${sep}`) && rel !== "..");
+}
+
+async function buildStudioFileTree(rootDir = resolve("public")) {
+	const root = await realpath(rootDir);
+	const visited = new Set([root]);
+	const walk = async (name, location, directory) => {
+		const extension = extname(name).toLowerCase();
+		const kind = directory ? "folder" : imageExtensions.has(extension) ? "image"
+			: editableExtensions.has(extension) ? "text" : "other";
+		const openable = kind === "image" || kind === "text";
+		let children = [];
+		if (directory) {
+			const entries = (await readdir(location, { withFileTypes: true }))
+				.filter(entry => !entry.name.startsWith("."))
+				.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
+			for (const entry of entries) {
+				const childPath = join(location, entry.name);
+				let childReal;
+				try {
+					childReal = await realpath(childPath);
+				} catch {
+					continue;
+				}
+				if (!isWithinRoot(root, childReal)) continue;
+				const relParts = relative(root, childReal).split(sep);
+				if (relParts.some(part => !part || part.startsWith("."))) continue;
+				const isDir = entry.isDirectory();
+				if (isDir) {
+					if (visited.has(childReal)) continue;
+					visited.add(childReal);
+				}
+				children.push(await walk(entry.name, childPath, isDir));
+			}
+		}
+		return {
+			icon: `<i class="fa-light fa-fw fa-${directory ? "folder" : kind === "image" ? "file-image" : "file"}" aria-hidden="true"></i>`,
+			name: escapeHtml(name),
+			kind,
+			file: openable ? encodeURIComponent(relative(root, await realpath(location)).split(sep).join("/")) : "",
+			role: openable ? "button" : "",
+			children
+		};
+	};
+	return await walk("public", root, true);
+}
+
+async function handleStudioFileTree(request, session) {
+	if (!session?.roles?.includes("developer")) return json({ error: "Forbidden" }, 403);
+	if (request.method !== "GET") return json({ error: "Method not allowed" }, 405, { Allow: "GET" });
+	try {
+		return json(await buildStudioFileTree(), 200, { "Cache-Control": "private, no-store" });
+	} catch (error) {
+		console.error("Studio file tree failed:", error);
+		return json({ error: "File tree operation failed" }, 500);
+	}
 }
 
 async function handleStudioFiles(request, session) {
@@ -75,4 +142,4 @@ async function handleStudioFiles(request, session) {
 	}
 }
 
-export { handleStudioFiles };
+export { buildStudioFileTree, handleStudioFiles, handleStudioFileTree };

@@ -11,10 +11,18 @@ import { envGet, readBooleanSetting } from "./stwConfig.js";
 import { handleWbolApi } from "./stwWBOLApi.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { STWContent } from "../stwElements/stwContent.js";
-import { applyPersistentChanges, captureRevision, isWebbaseElement, validateChanges } from "./stwAssistantPersistence.js";
+import {
+	applyPersistentChanges,
+	applyPersistentCreates,
+	captureRevision,
+	captureWebbaseRevision,
+	isWebbaseElement,
+	validateChanges,
+	validateCreates
+} from "./stwAssistantPersistence.js";
 import { canDevelopElement } from "./stwWebbaselets.js";
 import { broadcastStudioTreeChange } from "./stwStudioEvents.js";
-import { collectConnectorSchemas } from "./stwConnectorSchema.js";
+import { collectConnectorSchemas, searchConnectorSchemas } from "./stwConnectorSchema.js";
 import { collectPeerBlueprints, fetchPeerBlueprint, listPeers, readPeers } from "./stwAgentPeers.js";
 import { localizedValue } from "./stwLocalization.js";
 import { secureResponse } from "./stwResponse.js";
@@ -25,6 +33,51 @@ const schemaKey = "stwAssistantSchemas";
 const peerBlueprintsKey = "stwAssistantPeerBlueprints";
 const SCHEMA_TTL_MS = 5 * 60 * 1000;
 const MAX_CHAT_PAYLOAD_BYTES = 48000;
+const DEFAULT_CLOUD_PAYLOAD_BYTES = 512000;
+
+function assistantProviderConfig() {
+	const explicit = (envGet("STW_ASSISTANT_PROVIDER") || "").trim().toLowerCase();
+	const provider = explicit || (envGet("GEMINI_API_KEY") ? "gemini" : "ollama");
+	const model = (envGet("STW_ASSISTANT_MODEL") || "").trim()
+		|| (provider === "gemini" ? "gemini-4-hydrogen" : "qwen2.5-coder:7b");
+	return { provider, model };
+}
+
+function configuredMaxChatBytes(provider) {
+	const raw = Number(envGet("STW_ASSISTANT_MAX_BYTES"));
+	if (Number.isFinite(raw) && raw >= 8192) return Math.floor(raw);
+	return provider === "gemini" ? DEFAULT_CLOUD_PAYLOAD_BYTES : MAX_CHAT_PAYLOAD_BYTES;
+}
+
+function parsePrivacyScore(metadataText) {
+	if (typeof metadataText !== "string" || !metadataText.trim()) return 0;
+	try {
+		const parsed = JSON.parse(metadataText);
+		const value = Number(parsed?.privacy);
+		return Number.isFinite(value) ? value : 0;
+	} catch {
+		return 0;
+	}
+}
+
+function redactForCloudPrivacy(webbase, element, maxPrivacy) {
+	if (!Number.isFinite(maxPrivacy)) return { webbase, element };
+	const redactItem = (item) => {
+		if (!item || parsePrivacyScore(item.metadata) <= maxPrivacy) return item;
+		const copy = { ...item, redactedByPrivacy: true };
+		delete copy.query;
+		delete copy.layout;
+		delete copy.metadata;
+		delete copy.params;
+		return copy;
+	};
+	return {
+		element: redactItem(element),
+		webbase: webbase
+			? { ...webbase, elements: (webbase.elements || []).map(redactItem) }
+			: webbase
+	};
+}
 
 function truncateText(value, maxChars) {
 	if (typeof value !== "string" || value.length <= maxChars) return value;
@@ -50,7 +103,8 @@ function compactWebbaseForModel(webbase, selectedUuid, { includeCode = true, cod
 				...(item.sequence ? { sequence: item.sequence } : {}),
 				...(item.cssClass ? { cssClass: item.cssClass } : {}),
 				...(item.connector ? { connector: item.connector } : {}),
-				...(item.params ? { params: item.params } : {})
+				...(item.params ? { params: item.params } : {}),
+				...(item.redactedByPrivacy ? { redactedByPrivacy: true } : {})
 			};
 			if (includeCode && item.uuid !== selectedUuid) {
 				if (metaLimit > 0 && item.metadata) compact.metadata = truncateText(item.metadata, metaLimit);
@@ -72,6 +126,7 @@ function compactWebbaseForModel(webbase, selectedUuid, { includeCode = true, cod
 function formatTableSchema(table, maxCols) {
 	const entry = { name: table.name };
 	if (table.kind === "view") entry.kind = "view";
+	if (table.comment) entry.comment = truncateText(table.comment, 120);
 	const cols = Array.isArray(table.columns) ? table.columns : [];
 	if (cols.length && maxCols > 0) {
 		const shown = cols.slice(0, maxCols).map((col) => {
@@ -82,6 +137,9 @@ function formatTableSchema(table, maxCols) {
 		});
 		if (cols.length > maxCols) shown.push(`+${cols.length - maxCols} cols`);
 		entry.columns = shown.join(", ");
+	}
+	if (Array.isArray(table.foreignKeys) && table.foreignKeys.length && maxCols > 0) {
+		entry.foreignKeys = table.foreignKeys.slice(0, 20).map((fk) => `${fk.column}->${fk.refTable}.${fk.refColumn}`);
 	}
 	return entry;
 }
@@ -176,38 +234,61 @@ function compactPeersForModel(peers, { includeLayout = true, layoutLimit = 300, 
 	});
 }
 
-function buildChatPayload({ messages, element, webbase, connectors, peers }, maxBytes = MAX_CHAT_PAYLOAD_BYTES) {
+function buildChatPayload({ messages, element, webbase, connectors, peers, schemaCatalog }, maxBytes = MAX_CHAT_PAYLOAD_BYTES) {
 	const selectedUuid = element?.uuid || "";
 	const referencedIds = new Set((webbase?.elements || []).map((item) => item.connector).filter(Boolean));
 	if (element?.connector) referencedIds.add(element.connector);
 
-	const stages = [
-		{
-			webbase: { includeCode: true, codeLimit: 400, metaLimit: 200 },
-			conn: { refMaxTables: 60, refMaxCols: 40, otherMaxTables: 30, otherMaxCols: 20 },
-			peers: { includeLayout: true, layoutLimit: 300, metaLimit: 200, maxContents: 12 }
-		},
-		{
-			webbase: { includeCode: true, codeLimit: 240, metaLimit: 120 },
-			conn: { refMaxTables: 40, refMaxCols: 20, otherMaxTables: 20, otherMaxCols: 8 },
-			peers: { includeLayout: true, layoutLimit: 180, metaLimit: 100, maxContents: 6 }
-		},
-		{
-			webbase: { includeCode: true, codeLimit: 160, metaLimit: 0 },
-			conn: { refMaxTables: 30, refMaxCols: 10, otherMaxTables: 15, otherMaxCols: 0 },
-			peers: { includeLayout: false, metaLimit: 80, maxContents: 4 }
-		},
-		{
-			webbase: { includeCode: false },
-			conn: { refMaxTables: 30, refMaxCols: 6, otherMaxTables: 15, otherMaxCols: 0 },
-			peers: { includeLayout: false, metaLimit: 0, maxContents: 0 }
-		},
-		{
-			webbase: { includeCode: false },
-			conn: { refMaxTables: 20, refMaxCols: 0, otherMaxTables: 10, otherMaxCols: 0 },
-			peers: null
-		}
-	];
+	const stages = maxBytes > MAX_CHAT_PAYLOAD_BYTES
+		? [
+			{
+				webbase: { includeCode: true, codeLimit: 2000, metaLimit: 600 },
+				conn: { refMaxTables: 120, refMaxCols: 60, otherMaxTables: 60, otherMaxCols: 30 },
+				peers: { includeLayout: true, layoutLimit: 600, metaLimit: 400, maxContents: 25 }
+			},
+			{
+				webbase: { includeCode: true, codeLimit: 800, metaLimit: 300 },
+				conn: { refMaxTables: 80, refMaxCols: 40, otherMaxTables: 40, otherMaxCols: 20 },
+				peers: { includeLayout: true, layoutLimit: 300, metaLimit: 200, maxContents: 12 }
+			},
+			{
+				webbase: { includeCode: true, codeLimit: 400, metaLimit: 200 },
+				conn: { refMaxTables: 60, refMaxCols: 40, otherMaxTables: 30, otherMaxCols: 20 },
+				peers: { includeLayout: true, layoutLimit: 300, metaLimit: 200, maxContents: 12 }
+			},
+			{
+				webbase: { includeCode: false },
+				conn: { refMaxTables: 30, refMaxCols: 6, otherMaxTables: 15, otherMaxCols: 0 },
+				peers: null
+			}
+		]
+		: [
+			{
+				webbase: { includeCode: true, codeLimit: 400, metaLimit: 200 },
+				conn: { refMaxTables: 60, refMaxCols: 40, otherMaxTables: 30, otherMaxCols: 20 },
+				peers: { includeLayout: true, layoutLimit: 300, metaLimit: 200, maxContents: 12 }
+			},
+			{
+				webbase: { includeCode: true, codeLimit: 240, metaLimit: 120 },
+				conn: { refMaxTables: 40, refMaxCols: 20, otherMaxTables: 20, otherMaxCols: 8 },
+				peers: { includeLayout: true, layoutLimit: 180, metaLimit: 100, maxContents: 6 }
+			},
+			{
+				webbase: { includeCode: true, codeLimit: 160, metaLimit: 0 },
+				conn: { refMaxTables: 30, refMaxCols: 10, otherMaxTables: 15, otherMaxCols: 0 },
+				peers: { includeLayout: false, metaLimit: 80, maxContents: 4 }
+			},
+			{
+				webbase: { includeCode: false },
+				conn: { refMaxTables: 30, refMaxCols: 6, otherMaxTables: 15, otherMaxCols: 0 },
+				peers: { includeLayout: false, metaLimit: 0, maxContents: 0 }
+			},
+			{
+				webbase: { includeCode: false },
+				conn: { refMaxTables: 20, refMaxCols: 0, otherMaxTables: 10, otherMaxCols: 0 },
+				peers: null
+			}
+		];
 
 	let payload;
 	let serialized = "";
@@ -218,8 +299,15 @@ function buildChatPayload({ messages, element, webbase, connectors, peers }, max
 			element,
 			webbase: compactWebbaseForModel(webbase, selectedUuid, stage.webbase),
 			connectors: compactConnectorsForModel(connectors, referencedIds, stage.conn),
-			...(compactedPeers ? { peers: compactedPeers } : {})
+			...(compactedPeers ? { peers: compactedPeers } : {}),
+			...(Array.isArray(schemaCatalog) && schemaCatalog.length ? { schemaCatalog } : {})
 		};
+		serialized = JSON.stringify(payload);
+		if (Buffer.byteLength(serialized, "utf8") <= maxBytes) return serialized;
+	}
+
+	if (payload?.schemaCatalog) {
+		delete payload.schemaCatalog;
 		serialized = JSON.stringify(payload);
 		if (Buffer.byteLength(serialized, "utf8") <= maxBytes) return serialized;
 	}
@@ -353,19 +441,34 @@ async function getConnectorSchemas(session, { refresh = false, webbase = null, c
 
 function formatProposal(proposal, session) {
 	if (!proposal || Date.now() > proposal.expires) return null;
-	const element = STWIndex.get(proposal.uuid);
-	return {
+	const element = proposal.uuid ? STWIndex.get(proposal.uuid) : null;
+	const formatted = {
 		id: proposal.id,
-		uuid: proposal.uuid,
-		elementName: proposal.elementName || (element ? elementDisplayName(element, session) : proposal.uuid),
+		uuid: proposal.uuid || "",
+		elementName: proposal.elementName || (element ? elementDisplayName(element, session) : proposal.uuid || ""),
 		elementType: proposal.elementType || (element ? (element instanceof STWContent ? element.type : element.type) : ""),
 		locale: proposal.locale,
-		changes: Object.entries(proposal.changes).map(([field, proposed]) => ({
+		changes: Object.entries(proposal.changes || {}).map(([field, proposed]) => ({
 			field,
 			current: String(proposal.current?.[field] ?? ""),
 			proposed: String(proposed)
 		}))
 	};
+	if (Array.isArray(proposal.creates) && proposal.creates.length) {
+		formatted.creates = proposal.creates.map((item) => ({
+			type: item.type,
+			subtype: item.subtype || (item.type === "Content" ? "Text" : item.type),
+			name: item.name,
+			slug: item.slug,
+			parentUuid: item.parentUuid || "",
+			parentRefId: item.parentRefId || "",
+			...(item.refId ? { refId: item.refId } : {}),
+			...(item.section !== undefined ? { section: item.section } : {}),
+			...(item.connector ? { connector: item.connector } : {}),
+			...(Array.isArray(item.options) && item.options.length ? { optionsCount: item.options.length } : {})
+		}));
+	}
+	return formatted;
 }
 
 async function sendFeedback(proposal, outcome, fetchImpl) {
@@ -408,6 +511,14 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 	const port = Number(envGet("STW_ASSISTANT_PORT") || 11435);
 	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid assistant port");
 
+	const { provider } = assistantProviderConfig();
+	if (provider === "gemini") {
+		const cloudFlag = (envGet("STW_ASSISTANT_CLOUD_OK") || "").trim().toLowerCase();
+		if (cloudFlag === "false" || cloudFlag === "0" || cloudFlag === "no") {
+			throw new Error("Cloud AI assistant is disabled; set STW_ASSISTANT_CLOUD_OK=true or use STW_ASSISTANT_PROVIDER=ollama");
+		}
+	}
+
 	const state = history(session);
 	state.consent = true;
 	let context = null;
@@ -416,8 +527,13 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 		({ element, context } = await readElementContext(session, uuid));
 	}
 
-	const webbase = collectWebbaseContext(session);
-	const connectors = await getConnectorSchemas(session, { webbase, collectSchemas });
+	const rawWebbase = collectWebbaseContext(session);
+	const maxPrivacyRaw = envGet("STW_ASSISTANT_MAX_CLOUD_PRIVACY");
+	const maxPrivacy = provider === "gemini" && maxPrivacyRaw !== undefined && String(maxPrivacyRaw).trim() !== ""
+		? Number(maxPrivacyRaw)
+		: NaN;
+	const { webbase, element: safeContext } = redactForCloudPrivacy(rawWebbase, context, maxPrivacy);
+	const connectors = await getConnectorSchemas(session, { webbase: rawWebbase, collectSchemas });
 	const peerIds = Array.isArray(fields.peerIds)
 		? fields.peerIds.filter((id) => typeof id === "string" && id.trim())
 		: undefined;
@@ -433,16 +549,18 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 
 	const modelHistory = state.messages.map(({ role, content }) => ({ role, content }));
 	const pending = [...modelHistory, { role: "user", content: message }].slice(-19);
+	const maxBytes = configuredMaxChatBytes(provider);
 	const response = await fetchImpl(`http://127.0.0.1:${port}/chat`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
 		body: buildChatPayload({
 			messages: pending,
-			element: context,
+			element: safeContext,
 			webbase,
 			connectors,
-			peers
-		}),
+			peers,
+			...(provider === "gemini" ? { schemaCatalog: connectors } : {})
+		}, maxBytes),
 		signal: AbortSignal.timeout(185000)
 	});
 	if (!response.ok) throw new Error(`Assistant service error: ${(await response.text()).slice(0, 1000)}`);
@@ -450,41 +568,61 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 	if (!result || typeof result.answer !== "string" || !result.changes || typeof result.changes !== "object" || Array.isArray(result.changes)) {
 		throw new Error("Assistant service returned an invalid response");
 	}
+	if (result.creates !== undefined && !Array.isArray(result.creates)) {
+		throw new Error("Assistant service returned invalid creates");
+	}
 	let answer = result.answer;
 	let proposal = null;
-	if (Object.keys(result.changes).length) {
-		const targetId = (typeof result.targetUuid === "string" && result.targetUuid.trim()) || uuid;
-		let targetElement = element;
-		let targetContext = context;
-		if (targetId && (!targetElement || targetElement.uuid !== targetId)) {
-			({ element: targetElement, context: targetContext } = await readElementContext(session, targetId));
+	const hasChanges = Object.keys(result.changes).length > 0;
+	const hasCreates = Array.isArray(result.creates) && result.creates.length > 0;
+	const locale = session.placeholders.get("@@stwlanguage");
+	if (hasChanges || hasCreates) {
+		let targetElement = null;
+		let targetContext = null;
+		let revision = null;
+		let webbaseRevision = null;
+		let sourceError = "";
+		if (hasChanges) {
+			const targetId = (typeof result.targetUuid === "string" && result.targetUuid.trim()) || uuid;
+			targetElement = element;
+			targetContext = context;
+			if (targetId && (!targetElement || targetElement.uuid !== targetId)) {
+				({ element: targetElement, context: targetContext } = await readElementContext(session, targetId));
+			}
+			if (!targetElement) throw new TypeError("Proposal requires an element");
+			validateChanges(targetElement, locale, result.changes);
+			try {
+				revision = captureRevision(targetElement, { webbaseOnly: true });
+			} catch (error) {
+				sourceError = error.message;
+			}
 		}
-		if (!targetElement) throw new TypeError("Proposal requires an element");
-		const locale = session.placeholders.get("@@stwlanguage");
-		validateChanges(targetElement, locale, result.changes);
-		let revision;
-		let sourceError;
-		try {
-			revision = captureRevision(targetElement, { webbaseOnly: true });
-		} catch (error) {
-			sourceError = error.message;
+		if (hasCreates) {
+			validateCreates(session.portal, locale, result.creates);
+			try {
+				webbaseRevision = captureWebbaseRevision();
+			} catch (error) {
+				sourceError = sourceError || error.message;
+			}
 		}
-		if (revision) {
+		if ((!hasChanges || revision) && (!hasCreates || webbaseRevision)) {
 			proposal = {
 				id: randomUUID(),
 				proposalId: typeof result.proposalId === "string" ? result.proposalId : "",
-				uuid: targetElement.uuid,
-				elementName: elementDisplayName(targetElement, session),
-				elementType: targetElement instanceof STWContent ? targetElement.type : targetElement.type,
+				uuid: targetElement?.uuid || "",
+				elementName: targetElement ? elementDisplayName(targetElement, session) : "",
+				elementType: targetElement ? targetElement.type : "",
 				locale,
-				changes: result.changes,
+				changes: hasChanges ? result.changes : {},
 				current: targetContext,
 				revision,
+				creates: hasCreates ? result.creates : [],
+				webbaseRevision,
 				expires: Date.now() + 600000
 			};
 			session.states.set(proposalKey, proposal);
 		} else {
-			answer += `\n(Cannot save this element: ${sourceError})`;
+			answer += `\n(Cannot save this proposal: ${sourceError})`;
 		}
 	}
 	state.uuid = uuid;
@@ -497,14 +635,25 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 async function apply(session, fetchImpl) {
 	const proposal = session.states.get(proposalKey);
 	if (!proposal || Date.now() > proposal.expires) throw new Error("Proposal expired or not found");
-	const element = webbaseElement(session, proposal.uuid);
 	if (session.placeholders.get("@@stwlanguage") !== proposal.locale) throw new Error("Language changed; request a new proposal");
 	if (!session.portal.langs.includes(proposal.locale)) throw new Error("Language is no longer available");
-	applyPersistentChanges(element, proposal.locale, proposal.changes, proposal.revision, { webbaseOnly: true });
+	const hasChanges = proposal.changes && Object.keys(proposal.changes).length > 0;
+	const hasCreates = Array.isArray(proposal.creates) && proposal.creates.length > 0;
+	const summaryParts = [];
+	if (hasChanges) {
+		const element = webbaseElement(session, proposal.uuid);
+		applyPersistentChanges(element, proposal.locale, proposal.changes, proposal.revision, { webbaseOnly: true });
+		summaryParts.push(`Applied changes to ${proposal.elementName || proposal.uuid}`);
+	}
+	if (hasCreates) {
+		const createRevision = hasChanges ? captureWebbaseRevision() : proposal.webbaseRevision;
+		const created = applyPersistentCreates(session.portal, proposal.locale, proposal.creates, createRevision);
+		summaryParts.push(`Created ${created.length} element${created.length === 1 ? "" : "s"}`);
+	}
 	broadcastStudioTreeChange();
 	await sendFeedback(proposal, "accepted", fetchImpl);
 	session.states.delete(proposalKey);
-	const message = `Applied changes to ${proposal.elementName || proposal.uuid} and saved to webbase.wbol.`;
+	const message = `${summaryParts.join(" and ")} and saved to webbase.wbol.`;
 	history(session).messages.push({ role: "assistant", content: message, status: "applied" });
 }
 
@@ -626,8 +775,11 @@ async function handleAssistantApi(request, session, { fetchImpl = fetch, collect
 		const webbase = collectWebbaseContext(session);
 		const connectors = await getConnectorSchemas(session, { webbase, collectSchemas });
 		const peers = await listPeers();
+		const { provider, model } = assistantProviderConfig();
 		return jsonResponse({
 			enabled: true,
+			provider,
+			model,
 			locale: webbase.locale,
 			consent: Boolean(state.consent),
 			selectedUuid: state.uuid || "",
@@ -647,6 +799,16 @@ async function handleAssistantApi(request, session, { fetchImpl = fetch, collect
 		const connectors = await getConnectorSchemas(session, { refresh, webbase, collectSchemas });
 		const peers = await listPeers();
 		return jsonResponse({ connectors, scope: summarizeScope(webbase, connectors, peers) });
+	}
+
+	if (request.method === "GET" && sub === "schema-search") {
+		const refresh = url.searchParams.get("refresh") === "true";
+		const connector = (url.searchParams.get("connector") || "").trim();
+		const query = (url.searchParams.get("q") || "").trim();
+		const limit = Number(url.searchParams.get("limit") || 25);
+		const webbase = collectWebbaseContext(session);
+		const connectors = await getConnectorSchemas(session, { refresh, webbase, collectSchemas });
+		return jsonResponse(searchConnectorSchemas(connectors, { connector, query, limit }));
 	}
 
 	if (request.method === "GET" && sub === "peers") {

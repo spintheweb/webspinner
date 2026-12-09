@@ -557,11 +557,85 @@ class STWConnectors {
 	static async command(session, content) {
 		return await this.execute(session, content, { throwOnError: true });
 	}
-	static async executeBoundCommand(connector, query, values = []) {
+	static resolveConnectorId(connector, session) {
+		if (!connector || reservedConnectorIds.has(connector)) return connector;
+		if (this.connectors.has(connector) || this.connectorConfigs.has(connector)) return connector;
+		const portal = session?.portal;
+		const mapped = portal?.connectors instanceof Map ? portal.connectors.get(connector) : undefined;
+		if (typeof mapped === "string" && mapped.trim()) return mapped.trim();
+		return connector;
+	}
+	static async listSqlConnectors() {
+		await this.initialize();
+		const result = [];
+		for (const [id, cfg] of this.connectorConfigs.entries()) {
+			if (!SQL_CONNECTOR_TYPES.has(cfg.type)) continue;
+			const live = this.connectors.get(id);
+			const error = this.#connectorErrors.get(id);
+			result.push({
+				id,
+				name: cfg.name || id,
+				type: cfg.type,
+				connected: Boolean(live && SQL_CONNECTOR_TYPES.has(live.type)),
+				...(error ? { error: error instanceof Error ? error.message : String(error) } : {})
+			});
+		}
+		return result;
+	}
+	static async listTables(connector, session) {
+		await this.initialize();
+		const resolved = this.resolveConnectorId(connector, session);
+		const connection = requireSqlConnection(resolved, this.connectors.get(resolved));
+		let query;
+		if (connection.type === "postgres") {
+			query = "SELECT tablename AS table_name FROM pg_catalog.pg_tables WHERE schemaname = current_schema()";
+		} else if (connection.type === "mysql") {
+			query = "SELECT table_name AS table_name FROM information_schema.tables WHERE table_schema = DATABASE()";
+		} else {
+			query = "SELECT name AS table_name FROM sys.tables";
+		}
+		const result = await this.executeSqlCommand(resolved, connection, query);
+		return result.rows.map((row) => String(row.table_name ?? row.TABLE_NAME ?? "").toLowerCase()).filter(Boolean);
+	}
+	static async executeDdl(connector, ddl, session) {
+		await this.initialize();
+		const resolved = this.resolveConnectorId(connector, session);
+		const connection = requireSqlConnection(resolved, this.connectors.get(resolved));
+		const rawStatements = Array.isArray(ddl)
+			? ddl
+			: String(ddl || "").split(/;\s*(?:\r?\n|$)/);
+		const statements = rawStatements
+			.map((stmt) => String(stmt || "").trim().replace(/;+$/, "").trim())
+			.filter(Boolean);
+		if (!statements.length) {
+			throw new TypeError("No DDL statements provided");
+		}
+		for (const statement of statements) {
+			if (!/^(?:CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|VIEW)|ALTER\s+TABLE|IF\s+(?:NOT\s+)?EXISTS|IF\s+OBJECT_ID\s*\()/i.test(statement)) {
+				throw new TypeError(`Unsupported DDL statement: ${statement.slice(0, 60)}`);
+			}
+		}
+		for (const statement of statements) {
+			if (connection.type === "mysql") {
+				await connection.client.query(statement);
+			} else if (connection.type === "postgres") {
+				await connection.client.query(statement);
+			} else {
+				await connection.client.request().query(statement);
+			}
+		}
+		return {
+			connector: resolved,
+			dialect: connection.type,
+			executedStatements: statements.length
+		};
+	}
+	static async executeBoundCommand(connector, query, values = [], session = undefined) {
 		if (!connector) throw new TypeError("Connector ID is required");
 		await this.initialize();
-		const connection = requireSqlConnection(connector, this.connectors.get(connector));
-		return await this.executeSqlCommand(connector, connection, query, values);
+		const resolved = this.resolveConnectorId(connector, session);
+		const connection = requireSqlConnection(resolved, this.connectors.get(resolved));
+		return await this.executeSqlCommand(resolved, connection, query, values);
 	}
 	static async executeSqlCommand(name, connection, query, values = []) {
 		try {
@@ -594,16 +668,17 @@ class STWConnectors {
 			}
 		}
 	}
-	static async getType(connector) {
+	static async getType(connector, session = undefined) {
 		if (connector === "node") return "node";
 		await this.initialize();
-		const configuration = this.connectors.get(connector);
+		const resolved = this.resolveConnectorId(connector, session);
+		const configuration = this.connectors.get(resolved);
 		if (isDatabaseConnection(configuration)) return configuration.type;
-		return configuration?.type ?? this.connectorConfigs.get(connector)?.type ?? null;
+		return configuration?.type ?? this.connectorConfigs.get(resolved)?.type ?? null;
 	}
-	static async supportsCrud(connector) {
+	static async supportsCrud(connector, session = undefined) {
 		if (connector === "wbol" || connector === "assistant") return false;
-		const type = await this.getType(connector);
+		const type = await this.getType(connector, session);
 		return SQL_CONNECTOR_TYPES.has(type) || type === "mongodb";
 	}
 	static async executeAction(session, connector, command, method, fields = {}) {
@@ -618,7 +693,8 @@ class STWConnectors {
 			return await executeNodeConnector({ id: "node", host: envGet("NODE_LAUNCHER") }, WBPL(command, session.placeholders));
 		}
 		await this.initialize();
-		const configuration = this.connectors.get(connector);
+		const resolved = this.resolveConnectorId(connector, session);
+		const configuration = this.connectors.get(resolved);
 		if (isDatabaseConnection(configuration)) {
 			if (configuration.type === "mongodb") {
 				throw new TypeError("MongoDB writes must use stwinsert, stwupdate, or stwdelete");
@@ -630,7 +706,7 @@ class STWConnectors {
 				values.push(session.placeholders.get(name));
 				return sqlPlaceholder(configuration.type, values.length - 1);
 			});
-			return await this.executeBoundCommand(connector, query, values);
+			return await this.executeBoundCommand(resolved, query, values, session);
 		}
 		if (!configuration) throw new TypeError(`Connector "${connector}" is not configured`);
 		if (configuration.type === "smtp") {
@@ -677,7 +753,8 @@ class STWConnectors {
 			throw new TypeError(`Unsupported CRUD operation: ${operation}`);
 		}
 		await this.initialize();
-		const connection = this.connectors.get(content.connector);
+		const resolved = this.resolveConnectorId(content.connector, session);
+		const connection = this.connectors.get(resolved);
 		if (!isDatabaseConnection(connection)) {
 			throw new TypeError(`Connector "${content.connector}" does not support database CRUD`);
 		}
@@ -691,7 +768,7 @@ class STWConnectors {
 			operation,
 			submittedFields,
 			keyField || "id",
-			(query, values) => this.executeBoundCommand(content.connector, query, values)
+			(query, values) => this.executeBoundCommand(resolved, query, values, session)
 		);
 	}
 	static async execute(session, content, { throwOnError = false } = {}) {
@@ -721,9 +798,10 @@ class STWConnectors {
 				};
 			}
 			await this.initialize();
-			const configuration = STWConnectors.connectors.get(content.connector) || {};
+			const resolvedConnector = this.resolveConnectorId(content.connector, session);
+			const configuration = STWConnectors.connectors.get(resolvedConnector) || {};
 			if (!configuration.type) {
-				const initializationError = this.#connectorErrors.get(content.connector) || this.#initializationError;
+				const initializationError = this.#connectorErrors.get(resolvedConnector) || this.#initializationError;
 				if (initializationError) throw initializationError;
 			}
 			connectorType = configuration.type;
@@ -739,11 +817,11 @@ class STWConnectors {
 					records = await executeMongoQuery(configuration, command);
 				} else if (configuration.type === "mysql") {
 					try {
-						records = await this.executeSqlCommand(content.connector, configuration, command);
+						records = await this.executeSqlCommand(resolvedConnector, configuration, command);
 					} catch (error) {
 						if (throwOnError) throw error;
 						const message = error instanceof Error ? error.message : String(error);
-						console.warn(`MySQL query failed for connector "${content.connector}": ${message}`);
+						console.warn(`MySQL query failed for connector "${resolvedConnector}": ${message}`);
 						records = { affectedRows: 0, fields: [], rows: [] };
 					}
 				} else {

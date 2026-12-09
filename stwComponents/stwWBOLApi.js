@@ -75,6 +75,8 @@ import { saveWebbase, WebbaseSaveConflict } from "./stwWBOLSave.js";
 import { isWBOLModified, exportWBOL, getWBOLFragmentSizes, registerWBOLExportSource, getWBOLOrigin } from "./stwWBOLExport.js";
 import { WBOL, WBOL_SOURCE } from "./stwWBOL.js";
 import { newId } from "./stwIds.js";
+import { handleStudioFileTree } from "./stwStudioFiles.js";
+import { handleQueryBuilderRun, handleQueryBuilderSchema } from "./stwStudioQueryBuilder.js";
 
 const MAX_BODY_SIZE = 2 * 1024 * 1024;
 const MAX_SEARCH_QUERY_LENGTH = 1000;
@@ -293,6 +295,15 @@ async function handleWbolApi(request, session) {
 			.sort((a, b) => a.value.localeCompare(b.value));
 		return jsonResponse(types);
 	}
+	if (segments.length === 3 && segments[1] === "studio-files" && segments[2] === "tree") {
+		return await handleStudioFileTree(request, session);
+	}
+	if (segments.length === 3 && segments[1] === "query-builder" && segments[2] === "schema") {
+		return await handleQueryBuilderSchema(request, session);
+	}
+	if (segments.length === 3 && segments[1] === "query-builder" && segments[2] === "run") {
+		return await handleQueryBuilderRun(request, session);
+	}
 	if (segments.length > 1) {
 		const adminResponse = await handleWbolAdminApi(request, session, segments.slice(1));
 		if (adminResponse) return adminResponse;
@@ -358,6 +369,18 @@ async function handleWbolApi(request, session) {
 		const element = STWIndex.get(segments[1]);
 		if (!(element instanceof STWPortal)) return jsonResponse({ error: "Portal not found" }, 404);
 		return handlePortalConnectorsRoute(request, element, session);
+	}
+	if (segments.length === 3 && (segments[2] === "requirements" || segments[2] === "bind-connector")) {
+		const element = STWIndex.get(segments[1]);
+		if (!(element instanceof STWElement)) return jsonResponse({ error: "Element not found" }, 404);
+		const portal = session.portal instanceof STWPortal ? session.portal : STWPortal.instance;
+		if (segments[2] === "requirements") {
+			return handleElementRequirementsRoute(request, element, portal, session, url);
+		}
+		if (!session.roles.includes("root") && !session.roles.includes("leaddeveloper")) {
+			return jsonResponse({ error: "Forbidden" }, 403);
+		}
+		return handleElementBindConnectorRoute(request, element, portal, session);
 	}
 	if (segments.length === 3 && segments[2] === "roles") {
 		const element = STWIndex.get(segments[1]);
@@ -1240,6 +1263,195 @@ async function handlePortalConnectorsRoute(request, portal, session) {
 		return jsonResponse(Object.fromEntries(portal.connectors));
 	} catch (error) {
 		return apiErrorResponse(error, "WBOL portal connector update failed:");
+	}
+}
+
+function readConnectorRequirements(element, session) {
+	const candidates = [];
+	const localized = resolveLocalizedValue(element.metadata, session);
+	if (localized) candidates.push(localized);
+	for (const raw of element.metadata.values()) {
+		if (raw && !candidates.includes(raw)) candidates.push(raw);
+	}
+	for (const raw of candidates) {
+		try {
+			const parsed = JSON.parse(raw);
+			if (parsed && typeof parsed === "object" && isRecord(parsed.requires?.connectors)) {
+				return parsed.requires.connectors;
+			}
+		} catch {
+			// Ignore malformed metadata when probing requirements.
+		}
+	}
+	return {};
+}
+
+async function handleElementRequirementsRoute(request, element, portal, session, url) {
+	if (request.method.toUpperCase() !== "GET") return methodNotAllowed("GET");
+	const canConfigure = session.roles.includes("root") || session.roles.includes("leaddeveloper");
+	const canInspect = canConfigure ||
+		session.roles.includes("developer") ||
+		Boolean(element.isVisible(session) & 1);
+	if (!canInspect) return jsonResponse({ error: "Forbidden" }, 403);
+
+	try {
+		await STWConnectors.initialize();
+		const requirements = readConnectorRequirements(element, session);
+		const requestedSlot = url.searchParams.get("slot") || "";
+		const previewConnector = url.searchParams.get("connector") || "";
+		const sqlConnectors = canConfigure ? await STWConnectors.listSqlConnectors() : [];
+		const slots = [];
+		const missingSlots = [];
+
+		for (const [slot, spec] of Object.entries(requirements)) {
+			if (!isRecord(spec)) continue;
+			const kind = typeof spec.kind === "string" ? spec.kind.toLowerCase() : "sql";
+			const boundDirect = STWConnectors.connectors.has(slot) || STWConnectors.connectorConfigs.has(slot);
+			const mapped = portal?.connectors instanceof Map ? (portal.connectors.get(slot) || "") : "";
+			const boundTo = boundDirect ? slot : mapped;
+			const isBound = Boolean(boundTo && (STWConnectors.connectors.has(boundTo) || STWConnectors.connectorConfigs.has(boundTo)));
+			if (!isBound) missingSlots.push(slot);
+
+			if (!canConfigure) {
+				slots.push({ slot, kind, bound: isBound });
+				continue;
+			}
+
+			const target = (requestedSlot && requestedSlot !== slot)
+				? boundTo
+				: (previewConnector || boundTo);
+			const dialect = target ? await STWConnectors.getType(target, session) : null;
+			const declaredTables = Array.isArray(spec.tables)
+				? spec.tables.map((t) => String(t).trim()).filter(Boolean)
+				: [];
+			const ddlMap = isRecord(spec.ddl) ? spec.ddl : {};
+			const ddl = dialect && ddlMap[dialect] ? ddlMap[dialect] : "";
+			let existingTables = [];
+			let missingTables = [...declaredTables];
+			let connectionError = "";
+			if (target && kind === "sql") {
+				try {
+					const found = new Set(await STWConnectors.listTables(target, session));
+					existingTables = declaredTables.filter((t) => found.has(t.toLowerCase()));
+					missingTables = declaredTables.filter((t) => !found.has(t.toLowerCase()));
+				} catch (error) {
+					connectionError = error instanceof Error ? error.message : String(error);
+				}
+			}
+			const ready = Boolean(isBound && !connectionError && missingTables.length === 0);
+			slots.push({
+				slot,
+				kind,
+				description: typeof spec.description === "string" ? spec.description : "",
+				bound: isBound,
+				boundDirect,
+				boundTo,
+				target,
+				dialect,
+				tables: declaredTables,
+				existingTables,
+				missingTables,
+				ready,
+				ddl,
+				dialects: Object.keys(ddlMap),
+				...(connectionError ? { connectionError } : {})
+			});
+		}
+
+		const allBound = slots.length > 0 && missingSlots.length === 0;
+		const allReady = canConfigure ? (slots.length > 0 && slots.every((s) => s.ready)) : allBound;
+		return jsonResponse({
+			elementUuid: element.uuid,
+			portalUuid: portal.uuid,
+			canConfigure,
+			allBound,
+			allReady,
+			missingSlots,
+			slots,
+			...(canConfigure ? { availableConnectors: sqlConnectors } : {})
+		});
+	} catch (error) {
+		return apiErrorResponse(error, "WBOL element requirements check failed:");
+	}
+}
+
+async function handleElementBindConnectorRoute(request, element, portal, session) {
+	if (request.method.toUpperCase() !== "POST") return methodNotAllowed("POST");
+	try {
+		const body = await readJson(request);
+		if (!isRecord(body)) throw new TypeError("Expected a JSON object");
+		const slot = requireNonEmptyString(body.slot, "slot");
+		const connector = requireNonEmptyString(body.connector, "connector");
+		const executeDdl = body.executeDdl !== false;
+		const shouldSave = body.save !== false;
+
+		const requirements = readConnectorRequirements(element, session);
+		const spec = requirements[slot];
+		if (!isRecord(spec)) {
+			return jsonResponse({ error: `Element does not declare connector requirement "${slot}"` }, 400);
+		}
+		const kind = typeof spec.kind === "string" ? spec.kind.toLowerCase() : "sql";
+
+		await STWConnectors.initialize();
+		const dialect = await STWConnectors.getType(connector, session);
+		if (!dialect) {
+			return jsonResponse({ error: `Connector "${connector}" is not configured` }, 400);
+		}
+		if (kind === "sql" && !["mysql", "postgres", "mssql"].includes(dialect)) {
+			return jsonResponse({ error: `Connector "${connector}" (${dialect}) is not a SQL database connector` }, 400);
+		}
+
+		let executedStatements = 0;
+		if (executeDdl) {
+			const ddlMap = isRecord(spec.ddl) ? spec.ddl : {};
+			const ddl = ddlMap[dialect];
+			if (!ddl) {
+				return jsonResponse({ error: `No DDL defined for dialect "${dialect}" on slot "${slot}"` }, 400);
+			}
+			const result = await STWConnectors.executeDdl(connector, ddl, session);
+			executedStatements = result.executedStatements;
+		}
+
+		const declaredTables = Array.isArray(spec.tables)
+			? spec.tables.map((t) => String(t).trim()).filter(Boolean)
+			: [];
+		let existingTables = [];
+		let missingTables = [...declaredTables];
+		if (kind === "sql" && declaredTables.length) {
+			try {
+				const found = new Set(await STWConnectors.listTables(connector, session));
+				existingTables = declaredTables.filter((t) => found.has(t.toLowerCase()));
+				missingTables = declaredTables.filter((t) => !found.has(t.toLowerCase()));
+			} catch {
+				// Best-effort post-DDL verification.
+			}
+		}
+
+		portal.connectors.set(slot, connector);
+		portal.markModified();
+		let saved = false;
+		if (shouldSave) {
+			try {
+				saveWebbase(portal);
+				saved = true;
+			} catch {
+				saved = false;
+			}
+		}
+		broadcastStudioTreeChange();
+		return jsonResponse({
+			ok: true,
+			slot,
+			connector,
+			dialect,
+			executedStatements,
+			existingTables,
+			missingTables,
+			ready: missingTables.length === 0,
+			saved
+		});
+	} catch (error) {
+		return apiErrorResponse(error, "WBOL connector binding failed:");
 	}
 }
 

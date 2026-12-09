@@ -283,9 +283,9 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 			clear(container);
 			for (const [id, value] of Object.entries(current.connectors || {})) {
 				const source = old.get(id);
-				if (!source) throw new Error(`Cannot export connector ${id} without its source metadata`);
-				const item = source.cloneNode(true);
+				const item = source ? source.cloneNode(true) : document.createElementNS(namespace, "connector");
 				item.setAttribute("id", id);
+				if (!item.getAttribute("queryLanguage")) item.setAttribute("queryLanguage", "sql");
 				item.setAttribute("connection-string", String(value));
 				container.appendChild(item);
 			}

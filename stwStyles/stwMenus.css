@@ -35,6 +35,10 @@ dialog[data-stw-modal-menu] .stwMenus nav>menu {
 	display: flex;
 }
 
+.stwMenusNav > menu {
+	border-bottom: thin solid Canvas;
+}
+
 .stwMenus menu li {
 	line-height: 2rem;
 	position: relative;
@@ -63,7 +67,7 @@ dialog[data-stw-modal-menu] .stwMenus nav>menu {
 	position: absolute;
 	background-color: var(--bg-faint);
 	padding: var(--padding) 0;
-	z-index: 10;
+	z-index: 500;
 	border: thin solid;
 }
 
@@ -130,6 +134,7 @@ dialog[data-stw-modal-menu] .stwMenus nav>menu {
 .stwMenusNav:not(.stwVerticalMenu) .stwMenuRoot > .stwMenuItems {
 	display: flex;
 	position: static;
+	z-index: auto;
 	width: 100%;
 	padding: 0;
 	border: 0;
@@ -151,6 +156,7 @@ dialog[data-stw-modal-menu] .stwMenus nav>menu {
 .stwVerticalMenu .stwMenuRoot > .stwMenuItems {
 	display: none;
 	width: max-content;
+	min-width: min(var(--min-menu-width, 12rem), calc(100vw - 2 * var(--padding)));
 }
 
 .stwVerticalMenu .stwMenuItems li:has(> menu) > div {
