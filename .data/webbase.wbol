@@ -36,9 +36,9 @@
 				<role id="guest" visibility="true"/>
 				<role id="user" visibility="true"/>
 			</visibility>
-			<options><option ref="c08VQMIVYSR5qpxyYZklWH4"/><option ref="c71FTIWQJ1oO1U7tbtJi1Gj"/><option/><option><text xml:lang="en">&lt;i class="fa-light fa-user" title="Log on" aria-label="Log on"&gt;&lt;/i&gt;</text><visibility><role id="guest" visibility="true"/><role id="user" visibility="false"/></visibility><options><option ref="c5NFNrQaPOxr4yZ4Po3oMwV"/></options></option><option ref="c3E8j7GKWTKU1z92E74cWfk"/></options>
+			<options><option ref="c71FTIWQJ1oO1U7tbtJi1Gj"/><option/><option><text xml:lang="en">&lt;i class="fa-light fa-user" title="Log on" aria-label="Log on"&gt;&lt;/i&gt;</text><visibility><role id="guest" visibility="true"/><role id="user" visibility="false"/></visibility><options><option ref="c5NFNrQaPOxr4yZ4Po3oMwV"/></options></option><option ref="c3E8j7GKWTKU1z92E74cWfk"/></options>
 		<metadata><text xml:lang="en">{
-	"modified": "2026-12-09T16:05:35.907Z"
+	"modified": "2026-12-10T05:22:33.525Z"
 }</text></metadata></content><content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="1">
 			<name>
 				<text xml:lang="en" slug="menus"><![CDATA[Menus]]></text>

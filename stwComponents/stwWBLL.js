@@ -95,8 +95,16 @@ function isEditingContext(runtime) {
 	return Boolean(runtime.Mode & EDITING_FLAGS);
 }
 
+function isTableContext(runtime) {
+	return ["thead", "tbody", "tfoot"].includes(runtime.RenderIn);
+}
+
 function isTableViewMode(runtime) {
 	return runtime.RenderIn === "tbody" && runtime.Mode === FLAGS.stwnone;
+}
+
+function isTableReadOnlyMode(runtime) {
+	return isTableViewMode(runtime) || (isTableContext(runtime) && isDisabledSetting(runtime.Settings));
 }
 
 function hasTableKey(runtime) {
@@ -465,13 +473,32 @@ class TextSymbol extends BaseSymbol {
 		this.text = args || Field(runtime);
 	}
 }
+function resolveElementDestination(raw, runtime) {
+	if (typeof raw !== "string") return raw;
+	const trimmed = raw.trim();
+	const match = trimmed.match(/^([xwapc][0-9a-zA-Z]{21,22})([?#][\s\S]*)?$/i);
+	if (!match) return raw;
+	const [, uuid, suffix = ""] = match;
+	const session = runtime?.Session;
+	const portal = session?.portal;
+	if (!portal) return raw;
+	const resolved = portal.resolve?.(session, uuid);
+	if (!resolved) {
+		const found = portal.find?.(session, uuid);
+		return found ? `${found.pathname(session)}${suffix}` : raw;
+	}
+	const pathname = resolved.node !== resolved.target
+		? resolved.pathname(session)
+		: (portal.pathnameFor?.(session, resolved.target, session.mountTrail) ?? resolved.pathname(session));
+	return pathname ? `${pathname}${suffix}` : raw;
+}
 class AnchorSymbol extends BaseSymbol {
 	url;
 	relativeUrl;
 	pendingTextSymbol = null;
 	constructor(url, tagName = "a", runtime) {
 		super(url, tagName, runtime);
-		url = url || Field(runtime);
+		url = resolveElementDestination(url || Field(runtime), runtime);
 		this.relativeUrl = !/^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/)/.test(url);
 		this.url = new URL(url, "https://stw.invalid");
 		this.text = url;
@@ -651,8 +678,7 @@ class FormSymbol extends BaseSymbol {
 	}
 	toString() {
 		const type = String(this.attrs.get("type") || "text").toLowerCase();
-		const isDisabled = isDisabledSetting(this.runtime.Settings);
-		if (isDisabled && !(this instanceof ButtonSymbol)) {
+		if (isTableContext(this.runtime) && isDisabledSetting(this.runtime.Settings) && !(this instanceof ButtonSymbol)) {
 			if (type === "hidden" || type === "file")
 				return "";
 			return this.formatDisplayValue();
@@ -743,7 +769,7 @@ class TextAreaSymbol extends FormSymbol {
 		this.attrs.delete("value");
 	}
 	toString() {
-		if (isTableViewMode(this.runtime) || isDisabledSetting(this.runtime.Settings))
+		if (isTableReadOnlyMode(this.runtime))
 			return escapeAttribute(this.text).replace(/\r\n|\r|\n/g, "<br>");
 		const htmlAttrs = [...this.attrs.entries()].map(([key, value]) => value === true ? ` ${key}` : ` ${key}="${escapeAttribute(value)}"`).join("");
 		return `<${this.tagName}${htmlAttrs}>${escapeAttribute(this.text)}</${this.tagName}>`;
@@ -762,7 +788,7 @@ class ButtonSymbol extends FormSymbol {
 		this.attrs.delete("value");
 		const rawArgs = [...this.args];
 		this.args[0] = WBPL(this.args[0] || "", runtime.Placeholders);
-		const destination = this.args[0].trim();
+		const destination = resolveElementDestination(this.args[0].trim(), runtime);
 		this.currentUrl = !destination || rawArgs[0].trim() === ".";
 		this.relativeUrl = !/^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/)/.test(destination);
 		if (!this.relativeUrl) {
@@ -919,10 +945,10 @@ class ChoiceSymbol extends FormSymbol {
 		return escapeAttribute(match ? match.label : raw);
 	}
 	toString() {
-		const isDisabled = isDisabledSetting(this.runtime.Settings);
-		if (this.tagName === "select" && (isDisabled || isTableViewMode(this.runtime)))
+		const isTableDisabled = isTableContext(this.runtime) && isDisabledSetting(this.runtime.Settings);
+		if (this.tagName === "select" && (isTableDisabled || isTableViewMode(this.runtime)))
 			return this.displayValue();
-		if (!isDisabled && isTableViewMode(this.runtime) && isEditableField(this))
+		if (!isTableDisabled && isTableViewMode(this.runtime) && isEditableField(this))
 			return this.displayValue();
 		const type = this.attrs.get("type");
 		const supportsGroups = this.tagName === "select" || type === "checkbox" || type === "radio";

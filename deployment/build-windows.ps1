@@ -65,7 +65,7 @@ try {
     Write-Host "Step 1: Creating payload archive..." -ForegroundColor Cyan
 
     Copy-Item (Join-Path $RepoRoot "stwSpinner.js") $PayloadDir
-    foreach ($dir in @("stwComponents", "stwContents", "stwElements", "stwStyles", "webbaselets", "public")) {
+    foreach ($dir in @("stwComponents", "stwContents", "stwElements", "webbaselets", "public")) {
         Copy-Item (Join-Path $RepoRoot $dir) $PayloadDir -Recurse
     }
     $PayloadData = Join-Path $PayloadDir ".data"
@@ -986,11 +986,11 @@ try {
     Expand-Archive -Path $ZipFile -DestinationPath $UnpackedDir -Force
 
     if ($UpgradeMode) {
-        foreach ($Dir in @("dist", "stwComponents", "stwContents", "stwElements")) {
+        foreach ($Dir in @("dist", "stwComponents", "stwContents", "stwElements", "stwStyles")) {
             Remove-Item (Join-Path $InstallDir $Dir) -Recurse -Force -ErrorAction SilentlyContinue
         }
         Copy-Item (Join-Path $UnpackedDir "stwSpinner.js") $InstallDir -Force
-        foreach ($Dir in @("stwComponents", "stwContents", "stwElements", "stwStyles")) {
+        foreach ($Dir in @("stwComponents", "stwContents", "stwElements")) {
             Copy-Item (Join-Path $UnpackedDir $Dir) $InstallDir -Recurse -Force
         }
         foreach ($File in @("package.json", "package-lock.json", "LICENSE", "README.md")) {

@@ -148,33 +148,108 @@ class STWPortal extends STWElement {
 	}
 	// Find the element given an uuid or permalink
 	find(session, ref) {
+		if (typeof ref !== "string" || !ref) return null;
 		const target = ref.split(/[?#]/, 1)[0];
 		if (target.match(/^[xwapc][0-9a-zA-Z]{21,22}$/i)) {
 			return STWPortal.index.get(target) || null;
 		}
 		if (target === "/") {
-			return STWPortal.index.get(STWPortal.#instance.mainpage) || null;
+			return STWPortal.index.get(this.mainpage) || null;
 		}
-		return STWPortal.#instance.recurse(
-			session,
-			STWPortal.#instance.children,
-			target.split("/")
-		);
+		return this.resolve(session, target)?.element || null;
 	}
-	recurse(session, children, slugs, i = 1) {
-		let result = null;
-		for (const child of children) {
+	resolve(session, ref) {
+		if (typeof ref !== "string" || !ref) return null;
+		if (Object.hasOwn(this, "find") && this.find !== STWPortal.prototype.find) {
+			const node = this.find(session, ref);
+			if (!node) return null;
+			const target = resolveShortcutTarget(node);
+			if (!target) return null;
+			return buildResolution(buildCanonicalTrail(node, target), node, target);
+		}
+		const targetRef = ref.split(/[?#]/, 1)[0];
+		if (/^[xwapc][0-9a-zA-Z]{21,22}$/i.test(targetRef)) {
+			const node = STWPortal.index.get(targetRef);
+			if (!node) return null;
+			const target = resolveShortcutTarget(node);
+			if (!target) return null;
+			return buildResolution(buildCanonicalTrail(node, target), node, target);
+		}
+		if (targetRef === "/") {
+			const mainpage = STWPortal.index.get(this.mainpage);
+			if (!mainpage) return null;
+			const target = resolveShortcutTarget(mainpage);
+			if (!target) return null;
+			return buildResolution(buildCanonicalTrail(mainpage, target), mainpage, target);
+		}
+		const trail = this.recurseTrail(session, this.children, targetRef.split("/"), 1);
+		if (!trail) return null;
+		const leaf = trail[trail.length - 1];
+		return buildResolution(trail, leaf.node, leaf.target);
+	}
+	recurseTrail(session, children, slugs, i = 1) {
+		for (const child of children || []) {
 			if (child.localize(session, "slug") === slugs[i]) {
+				const target = resolveShortcutTarget(child);
+				if (!target) continue;
+				const entry = { node: child, target };
 				if (i + 1 === slugs.length) {
-					return child;
+					return [entry];
 				}
-				result = STWPortal.#instance.recurse(session, child.children, slugs, i + 1);
-				if (result) {
-					return result;
+				const rest = this.recurseTrail(session, target.children, slugs, i + 1);
+				if (rest) {
+					return [entry, ...rest];
 				}
 			}
 		}
-		return result;
+		return null;
+	}
+	recurse(session, children, slugs, i = 1) {
+		const trail = this.recurseTrail(session, children, slugs, i);
+		return trail ? trail[trail.length - 1].target : null;
+	}
+	pathnameFor(session, element, currentTrail = null) {
+		if (!element) return "";
+		if ((element.type === "Area" || element.type === "Page") && element.ref) {
+			return element.pathname(session);
+		}
+		// 1. Prefer an active shortcut mount in the current request trail
+		if (Array.isArray(currentTrail) && currentTrail.length) {
+			for (let idx = currentTrail.length - 1; idx >= 0; idx--) {
+				const entry = currentTrail[idx];
+				if (entry.node === entry.target) continue;
+				const suffix = relativePathUnder(session, entry.target, element);
+				if (suffix !== null) {
+					const prefix = "/" + currentTrail.slice(0, idx + 1).map((item) => item.node.localize(session, "slug")).join("/");
+					return suffix.length ? `${prefix}/${suffix.join("/")}` : prefix;
+				}
+			}
+		}
+		// 2. Look up the most specific visible Area/Page shortcut in the portal
+		let best = null;
+		const scan = (nodes) => {
+			for (const child of nodes || []) {
+				if ((child.type === "Area" || child.type === "Page") && child.ref) {
+					const target = resolveShortcutTarget(child);
+					if (target && (child.isVisible(session) & 1)) {
+						const suffix = relativePathUnder(session, target, element);
+						if (suffix !== null && (!best || suffix.length < best.suffix.length)) {
+							best = { shortcut: child, suffix };
+							if (suffix.length === 0) return;
+						}
+					}
+					continue;
+				}
+				if (child.children?.length) scan(child.children);
+			}
+		};
+		scan(this.children);
+		if (best) {
+			const prefix = best.shortcut.pathname(session);
+			return best.suffix.length ? `${prefix}/${best.suffix.join("/")}` : prefix;
+		}
+		// 3. Canonical fallback
+		return element.pathname(session);
 	}
 	serve(req, session) {
 		const page = STWPortal.index.get(this.mainpage);
@@ -219,6 +294,82 @@ class STWPortal extends STWElement {
 	}
 
 }
+
+function resolveShortcutTarget(element) {
+	if (!element) return null;
+	if ((element.type === "Area" || element.type === "Page") && element.ref) {
+		const target = STWPortal.index.get(element.ref);
+		if (!target || target.type !== element.type || target.ref || target === element) return null;
+		for (let ancestor = element.parent; ancestor; ancestor = ancestor.parent) {
+			if (ancestor === target) return null;
+		}
+		return target;
+	}
+	return element;
+}
+
+function buildCanonicalTrail(element, leafTarget = element) {
+	const trail = [];
+	for (let node = element; node && node.parent; node = node.parent) {
+		trail.unshift({ node, target: node === element ? leafTarget : node });
+	}
+	return trail;
+}
+
+function relativePathUnder(session, ancestor, element) {
+	if (element === ancestor) return [];
+	const segments = [];
+	for (let cursor = element; cursor && cursor.parent; cursor = cursor.parent) {
+		segments.unshift(cursor.localize(session, "slug"));
+		if (cursor.parent === ancestor) return segments;
+	}
+	return null;
+}
+
+function buildResolution(trail, node, target) {
+	const resolution = {
+		node,
+		target,
+		element: target,
+		trail,
+		isVisible(session) {
+			if (!target || !(target.isVisible(session) & 1)) return false;
+			for (const entry of trail) {
+				if (entry.node !== entry.target && !(entry.node.isVisible(session) & 1)) return false;
+			}
+			return true;
+		},
+		pathname(session) {
+			if (!trail.length) return typeof node?.pathname === "function" ? node.pathname(session) : "";
+			return "/" + trail.map((entry) => entry.node.localize(session, "slug")).join("/");
+		},
+		resolveMainpage(session) {
+			if (target.type !== "Area") return null;
+			if (!resolution.isVisible(session)) return null;
+			const mainpageId = node.mainpage || target.mainpage;
+			const page = STWPortal.index.get(mainpageId);
+			if (!page || page.type !== "Page") return null;
+			const resolvedPage = resolveShortcutTarget(page);
+			if (!resolvedPage) return null;
+			const suffix = [];
+			let cursor = page;
+			let insideTarget = false;
+			while (cursor && cursor.parent) {
+				if (cursor === target) {
+					insideTarget = true;
+					break;
+				}
+				suffix.unshift({ node: cursor, target: cursor === page ? resolvedPage : cursor });
+				cursor = cursor.parent;
+			}
+			const pageTrail = insideTarget ? [...trail, ...suffix] : buildCanonicalTrail(page, resolvedPage);
+			return buildResolution(pageTrail, page, resolvedPage);
+		}
+	};
+	return resolution;
+}
+
 export {
-	STWPortal
+	STWPortal,
+	resolveShortcutTarget
 };

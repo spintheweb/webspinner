@@ -27,7 +27,7 @@
 					</name>
 					<query connector="json"><![CDATA[{"usr":"john","pwd":"password"}]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Log on"')e(';usr')\a('placeholder="username" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Logon')\rt('Forgot password? ')a('/stwc/account/password-recovery')t('click here')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="Log on"')e(';usr')\a('placeholder="username" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Logon')\rt('Forgot password? ')a('c3FBW4GyPw2N8DhxtFncwNT')t('click here')]]></text>
 					</layout>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -49,7 +49,7 @@
 						"isdeveloper": "developer" in roles ? "true" : "false",
 						"icon": "developer" in roles ? "fa-helmet-safety" : "fa-user"
 					}</query>
-					<layout><text xml:lang="en">t(' ')\a('class="stwLogoffIcon"')\ta('/stwc/account/profile')v(';;@@stwloginname')\tb(';stwlogoff')\a('style="min-width:2rem; padding:0; margin:0 1rem; line-height:1.5rem"')t('&lt;i class="fa-light fa-right-from-bracket"&gt;&lt;/i&gt;')
+					<layout><text xml:lang="en">t(' ')\a('class="stwLogoffIcon"')\ta('p6Pi26Pas1d6yjlGSUVUi3s')v(';;@@stwloginname')\tb(';stwlogoff')\a('style="min-width:2rem; padding:0; margin:0 1rem; line-height:1.5rem"')t('&lt;i class="fa-light fa-right-from-bracket"&gt;&lt;/i&gt;')
 j('{
 	const developer = "@@isdeveloper" === "true";
 	const attributes = developer ? `role="button" tabindex="0" title="Toggle Studio (Alt+F12)" aria-label="Toggle Studio" style="cursor:pointer;margin:0 1rem"` : `aria-hidden="true"`;
@@ -116,7 +116,7 @@ j('{
 								<text xml:lang="en" slug="password"><![CDATA[Change password]]></text>
 							</name>
 							<layout>
-								<text xml:lang="en"><![CDATA[\s('caption="Change password"')l('Current password')w('old')\a('required autocomplete="current-password"')\rl('New password')w('new1')\a('required autocomplete="new-password"')\rl('Confirm new password')w('new2')\a('required autocomplete="new-password"')\rb('/stwc/account/profile;stwpwdreset')t('Change password')]]></text>
+								<text xml:lang="en"><![CDATA[\s('caption="Change password"')l('Current password')w('old')\a('required autocomplete="current-password"')\rl('New password')w('new1')\a('required autocomplete="new-password"')\rl('Confirm new password')w('new2')\a('required autocomplete="new-password"')\rb('p6Pi26Pas1d6yjlGSUVUi3s;stwpwdreset')t('Change password')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{
@@ -215,13 +215,14 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="ma
 						<text xml:lang="en" slug="tickets-bar"><![CDATA[Tickets Bar]]></text>
 					</name>
 					<layout>
-						<text xml:lang="en"><![CDATA[a('/stwc/tickets/new')t('<i class="fa-light fa-fw fa-comment"></i>')\a('class="stwTicketsNew" title="New ticket" aria-label="New ticket" style="display:inline-flex;align-items:center;padding:0 0.4rem;line-height:1.5rem"')a('/stwc/tickets/list')t('<i class="fa-light fa-fw fa-comments"></i>')\a('title="Tickets" aria-label="Tickets" style="display:inline-flex;align-items:center;padding:0 0.4rem;line-height:1.5rem"')j('{
+						<text xml:lang="en"><![CDATA[a('c367hIF1KhlO2SzOG4lcqdq')t('<i class="fa-light fa-fw fa-comment"></i>')\a('class="stwTicketsNew" title="New ticket" aria-label="New ticket" style="display:inline-flex;align-items:center;padding:0 0.4rem;line-height:1.5rem"')a('p4VkNh6Lu04fsSumWdBZdSd')t('<i class="fa-light fa-fw fa-comments"></i>')\a('title="Tickets" aria-label="Tickets" style="display:inline-flex;align-items:center;padding:0 0.4rem;line-height:1.5rem"')j('{
 	const link = document.querySelector(".stwTicketsNew");
 	if (link && link.dataset.stwTicketsBound !== "true") {
 		link.dataset.stwTicketsBound = "true";
+		const base = new URL(link.getAttribute("href"), window.location.origin).pathname;
 		const stamp = () => {
 			const current = window.location.pathname + window.location.search;
-			link.setAttribute("href", "/stwc/tickets/new?url=" + encodeURIComponent(current));
+			link.setAttribute("href", base + "?url=" + encodeURIComponent(current));
 		};
 		link.addEventListener("pointerdown", stamp);
 		link.addEventListener("focus", stamp);
@@ -282,7 +283,7 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="ma
 								})
 							)]]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[\s('caption='<i class="fas fa-fw fa-user"></i> Users' nodata="No users found"')l('User')a('/stwc/admin/users/edit')p('manageduser;@@encodeduser')fl('Full Name')fl('Email')fl('Roles')f]]></text>
+								<text xml:lang="en"><![CDATA[\s('caption='<i class="fas fa-fw fa-user"></i> Users' nodata="No users found"')l('User')a('c1L3CXKTx45bJDPLfnqcfEU')p('manageduser;@@encodeduser')fl('Full Name')fl('Email')fl('Roles')f]]></text>
 							</layout>
 						</content>
 						<content uuid="c1L3CXKTx45bJDPLfnqcfEU" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
@@ -291,7 +292,7 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="ma
 							</name>
 							<query connector="wbol" parameters="/users"><![CDATA[($selected := "@manageduser"; $filter($, function($item) { $encodeUrlComponent($item.user) = $selected }).{"linkuser": $encodeUrlComponent(user)})]]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[\s('caption="Edit User"')o('/stwc/admin/users/user-details')p('manageduser;@@linkuser')o('/stwc/admin/users/user-password')p('manageduser;@@linkuser')o('/stwc/admin/users/user-roles')p('manageduser;@@linkuser')]]></text>
+								<text xml:lang="en"><![CDATA[\s('caption="Edit User"')o('c3AAQyTPxPz4YRtGYlS8Hnv')p('manageduser;@@linkuser')o('c5iciwhGWcBV46Ib9UaTBMW')p('manageduser;@@linkuser')o('c3mFHBX2v8swPhs2Vkrbd4D')p('manageduser;@@linkuser')]]></text>
 							</layout>
 						</content>
 						<content uuid="c3AAQyTPxPz4YRtGYlS8Hnv" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
@@ -300,7 +301,7 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="ma
 							</name>
 							<query connector="wbol" parameters="/users"><![CDATA[($selected := "@manageduser"; $filter($, function($item) { $encodeUrlComponent($item.user) = $selected }).{"user": user, "name": name, "email": email, "roles": roles, "encodeduser": $encodeUrlComponent(user)})]]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[l('User')e(';user;@@user')\a('disabled')\rl('Name')e(';name;@@name')\rl('Email')e('email;email;@@email')\rb('/stwc/admin/users;stwupdate;wbol;/users/@manageduser')p('manageduser;@@encodeduser')t('Save')]]></text>
+								<text xml:lang="en"><![CDATA[l('User')e(';user;@@user')\a('disabled')\rl('Name')e(';name;@@name')\rl('Email')e('email;email;@@email')\rb('p62eCggnWTgLCY38i1hS3Mo;stwupdate;wbol;/users/@manageduser')p('manageduser;@@encodeduser')t('Save')]]></text>
 							</layout>
 						</content>
 						<content uuid="c5iciwhGWcBV46Ib9UaTBMW" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
@@ -309,7 +310,7 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="ma
 							</name>
 							<query connector="wbol" parameters="/users"><![CDATA[($selected := "@manageduser"; $filter($, function($item) { $encodeUrlComponent($item.user) = $selected }).{"encodeduser": $encodeUrlComponent(user)})]]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[l('New password')w('password')\a('required autocomplete="new-password"')t(' ')b('/stwc/admin/users;stwupdate;wbol;/users/@manageduser')p('manageduser;@@encodeduser')t('Change password')]]></text>
+								<text xml:lang="en"><![CDATA[l('New password')w('password')\a('required autocomplete="new-password"')t(' ')b('p62eCggnWTgLCY38i1hS3Mo;stwupdate;wbol;/users/@manageduser')p('manageduser;@@encodeduser')t('Change password')]]></text>
 							</layout>
 						</content>
 						<content uuid="c3mFHBX2v8swPhs2Vkrbd4D" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table">
@@ -384,7 +385,7 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="ma
 							</name>
 							<query connector="imapApi"><![CDATA[{"action":"list","mailbox":"INBOX","limit":25}]]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[\s('caption="Inbox" nodata="No messages"')l('From')l('Subject')l('Date')a('/stwc/admin/mail/message')p('uid;@@uid')t('Open')]]></text>
+								<text xml:lang="en"><![CDATA[\s('caption="Inbox" nodata="No messages"')l('From')l('Subject')l('Date')a('c210zzGYz7QPDJTYYUMExGb')p('uid;@@uid')t('Open')]]></text>
 							</layout>
 						</content>
 						<content uuid="c210zzGYz7QPDJTYYUMExGb" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
@@ -402,7 +403,7 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="ma
 							</name>
 							<query connector="json"><![CDATA[{"to":"","subject":"","text":""}]]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[\s('caption="Compose"')l('To')e(';to;@@to')\a('type="email" required')\rl('Subject')e(';subject;@@subject')\a('required maxlength="200"')\rl('Message')m(';text;@@text')\a('required rows="8" maxlength="65536"')\rb('/stwc/admin/mail;stwsubmit;smtpApi;send')t('Send')]]></text>
+								<text xml:lang="en"><![CDATA[\s('caption="Compose"')l('To')e(';to;@@to')\a('type="email" required')\rl('Subject')e(';subject;@@subject')\a('required maxlength="200"')\rl('Message')m(';text;@@text')\a('required rows="8" maxlength="65536"')\rb('p1hQ1ew1IUeWeAtyBFsgkjb;stwsubmit;smtpApi;send')t('Send')]]></text>
 							</layout>
 						</content>
 					</children>
@@ -491,7 +492,7 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="ma
 					</name>
 					<query connector="json"><![CDATA[{"type":"other","status":"open","subject":"","message":""}]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> New Ticket' header="Report a page malfunction, request a feature, or leave a suggestion for this portal."')l('User')v(';;@@stwloginname')\rl('Type')D('type;@@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')\rl('Subject')e(';subject;@@subject')\a('required maxlength="200" placeholder="Short summary of the issue or request" style="width:100%"')\rl('Description')m(';message;@@message')\a('required rows="8" placeholder="Describe what happened or what you need" style="width:100%"')\rl('URL')e(';url;@url')\a('placeholder="/page/path" style="width:100%"')h('status;open')h('created_by;@@stwlogin')h('created_by_name;@@stwloginname')h('read_by;@@stwlogin')\rb('/stwc/tickets/list;stwinsert;stw_tickets;SELECT id, type, status, subject, message, url, created_by, created_by_name, read_by FROM stw_tickets')t('Submit')]]></text>
+						<text xml:lang="en"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> New Ticket' header="Report a page malfunction, request a feature, or leave a suggestion for this portal."')l('User')v(';;@@stwloginname')\rl('Type')D('type;@@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')\rl('Subject')e(';subject;@@subject')\a('required maxlength="200" placeholder="Short summary of the issue or request" style="width:100%"')\rl('Description')m(';message;@@message')\a('required rows="8" placeholder="Describe what happened or what you need" style="width:100%"')\rl('URL')e(';url;@url')\a('placeholder="/page/path" style="width:100%"')h('status;open')h('created_by;@@stwlogin')h('created_by_name;@@stwloginname')h('read_by;@@stwlogin')\rb('p4VkNh6Lu04fsSumWdBZdSd;stwinsert;stw_tickets;SELECT id, type, status, subject, message, url, created_by, created_by_name, read_by FROM stw_tickets')t('Submit')]]></text>
 					</layout>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -602,7 +603,7 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()" style="ma
 								<text xml:lang="en" slug="filters"><![CDATA[Filters]]></text>
 							</name>
 							<layout>
-								<text xml:lang="en"><![CDATA[\s('caption="Filters"')l('Type')\rc('type;@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')\rl('Status')\rc('status;@status;2;open;Open;in_progress;In progress;suspended;Suspended;closed;Closed')\rb(';stwfilter')t('Apply')t(' ')a('/stwc/tickets/list')t('Reset')]]></text>
+								<text xml:lang="en"><![CDATA[\s('caption="Filters"')l('Type')\rc('type;@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')\rl('Status')\rc('status;@status;2;open;Open;in_progress;In progress;suspended;Suspended;closed;Closed')\rb(';stwfilter')t('Apply')t(' ')a('p4VkNh6Lu04fsSumWdBZdSd')t('Reset')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{
@@ -639,7 +640,7 @@ ORDER BY
 	COALESCE(modified_at, created_at) DESC,
 	id DESC]]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[\s('caption='<i class="fa-light fa-fw fa-ticket"></i> Tickets' nodata="No tickets found"')l('Code')a('/stwc/tickets/detail')p('id;@@id')f('000000')l('Subject')fl(' ')a('@@url')t('<i class="fa-light fa-fw fa-link" title="@@url"></i>')l('User')fl('Created')fl('Type')n('2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')l('Status')n('2;open;Open;in_progress;In progress;suspended;Suspended;closed;Closed')]]></text>
+								<text xml:lang="en"><![CDATA[\s('caption='<i class="fa-light fa-fw fa-ticket"></i> Tickets' nodata="No tickets found"')l('Code')a('p4e8c3RdyF4ZkysLwFrouyA')p('id;@@id')f('000000')l('Subject')fl(' ')a('@@url')t('<i class="fa-light fa-fw fa-link" title="@@url"></i>')l('User')fl('Created')fl('Type')n('2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')l('Status')n('2;open;Open;in_progress;In progress;suspended;Suspended;closed;Closed')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{
@@ -677,7 +678,7 @@ ORDER BY
 FROM stw_tickets
 WHERE CONCAT('', id) = '@id']]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> Ticket'')l('Code')h('id;@@id')v('000000;;@@id')\rl('Type')D('type;@@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')\rl('Status')D('status;@@status;2;open;Open;in_progress;In progress;suspended;Suspended;closed;Closed')\rl('Subject')e(';subject;@@subject')\a('required maxlength="200" style="width:100%"')\rl('Description')m(';message;@@message')\a('required rows="12" style="width:100%"')\rl('URL')a('@@url')v(';;@@url')\rt('<i>Created by ')v(';;@@created_by_name')t(' on ')v(';;@@created_at')t('</i>')h('modified_by;@@stwlogin')h('read_by;@@stwlogin')\rb('/stwc/tickets/detail;stwupdate')p('id;@@id')t('Save')t(' ')b('/stwc/tickets/list;stwdelete')t('Delete')]]></text>
+								<text xml:lang="en"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> Ticket'')l('Code')h('id;@@id')v('000000;;@@id')\rl('Type')D('type;@@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')\rl('Status')D('status;@@status;2;open;Open;in_progress;In progress;suspended;Suspended;closed;Closed')\rl('Subject')e(';subject;@@subject')\a('required maxlength="200" style="width:100%"')\rl('Description')m(';message;@@message')\a('required rows="12" style="width:100%"')\rl('URL')a('@@url')v(';;@@url')\rt('<i>Created by ')v(';;@@created_by_name')t(' on ')v(';;@@created_at')t('</i>')h('modified_by;@@stwlogin')h('read_by;@@stwlogin')\rb('p4e8c3RdyF4ZkysLwFrouyA;stwupdate')p('id;@@id')t('Save')t(' ')b('p4VkNh6Lu04fsSumWdBZdSd;stwdelete')t('Delete')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{

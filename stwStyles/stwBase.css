@@ -12,9 +12,7 @@
 }
 
 .stwNoData {
-	border: thin solid var(--special);
-	border-radius: 0.5rem;
-	padding: 0.5rem;
+	padding: 0.5rem 0;
 }
 
 .stwLoading {

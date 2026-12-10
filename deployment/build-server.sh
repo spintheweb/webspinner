@@ -103,7 +103,6 @@ echo -e "${BLUE}Step 1: Creating payload archive...${NC}"
 # Copy runtime files to payload directory
 cp stwSpinner.js "$PAYLOAD_DIR/"
 cp -r stwComponents stwContents stwElements "$PAYLOAD_DIR/"
-cp -r stwStyles "$PAYLOAD_DIR/"
 cp -r webbaselets "$PAYLOAD_DIR/"
 cp -r public "$PAYLOAD_DIR/"
 mkdir -p "$PAYLOAD_DIR/.data"
@@ -797,10 +796,9 @@ tail -n+$ARCHIVE_LINE "$0" | base64 -d | tar -xzf - -C "$TEMP_EXTRACT" --strip-c
 # In upgrade mode, selectively copy files
 if [ "$UPGRADE_MODE" = true ]; then
   # Update core Webspinner files only
-  rm -rf "$INSTALL_DIR/dist" "$INSTALL_DIR/stwComponents" "$INSTALL_DIR/stwContents" "$INSTALL_DIR/stwElements"
+  rm -rf "$INSTALL_DIR/dist" "$INSTALL_DIR/stwComponents" "$INSTALL_DIR/stwContents" "$INSTALL_DIR/stwElements" "$INSTALL_DIR/stwStyles"
   cp "$TEMP_EXTRACT/stwSpinner.js" "$INSTALL_DIR/"
   cp -r "$TEMP_EXTRACT/stwComponents" "$TEMP_EXTRACT/stwContents" "$TEMP_EXTRACT/stwElements" "$INSTALL_DIR/"
-  cp -r "$TEMP_EXTRACT/stwStyles" "$INSTALL_DIR/"
   cp "$TEMP_EXTRACT/package.json" "$TEMP_EXTRACT/package-lock.json" "$INSTALL_DIR/"
   cp -r "$TEMP_EXTRACT/LICENSE" "$INSTALL_DIR/"
   cp -r "$TEMP_EXTRACT/README.md" "$INSTALL_DIR/"

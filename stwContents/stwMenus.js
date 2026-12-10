@@ -44,9 +44,8 @@ class STWMenus extends STWContent {
 		const isModal = (ref || this).section === "modal";
 		const vertical = settings.get("mode") === "vertical";
 
-		const items = this.options.map(option => subrender(option, false, true)).filter(Boolean);
-		let body = items.map(item => item.html).join("");
-		body = body.replace(/(^(<li><hr><\/li>)+|(<li><hr><\/li>)+$)/g, "");
+		const items = cleanSeparators(this.options.map(option => subrender(option, false, true)).filter(Boolean));
+		const body = items.map(item => item.html).join("");
 		const actionable = items.some(item => item.actionable);
 		const scripts = (actionable ? menuScript : "") + (firstRender.scripts || "");
 		if (isModal && vertical && actionable)
@@ -58,20 +57,30 @@ class STWMenus extends STWContent {
 		function subrender(option, iteration = false, inherited = false) {
 			const visible = optionIsVisible(option, session, inherited);
 			if (!visible) return null;
-			let element = session.portal.find(session, option.ref || "");
+			let resolved = session.portal.resolve?.(session, option.ref || "");
+			let element = resolved ? resolved.node : session.portal.find(session, option.ref || "");
+			let target = resolved ? resolved.target : element;
 			let href = option.ref;
 			const parameters = option.parameters || "";
 
-			if (element && "mainpage" in element && element.mainpage) {
-				const mainPage = session.portal.find(session, element.mainpage);
-				if (mainPage && (mainPage.isVisible(session) & 1)) {
-					element = mainPage;
-					href = mainPage.pathname(session);
+			if (target && "mainpage" in target && (element?.mainpage || target.mainpage)) {
+				const isShortcut = element !== target;
+				const mainPageResolved = resolved?.resolveMainpage?.(session);
+				const mainPage = mainPageResolved ? mainPageResolved.target : session.portal.find(session, element?.mainpage || target.mainpage);
+				if (mainPage && (mainPageResolved ? mainPageResolved.isVisible(session) : (mainPage.isVisible(session) & 1))) {
+					element = mainPageResolved?.node || mainPage;
+					target = mainPage;
+					if (mainPageResolved) resolved = mainPageResolved;
+					href = isShortcut && mainPageResolved
+						? mainPageResolved.pathname(session)
+						: (session.portal.pathnameFor?.(session, mainPage, session.mountTrail) ?? mainPage.pathname(session));
 				} else {
 					href = "";
 				}
-			} else if (element) {
-				href = element.pathname(session);
+			} else if (target) {
+				href = (element !== target)
+					? resolved.pathname(session)
+					: (session.portal.pathnameFor?.(session, target, session.mountTrail) ?? target.pathname(session));
 			}
 
 			if (href && parameters) {
@@ -81,19 +90,20 @@ class STWMenus extends STWContent {
 			const name = WBPL(localizedValue(option?.name, session) || element?.localize(session, "name") || href || "-", placeholders);
 
 			if (name === "-" && (vertical || isModal))
-				return { html: "<li><hr></li>", actionable: false };
+				return { html: "<li><hr></li>", actionable: false, separator: true };
 			if (name === "-")
 				return {
 					html: !iteration ? `<li class="stwNotOption" style="flex-grow:1" data-stw-menu-spacer></li>` : `<li data-stw-menu-separator hidden><hr></li>`,
-					actionable: false
+					actionable: false,
+					separator: iteration
 				};
-			if (element && !(element.isVisible(session) & 1)) return null;
-			if (element instanceof STWContent) {
+			if (target && (resolved ? !resolved.isVisible(session) : !(target.isVisible(session) & 1))) return null;
+			if (target instanceof STWContent) {
 				const search = new URL(request.url).search;
 				const contentSearch = parameters ? `${search}${search ? "&" : "?"}${parameters.replace(/^[?&]/, "")}` : search;
-				return { html: `<li class="stwNotOption"><article id="${newId("c")}" href="${element.uuid}${contentSearch}"></article></li>`, actionable: true };
+				return { html: `<li class="stwNotOption"><article id="${newId("c")}" href="${target.uuid}${contentSearch}"></article></li>`, actionable: true };
 			}
-			const children = (option.options || []).map(child => subrender(child, true, visible)).filter(Boolean);
+			const children = cleanSeparators((option.options || []).map(child => subrender(child, true, visible)).filter(Boolean));
 			if (children.some(child => child.actionable)) {
 				const arrow = iteration || vertical ? "right" : "down";
 				return { html: `<li><div role="button" tabindex="0" aria-expanded="false" onclick="stwToggleMenu(event)" onkeydown="stwToggleMenu(event)">${name} <i class="fa-light fa-angle-${arrow}"${iteration ? "" : " data-stw-menu-arrow"}></i></div><menu>${children.map(child => child.html).join("")}</menu></li>`, actionable: true };
@@ -103,6 +113,23 @@ class STWMenus extends STWContent {
 			return null;
 		}
 	}
+}
+
+function cleanSeparators(items) {
+	const cleaned = [];
+	let pendingSeparator = null;
+	for (const item of items) {
+		if (item.separator) {
+			if (cleaned.length) pendingSeparator = item;
+			continue;
+		}
+		if (pendingSeparator) {
+			cleaned.push(pendingSeparator);
+			pendingSeparator = null;
+		}
+		cleaned.push(item);
+	}
+	return cleaned;
 }
 
 const menuScript = `<script name="STWMenus" onload="stwInitMenus(this)">
@@ -135,6 +162,40 @@ function _stwMenusInStudio() {
 	return path === "/stws" || path.startsWith("/stws/");
 }
 
+function _stwIsMenuSeparator(child) {
+	return child.hasAttribute("data-stw-menu-spacer") ||
+		child.hasAttribute("data-stw-menu-separator") || child.firstElementChild?.tagName === "HR";
+}
+
+function stwCleanMenu(root) {
+	if (!root) return;
+	const lists = root.matches?.("menu") ? [root] : [...root.querySelectorAll("menu")];
+	for (const list of lists) {
+		let hasVisibleBefore = false;
+		let pendingSeparator = null;
+		for (const child of [...list.children]) {
+			if (child.firstElementChild?.tagName === "HR" || child.hasAttribute?.("data-stw-menu-separator")) {
+				if (hasVisibleBefore) {
+					pendingSeparator?.remove();
+					pendingSeparator = child;
+				} else {
+					child.remove();
+				}
+				continue;
+			}
+			if (child.hidden) {
+				child.remove();
+				continue;
+			}
+			if (pendingSeparator && !pendingSeparator.hasAttribute?.("data-stw-menu-separator"))
+				pendingSeparator.hidden = false;
+			pendingSeparator = null;
+			hasVisibleBefore = true;
+		}
+		pendingSeparator?.remove();
+	}
+}
+
 function _stwUpdatePortalLayout(menus = [...document.querySelectorAll("nav[data-stw-menu]")]) {
 	if (_stwMenusInStudio()) return;
 	const compact = window.matchMedia("(max-width: 1024px)").matches;
@@ -145,14 +206,27 @@ function _stwUpdatePortalLayout(menus = [...document.querySelectorAll("nav[data-
 		if (previous.get(menu) !== vertical) _stwCloseMenu(menu.querySelector(".stwMenuRoot"));
 		for (const list of menu.querySelectorAll("menu")) {
 			const children = [...list.children];
-			const separator = child => child.hasAttribute("data-stw-menu-spacer") ||
-				child.hasAttribute("data-stw-menu-separator") || child.firstElementChild?.tagName === "HR";
-			const first = children.findIndex(child => !separator(child));
-			const last = children.findLastIndex(child => !separator(child));
-			children.forEach((child, index) => {
-				if (separator(child))
-					child.hidden = vertical ? index < first || index > last : child.hasAttribute("data-stw-menu-separator");
-			});
+			if (!vertical) {
+				children.forEach(child => {
+					if (_stwIsMenuSeparator(child)) child.hidden = child.hasAttribute("data-stw-menu-separator");
+				});
+				continue;
+			}
+			let hasVisibleBefore = false;
+			let pendingSeparator = null;
+			for (const child of children) {
+				if (_stwIsMenuSeparator(child)) {
+					child.hidden = true;
+					if (hasVisibleBefore) pendingSeparator = child;
+					continue;
+				}
+				if (child.hidden) continue;
+				if (pendingSeparator) {
+					pendingSeparator.hidden = false;
+					pendingSeparator = null;
+				}
+				hasVisibleBefore = true;
+			}
 		}
 	}
 }

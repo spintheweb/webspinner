@@ -128,11 +128,11 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 			url = new URL(referer);
 			if (url.origin === new URL(request.url).origin) {
 				destination = url.href;
-				if (url.pathname !== "/") page = STWPortal.instance.find(activeSession, url.pathname);
+				if (url.pathname !== "/") page = STWPortal.instance.resolve(activeSession, url.pathname);
 			}
 		}
 		activeSession.setLanguage?.(supported ? language : defaultLanguage, true);
-		if (page && ["Page", "Area"].includes(page.type)) {
+		if (page && ["Page", "Area"].includes(page.element?.type)) {
 			url.pathname = page.pathname(activeSession);
 			destination = url.href;
 		}
@@ -160,7 +160,8 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 		const target = resolveAgentElement(portal, activeSession, pathname);
 		return serveAiAgentContract(portal, target, activeSession);
 	}
-	const element = STWPortal.instance.find(activeSession, pathname);
+	const resolved = STWPortal.instance.resolve(activeSession, pathname);
+	const element = resolved?.element || null;
 	const api = resolveAPIContent(element);
 	if (api && request.method !== "GET")
 		return secureResponse("Method not allowed", { status: 405, headers: { Allow: "GET" } });
@@ -169,7 +170,7 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 		if (!element && !pathname.includes("/."))
 			response = await serveFile(request, `./public${pathname}`);
 		else if (element?.type === "Page" || element?.type === "Area" || element?.type === "Portal")
-			response = await element.serve(request, session);
+			response = await resolved.node.serve(request, session, resolved);
 		else if (!api && typeof element?.serveResource === "function")
 			response = await element.serveResource(request, session);
 		else if (api) {
@@ -180,18 +181,24 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 				response = secureResponse("API content failed", { status: 500 });
 			}
 		} else if (element?.type && session.sockets.size > 0) {
-			let res;
-			try {
-				res = await element.serve(request, session);
-			} catch (error) {
-				res = await element.errorResponse(error, session);
-			}
-			if (res.status === 200) {
-				const text = await res.text();
-				for (const ws of session.sockets.values()) {
-					try {
-						ws.send(text);
-					} catch (_e) {
+			const contentSession = Object.assign(Object.create(Object.getPrototypeOf(session)), session);
+			contentSession.mountTrail = resolved?.trail || null;
+			if (resolved && !resolved.isVisible(contentSession)) {
+				response = secureResponse(null, { status: 204 });
+			} else {
+				let res;
+				try {
+					res = await element.serve(request, contentSession);
+				} catch (error) {
+					res = await element.errorResponse(error, contentSession);
+				}
+				if (res.status === 200) {
+					const text = await res.text();
+					for (const ws of session.sockets.values()) {
+						try {
+							ws.send(text);
+						} catch (_e) {
+						}
 					}
 				}
 			}

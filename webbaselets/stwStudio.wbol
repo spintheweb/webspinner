@@ -1688,8 +1688,10 @@ function _stwStudioPrepareOptionMenu() {
 			link.setAttribute("aria-keyshortcuts", shortcut.dataset.key);
 		}
 		if (!enabled[action]) {
-			if ((action === "child" && !target.menus) || (target.readonly && ["child", "duplicate", "delete"].includes(action)))
-				link.closest("li").hidden = true;
+			if ((action === "child" && !target.menus) || (target.readonly && ["child", "duplicate", "delete"].includes(action))) {
+				link.closest("li").remove();
+				continue;
+			}
 			link.setAttribute("aria-disabled", "true");
 			link.tabIndex = -1;
 		}
@@ -1708,21 +1710,7 @@ function _stwStudioPrepareOptionMenu() {
 			}
 		});
 	}
-	let hasVisibleBefore = false;
-	let pendingSeparator = null;
-	for (const li of menu.querySelectorAll("nav > menu > li")) {
-		if (li.querySelector(":scope > hr")) {
-			li.hidden = true;
-			if (hasVisibleBefore) pendingSeparator = li;
-			continue;
-		}
-		if (li.hidden) continue;
-		if (pendingSeparator) {
-			pendingSeparator.hidden = false;
-			pendingSeparator = null;
-		}
-		hasVisibleBefore = true;
-	}
+	stwCleanMenu(menu);
 }
 
 function _stwStudioBuildPickerCatalog(webbase, language) {
@@ -1752,6 +1740,7 @@ function _stwStudioBuildPickerCatalog(webbase, language) {
 			uuid: node.uuid,
 			type: node.type,
 			subtype: node.subtype || node.type,
+			ref: node.ref || "",
 			icon: node.icon || (node.type === "Portal" ? "globe" : node.type === "Area" ? "folder" : node.type === "Page" ? "page" : "rectangle"),
 			rawName,
 			plainName,
@@ -1838,7 +1827,8 @@ async function _stwStudioOpenElementPicker(options) {
 	const footer = document.createElement("footer");
 	const hint = document.createElement("span");
 	hint.setAttribute("role", "status");
-	hint.textContent = mode === "page" ? "Select a page."
+	hint.textContent = mode === "page" || mode === "page-shortcut" ? "Select a page."
+		: mode === "area-shortcut" ? "Select an area."
 		: mode === "shortcut" ? "Select a content."
 		: "Select an element.";
 	footer.append(hint);
@@ -1877,9 +1867,16 @@ async function _stwStudioOpenElementPicker(options) {
 		return;
 	}
 
+	const excludedAncestors = new Set();
+	if (excludeUuid && mode === "area-shortcut") {
+		const selfEntry = catalog.byUuid.get(excludeUuid);
+		for (let p = selfEntry?.parent; p; p = p.parent) excludedAncestors.add(p.uuid);
+	}
 	const isEligible = entry => {
 		if (excludeUuid && entry.uuid === excludeUuid) return false;
 		if (mode === "page") return entry.type === "Page";
+		if (mode === "page-shortcut") return entry.type === "Page" && !entry.ref;
+		if (mode === "area-shortcut") return entry.type === "Area" && !entry.ref && !excludedAncestors.has(entry.uuid);
 		if (mode === "shortcut") return entry.type === "Content" && String(entry.subtype || "").toLowerCase() !== "shortcut";
 		return true;
 	};
@@ -2202,7 +2199,7 @@ function _stwStudioPrepareElementPickers(root) {
 	if (!root) return;
 	for (const input of root.querySelectorAll("input[data-stw-element-picker]")) {
 		if (input.dataset.stwPickerReady === "true") continue;
-		_stwStudioAttachElementPicker(input, {
+		const controller = _stwStudioAttachElementPicker(input, {
 			mode: input.dataset.stwElementPicker || "any",
 			editable: input.dataset.stwPickerEditable === "true",
 			allowClear: input.dataset.stwPickerClear === "true",
@@ -2211,6 +2208,10 @@ function _stwStudioPrepareElementPickers(root) {
 			excludeUuid: input.dataset.stwPickerExclude || "",
 			expandUuid: input.dataset.stwPickerExpand || ""
 		});
+		if (input.dataset.stwHasChildren === "true") {
+			controller?.setDisabled?.(true);
+			input.placeholder = "Remove child elements to use as shortcut";
+		}
 	}
 	// Resolve raw UUIDs in locked/readonly forms (where WBLL renders plain text without <input>).
 	const readonlyLabels = [...root.querySelectorAll("label[data-stw-readonly-ref]")]
@@ -3663,7 +3664,8 @@ function _stwStudioTreeActionsEnabled(anchor, roles) {
 	const canTransfer = roles.includes("leaddeveloper") || roles.includes("root");
 	const canDevelop = roles.includes("developer");
 	const type = anchor.dataset.stwType;
-	const container = ["Portal", "Area", "Page"].includes(type);
+	const isShortcut = anchor.dataset.stwShortcut === "true";
+	const container = ["Portal", "Area", "Page"].includes(type) && !isShortcut;
 	const readonly = anchor.dataset.stwReadonly === "true";
 	const referenceWritable = anchor.dataset.stwReferenceWritable === "true";
 	const canAddToNode = canDevelop && !readonly && (type !== "Portal" || canTransfer);
@@ -3714,8 +3716,10 @@ function _stwStudioPrepareTreeMenu() {
 			link.setAttribute("aria-keyshortcuts", key === "Delete" ? "Delete" : `Control+${key} Meta+${key}`);
 		}
 		if (!enabled[action]) {
-			if (action === "approve" || anchor.dataset.stwReadonly === "true")
-				link.closest("li").hidden = true;
+			if (action === "approve" || anchor.dataset.stwReadonly === "true") {
+				link.closest("li").remove();
+				continue;
+			}
 			link.setAttribute("aria-disabled", "true");
 			link.tabIndex = -1;
 		}
@@ -3731,6 +3735,7 @@ function _stwStudioPrepareTreeMenu() {
 			_stwStudioTreeAction(action, current);
 		});
 	}
+	stwCleanMenu(menu);
 }
 
 document.addEventListener("keydown", async event => {
@@ -6386,7 +6391,7 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 						</option>
 					</options>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-02T14:29:06.889Z"
+	"modified": "2026-12-10T06:22:40.986Z"
 }</text></metadata></content><content uuid="c0eBz1gqITmDJFQJBPWWqsk" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion" sequence="0">
 					<name>
 						<text xml:lang="en" slug="structure"><![CDATA[Structure]]></text>
@@ -6433,6 +6438,8 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 							"<span data-stw-lock class='fa-light fa-fw fa-lock-open' aria-label='Locked by this session'></span>" :
 							"<span data-stw-lock class='fa-light fa-fw fa-lock' aria-label='Locked by another session'></span>") :
 							"<span data-stw-lock hidden></span>";
+						$shortcut := ($node.type = "Area" or $node.type = "Page") and $node.ref ?
+							"<span class='fa-light fa-fw fa-arrow-up-right-from-square' title='Shortcut' aria-label='Shortcut'></span>" : "";
 						$section := $node.type = "Content" ? (
 							$node.section = "" ? "<span class='fa-light fa-fw fa-rectangle' aria-label='No section'></span>" :
 							$node.section = "modal" ? "<span class='fa-light fa-fw fa-window-maximize' aria-label='Modal'></span>" :
@@ -6443,7 +6450,7 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 							$node.visibility = 2 ? "<span data-stw-visibility class='fa-thin fa-fw fa-eye-slash' aria-label='Hidden by inheritance'></span>" :
 							$node.visibility = 3 ? "<span data-stw-visibility class='fa-thin fa-fw fa-eye' aria-label='Visible by inheritance'></span>" : "";
 						$actions := "<i class='fa-light fa-fw fa-ellipsis stwStudioMenuIcon' role='button' tabindex='0' title='Element actions' aria-label='Element actions' aria-haspopup='dialog' onclick='_stwStudioTreeMenuClick(event)' onkeydown='_stwStudioIconKey(event)'></i>";
-						$badges := $lock & $section & $visibility & $actions;
+						$badges := $lock & $shortcut & $section & $visibility & $actions;
 						$editorurl := "/stws/edit/edit";
 						{
 							"icon": ($badges ? "<span style='float:right'>" & $badges & "</span>" : "") &
@@ -6455,6 +6462,7 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 							"previewpath": $path,
 							"editorurl": $editorurl,
 							"optiontarget": $exists($node.options) ? "true" : "false",
+							"shortcut": ($node.type = "Area" or $node.type = "Page") and $node.ref ? "true" : "false",
 							"readonly": $node.readonly ? "true" : "false",
 							"linkedroot": $node.linkedRoot ? "true" : "false",
 							"approved": $node.developmentApproved ? "true" : "false",
@@ -6467,7 +6475,7 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 					)};
 					$tree($, "/"))]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('closable="false"')ft(' ')apf\a('data-stw-name data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" data-stw-size="@@size" @@sectionless draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." onclick="_stwStudioEditTreeElement(event)"')]]></text>
+						<text xml:lang="en"><![CDATA[\s('closable="false"')ft(' ')apf\a('data-stw-name data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-shortcut="@@shortcut" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" data-stw-size="@@size" @@sectionless draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." onclick="_stwStudioEditTreeElement(event)"')]]></text>
 					</layout>
 				</content><content uuid="c3yHmo0bcieKXdrs7oi5WU1" origin="a1SbDf6uzrOfBICdIgscZx4" type="list" class="stwList stwStudioVisibilityRoles">
 					<name>
@@ -6552,7 +6560,9 @@ ft(' ')f\a('data-stw-file="@@file" data-stw-kind="@@kind" {role="@@role" tabinde
 					<text xml:lang="en">Roles @@roleicon</text>
 				</option>
 			</options>
-		</content><content uuid="c4io3MxccFKaoFZjpLcOChD" origin="a1SbDf6uzrOfBICdIgscZx4" type="tabs" section="main">
+		<metadata><text xml:lang="en">{
+	"modified": "2026-12-10T06:26:15.851Z"
+}</text></metadata><visibility><role id="developer" visibility="false"/><role id="leaddeveloper" visibility="true"/></visibility></content><content uuid="c4io3MxccFKaoFZjpLcOChD" origin="a1SbDf6uzrOfBICdIgscZx4" type="tabs" section="main">
 					<name>
 						<text xml:lang="en" slug="main"><![CDATA[Main]]></text>
 					</name>
@@ -6710,21 +6720,30 @@ t(' ')\a('role="status"')]]></text>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@locked} footer="@@footer"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Homepage')\a('data-stw-readonly-ref="@@mainpage" data-stw-picker-language="@@stwlanguage"')e(';mainpage;@@mainpage')\a('data-stw-element-picker="page" data-stw-picker-title="Select homepage" data-stw-picker-language="@@stwlanguage" placeholder="Click to select homepage"')l('Languages')e(';langs;@@langs')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')]]></text>
 					</layout>
-				</content><content uuid="c5lX478nFb2AGAYczVv6GeL" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
+				</content><content uuid="c5lX478nFb2AGAYczVv6GeL" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm" sequence="0">
 					<name>
 						<text xml:lang="en" slug="area-editor-form"><![CDATA[Area general]]></text>
 					</name>
-					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$, {"footer": "<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-stw-editor-action='stwsave'" & (locked ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' data-stw-editor-action='stwupdate'" & (locked ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"}])]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@locked} footer="@@footer"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Mainpage')\a('data-stw-readonly-ref="@@mainpage" data-stw-picker-language="@@stwlanguage"')e(';mainpage;@@mainpage')\a('data-stw-element-picker="page" data-stw-picker-title="Select mainpage" data-stw-picker-language="@@stwlanguage" data-stw-picker-expand="@@uuid" placeholder="Click to select mainpage"')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')]]></text>
-					</layout>
-				</content><content uuid="c4cyqOoqrUdFXnKqKNKH3WG" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
+					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$, {"ref": ref ? ref : "", "haschildren": $count(children) > 0 ? "true" : "false", "footer": "<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-stw-editor-action='stwsave'" & (locked ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' data-stw-editor-action='stwupdate'" & (locked ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"}])]]></query>
+					<layout><text xml:lang="en">\s('key="uuid" {disabled=@@locked} footer="@@footer"')
+
+h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')
+l('Name')e(';name;@@name')
+l('Slug')e(';slug;@@slug')
+l('Mainpage')\a('data-stw-readonly-ref="@@mainpage" data-stw-picker-language="@@stwlanguage"')e(';mainpage;@@mainpage')\a('data-stw-element-picker="page" data-stw-picker-title="Select mainpage" data-stw-picker-language="@@stwlanguage" data-stw-picker-expand="@@uuid" placeholder="Click to select mainpage"')
+l('Shortcut target')\a('data-stw-readonly-ref="@@ref" data-stw-picker-language="@@stwlanguage"')e(';ref;@@ref')\a('data-stw-element-picker="area-shortcut" data-stw-picker-title="Select target area" data-stw-picker-language="@@stwlanguage" data-stw-picker-exclude="@@uuid" data-stw-picker-clear="true" data-stw-has-children="@@haschildren" placeholder="Optional: mount another area here"')
+b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')
+
+j('_stwStudioPrepareEditors()')</text></layout>
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-09T16:41:25.385Z"
+}</text></metadata></content><content uuid="c4cyqOoqrUdFXnKqKNKH3WG" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
 					<name>
 						<text xml:lang="en" slug="page-editor-form"><![CDATA[Page general]]></text>
 					</name>
-					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$, {"footer": "<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-stw-editor-action='stwsave'" & (locked ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' data-stw-editor-action='stwupdate'" & (locked ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"}])]]></query>
+					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$, {"ref": ref ? ref : "", "haschildren": $count(children) > 0 ? "true" : "false", "footer": "<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-stw-editor-action='stwsave'" & (locked ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' data-stw-editor-action='stwupdate'" & (locked ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"}])]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@locked} footer="@@footer"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Template')e(';template;@@template')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')]]></text>
+						<text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@locked} footer="@@footer"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Template')e(';template;@@template')l('Shortcut target')\a('data-stw-readonly-ref="@@ref" data-stw-picker-language="@@stwlanguage"')e(';ref;@@ref')\a('data-stw-element-picker="page-shortcut" data-stw-picker-title="Select target page" data-stw-picker-language="@@stwlanguage" data-stw-picker-exclude="@@uuid" data-stw-picker-clear="true" data-stw-has-children="@@haschildren" placeholder="Optional: mount another page here"')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')]]></text>
 					</layout>
 				</content><content uuid="c2jRaNVKsjvqdp0ojbtcsUv" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
 					<name>

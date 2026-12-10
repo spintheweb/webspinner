@@ -303,6 +303,7 @@
 			</xs:element>
 		</xs:all>
 		<xs:attribute name="uuid" type="AreaUuidType" use="required" />
+		<xs:attribute name="ref" type="AreaUuidType" use="optional" />
 		<xs:attribute name="origin" type="OriginUuidType" use="required" />
 		<xs:attribute name="mainpage" type="PageUuidType" use="optional" />
 		<xs:attribute name="inheritContents" type="xs:boolean" use="optional" default="true" />
@@ -378,6 +379,7 @@
 			<xs:element name="children" type="PageChildrenType" minOccurs="0" />
 		</xs:all>
 		<xs:attribute name="uuid" type="PageUuidType" use="required" />
+		<xs:attribute name="ref" type="PageUuidType" use="optional" />
 		<xs:attribute name="origin" type="OriginUuidType" use="required" />
 		<xs:attribute name="template" type="xs:anyURI" use="optional" default="index.html" />
 		<xs:attribute name="sequence" type="xs:decimal" use="optional" />

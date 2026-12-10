@@ -14,7 +14,6 @@ COPY stwContents ./stwContents
 COPY stwElements ./stwElements
 COPY public ./public
 COPY webbaselets ./webbaselets
-COPY stwStyles ./stwStyles
 COPY deployment/entrypoint.sh deployment/docker.env ./deployment/
 COPY deployment/seed/connectors.json deployment/seed/users.json deployment/seed/webbase.wbol ./.data/
 COPY LICENSE README.md ./

@@ -1792,7 +1792,8 @@ test("modal menus render empty and dash options as separators, including through
 	const request = new Request("http://localhost/");
 	const menu = new STWMenus({ uuid: "separator-menu", subtype: "Menus", section: "modal", options });
 	let html = await menu.render(request, session);
-	assert.match(html, /Before.*<li><hr><\/li><li><hr><\/li>.*After/);
+	assert.match(html, /Before.*<li><hr><\/li>.*After/);
+	assert.doesNotMatch(html, /<li><hr><\/li><li><hr><\/li>/);
 	menu.section = "header";
 	html = await menu.render(request, session);
 	assert.doesNotMatch(html, /<hr>/);
@@ -1808,7 +1809,8 @@ test("modal menus render empty and dash options as separators, including through
 	try {
 		const result = await (await shortcut.serve(request, session)).json();
 		assert.equal(result.section, "modal");
-		assert.match(result.body, /Before.*<li><hr><\/li><li><hr><\/li>.*After/);
+		assert.match(result.body, /Before.*<li><hr><\/li>.*After/);
+		assert.doesNotMatch(result.body, /<li><hr><\/li><li><hr><\/li>/);
 		menu.section = "modal";
 		shortcut.section = "header";
 		const horizontal = await (await shortcut.serve(request, session)).json();
@@ -1819,6 +1821,108 @@ test("modal menus render empty and dash options as separators, including through
 		STWIndex.delete(menu.uuid);
 		STWConnectors.command = command;
 	}
+});
+
+test("vertical and modal menus clean up leading, trailing, and stacked separators server- and client-side", async () => {
+	const session = {
+		roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]),
+		portal: { find: () => undefined }
+	};
+	const request = new Request("http://localhost/");
+	const menu = new STWMenus({
+		uuid: "cleaned-menu", subtype: "Menus", section: "modal",
+		options: [
+			{},
+			{ name: { en: "Top hidden" }, ref: "#top-hidden", visibility: { guest: false } },
+			{ name: { en: "-" } },
+			{ name: { en: "First" }, ref: "#first" },
+			{},
+			{ name: { en: "Mid hidden" }, ref: "#mid-hidden", visibility: { guest: false } },
+			{ name: { en: "-" } },
+			{
+				name: { en: "Group" },
+				options: [
+					{},
+					{ name: { en: "Sub hidden top" }, ref: "#sub-top", visibility: { guest: false } },
+					{ name: { en: "-" } },
+					{ name: { en: "Sub A" }, ref: "#sub-a" },
+					{},
+					{ name: { en: "Sub hidden mid" }, ref: "#sub-mid", visibility: { guest: false } },
+					{ name: { en: "-" } },
+					{ name: { en: "Sub B" }, ref: "#sub-b" },
+					{},
+					{ name: { en: "Sub hidden bottom" }, ref: "#sub-bottom", visibility: { guest: false } }
+				]
+			},
+			{},
+			{ name: { en: "Bottom hidden" }, ref: "#bottom-hidden", visibility: { guest: false } },
+			{ name: { en: "-" } }
+		]
+	});
+	const html = await menu.render(request, session);
+	assert.doesNotMatch(html, /Top hidden|Mid hidden|Sub hidden|Bottom hidden/);
+	assert.doesNotMatch(html, /<menu><li><hr><\/li>|<li><hr><\/li><\/menu>|<li><hr><\/li><li><hr><\/li>/);
+	assert.match(html, /<menu><li><div><a href="#first">First<\/a><\/div><\/li><li><hr><\/li><li>.*<menu><li><div><a href="#sub-a">Sub A<\/a><\/div><\/li><li><hr><\/li><li><div><a href="#sub-b">Sub B<\/a><\/div><\/li><\/menu><\/li><\/menu>/);
+
+	const source = await menuClientSource();
+	const context = { window: { location: { pathname: "/home" }, matchMedia: () => ({ matches: true }) } };
+	runInNewContext(source, context);
+
+	const makeList = specs => {
+		const list = { children: [] };
+		for (const spec of specs) {
+			const item = {
+				id: spec.id,
+				hidden: Boolean(spec.hidden),
+				firstElementChild: spec.hr ? { tagName: "HR" } : null,
+				hasAttribute: name => Boolean(spec.attrs?.includes(name)),
+				remove() {
+					const idx = list.children.indexOf(this);
+					if (idx !== -1) list.children.splice(idx, 1);
+				}
+			};
+			list.children.push(item);
+		}
+		return list;
+	};
+
+	const modalList = makeList([
+		{ id: "hr-top", hr: true },
+		{ id: "hidden-top", hidden: true },
+		{ id: "hr-top-2", hr: true },
+		{ id: "copy" },
+		{ id: "paste", hidden: true },
+		{ id: "hr-mid-1", hr: true },
+		{ id: "new-area", hidden: true },
+		{ id: "new-page", hidden: true },
+		{ id: "hr-mid-2", hr: true },
+		{ id: "delete" },
+		{ id: "hr-bottom", hr: true },
+		{ id: "hidden-bottom", hidden: true }
+	]);
+	context.stwCleanMenu({ querySelectorAll: () => [modalList] });
+	assert.deepEqual(modalList.children.map(item => item.id), ["copy", "hr-mid-2", "delete"]);
+
+	const responsiveList = makeList([
+		{ id: "hr-1", hr: true },
+		{ id: "a" },
+		{ id: "hr-2", hr: true },
+		{ id: "hidden-mid", hidden: true },
+		{ id: "hr-3", hr: true },
+		{ id: "b" },
+		{ id: "hr-4", hr: true }
+	]);
+	const nav = {
+		dataset: { stwMenu: "vertical" },
+		classList: { contains: () => true, toggle: () => true },
+		querySelector: () => ({ classList: { remove() {} }, querySelectorAll: () => [] }),
+		querySelectorAll: selector => selector === "menu" ? [responsiveList] : []
+	};
+	context._stwUpdatePortalLayout([nav]);
+	assert.deepEqual(
+		responsiveList.children.filter(item => !item.hidden).map(item => item.id),
+		["a", "hr-3", "b"]
+	);
 });
 
 async function menuClientSource() {
@@ -9022,7 +9126,7 @@ test("WBLL c, r, i, and n handle inline choices, escaping, checked state, and co
 	);
 });
 
-test("disabled and enabled layout settings map form symbols to read-only equivalents in forms and tables", async () => {
+test("disabled and enabled layout settings disable inputs in forms and map symbols to read-only equivalents in tables", async () => {
 	const row = {
 		id: "7",
 		amount: "1234.5",
@@ -9058,25 +9162,21 @@ test("disabled and enabled layout settings map form symbols to read-only equival
 			layout: { en: `\\s('${flag}') ${bodyLayout}` }
 		});
 		const formHtml = await form.render(null, session, { fields, rows: [row] });
-		// e -> f (formatted), w -> f, m -> f (with CR/LF as <br>), d & s -> n
-		assert.match(formHtml, />Amount1,234\.50<\/label>/);
-		assert.match(formHtml, />Secrettop-secret<\/label>/);
-		assert.match(formHtml, />NotesLine 1<br>Line 2<br>Line &lt;3&gt;<\/label>/);
-		assert.match(formHtml, />RoleEditor<\/label>/);
-		assert.match(formHtml, />TagsAlpha, Beta<\/label>/);
+		// In non-table contents, form controls remain rendered with disabled and action buttons are omitted.
+		assert.match(formHtml, /<input[^>]*name="id"[^>]*\bdisabled\b[^>]*type="hidden">/);
+		assert.match(formHtml, /<input[^>]*type="number"[^>]*name="amount"[^>]*value="1234\.5"[^>]*\bdisabled\b/);
+		assert.match(formHtml, /<input[^>]*name="secret"[^>]*value="top-secret"[^>]*\bdisabled\b[^>]*type="password">/);
+		assert.match(formHtml, /<textarea[^>]*name="notes"[^>]*\bdisabled\b[^>]*>Line 1\r\nLine 2\nLine &lt;3&gt;<\/textarea>/);
+		assert.match(formHtml, /<select[^>]*name="role"[^>]*\bdisabled\b[^>]*>.*<option value="2" selected>Editor<\/option>/);
+		assert.match(formHtml, /<select[^>]*name="tags"[^>]*\bdisabled\b[^>]*>.*<option value="a" selected>Alpha<\/option><option value="b" selected>Beta<\/option>/);
+		assert.match(formHtml, /<input[^>]*name="doc"[^>]*\bdisabled\b[^>]*type="file">/);
 		// c & r remain rendered as disabled inputs (including standalone c)
 		assert.match(formHtml, /type="checkbox" value="1" checked disabled> Read/);
 		assert.match(formHtml, /type="checkbox" value="2" disabled> Write/);
 		assert.match(formHtml, /type="checkbox" value="4" checked disabled> Exec/);
 		assert.match(formHtml, /type="radio" value="b" checked disabled> Two/);
 		assert.match(formHtml, /<input[^>]*name="active"[^>]*\bdisabled\b[^>]*type="checkbox">/);
-		// No editable text/number/password/textarea/select/file inputs, no WBLL hidden input for id, no action buttons
-		assert.doesNotMatch(formHtml, /<input[^>]*name="amount"/);
-		assert.doesNotMatch(formHtml, /<input[^>]*type="password"/);
-		assert.doesNotMatch(formHtml, /<textarea\b/);
-		assert.doesNotMatch(formHtml, /<select\b/);
-		assert.doesNotMatch(formHtml, /<input[^>]*name="id"/);
-		assert.doesNotMatch(formHtml, /<input[^>]*type="file"/);
+		// Action buttons are omitted in disabled forms.
 		assert.doesNotMatch(formHtml, /<button\b/);
 
 		const table = new STWTable({
@@ -9903,6 +10003,310 @@ test("Studio Explorer and Query Builder use authenticated /wbol endpoints withou
 	assert.match(studioXml, /parameters="\/query-builder\/run\?stwqb=@stwqb"/);
 	const parsedStudio = new DOMParser().parseFromString(studioXml, "application/xml");
 	assert.equal(parsedStudio.getElementsByTagName("parsererror").length, 0);
+});
+
+test("Area and Page shortcuts resolve mounted routes, inheritance, breadcrumbs, menus, and WBLL UUID links with canonical fallback", async () => {
+	const ids = {
+		portal: "wAreaPageShortcutTest01",
+		home: "pAreaPageShortcutHome01",
+		portalHeader: "cAreaPageShortcutHead01",
+		support: "aAreaPageShortcutSupp01",
+		supportSide: "cAreaPageShortcutSide01",
+		ticketsMount: "aAreaPageShortcutMnt001",
+		ticketsMount2: "aAreaPageShortcutMnt002",
+		profileMount: "pAreaPageShortcutProf01",
+		stwc: "aAreaPageShortcutStwc01",
+		stwcBanner: "cAreaPageShortcutStwB01",
+		tickets: "aAreaPageShortcutTick01",
+		ticketsMenu: "cAreaPageShortcutMenu01",
+		ticketsNew: "cAreaPageShortcutNew001",
+		ticketsList: "pAreaPageShortcutList01",
+		ticketsListBody: "cAreaPageShortcutBody01",
+		ticketsDetail: "pAreaPageShortcutDet001",
+		account: "aAreaPageShortcutAcct01",
+		profile: "pAreaPageShortcutPrfT01",
+		profileForm: "cAreaPageShortcutPrfF01"
+	};
+	const portal = new STWPortal({
+		uuid: ids.portal,
+		type: "Portal",
+		mainpage: ids.home,
+		langs: ["en", "it"],
+		name: { en: "Portal", it: "Portale" },
+		slug: { en: "", it: "" },
+		visibility: { guest: true, user: true, root: true },
+		children: [
+			{
+				uuid: ids.portalHeader, type: "Content", subtype: "Text", section: "header", sequence: "1",
+				name: { en: "Header" }, slug: { en: "header" }, visibility: { user: true }
+			},
+			{
+				uuid: ids.home, type: "Page", name: { en: "Home", it: "Home" }, slug: { en: "home", it: "home" },
+				visibility: { guest: true, user: true }
+			},
+			{
+				uuid: ids.support, type: "Area",
+				name: { en: "Support", it: "Assistenza" }, slug: { en: "support", it: "assistenza" },
+				visibility: { user: true },
+				children: [
+					{
+						uuid: ids.supportSide, type: "Content", subtype: "Text", section: "rightPanel", sequence: "1",
+						name: { en: "Support Side" }, slug: { en: "support-side" }, visibility: { user: true }
+					},
+					{
+						uuid: ids.ticketsMount, type: "Area", ref: ids.tickets,
+						name: { en: "Tickets", it: "Segnalazioni" }, slug: { en: "tickets", it: "segnalazioni" },
+						visibility: { user: true }
+					}
+				]
+			},
+			{
+				uuid: ids.ticketsMount2, type: "Area", ref: ids.tickets,
+				name: { en: "Ops Tickets", it: "Ticket Ops" }, slug: { en: "ops-tickets", it: "ticket-ops" },
+				visibility: { user: true }
+			},
+			{
+				uuid: ids.profileMount, type: "Page", ref: ids.profile,
+				name: { en: "Profile", it: "Profilo" }, slug: { en: "profile", it: "profilo" },
+				visibility: { user: true }
+			},
+			{
+				uuid: ids.stwc, type: "Area",
+				name: { en: "STW Commons" }, slug: { en: "stwc" },
+				visibility: { user: true },
+				children: [
+					{
+						uuid: ids.stwcBanner, type: "Content", subtype: "Text", section: "leftPanel", sequence: "9",
+						name: { en: "STWC Banner" }, slug: { en: "stwc-banner" }, visibility: { user: true }
+					},
+					{
+						uuid: ids.tickets, type: "Area", mainpage: ids.ticketsList,
+						name: { en: "Tickets", it: "Tickets" }, slug: { en: "tickets", it: "tickets" },
+						visibility: { guest: false, user: true },
+						children: [
+							{
+								uuid: ids.ticketsMenu, type: "Content", subtype: "Menus", section: "leftPanel", sequence: "1",
+								name: { en: "Tickets Menu" }, slug: { en: "tickets-menu" },
+								options: [
+									{ name: { en: "List" }, ref: ids.ticketsList },
+									{ name: { en: "Detail" }, ref: ids.ticketsDetail }
+								]
+							},
+							{
+								uuid: ids.ticketsNew, type: "Content", subtype: "Form", section: "modal",
+								name: { en: "New Ticket", it: "Nuovo Ticket" }, slug: { en: "new", it: "nuovo" }
+							},
+							{
+								uuid: ids.ticketsList, type: "Page",
+								name: { en: "List", it: "Elenco" }, slug: { en: "list", it: "elenco" },
+								children: [
+									{
+										uuid: ids.ticketsListBody, type: "Content", subtype: "Text", section: "main", sequence: "1",
+										name: { en: "Ticket List" }, slug: { en: "ticket-list" }
+									}
+								]
+							},
+							{
+								uuid: ids.ticketsDetail, type: "Page",
+								name: { en: "Detail", it: "Dettaglio" }, slug: { en: "detail", it: "dettaglio" }
+							}
+						]
+					},
+					{
+						uuid: ids.account, type: "Area",
+						name: { en: "Account" }, slug: { en: "account" },
+						visibility: { user: true },
+						children: [
+							{
+								uuid: ids.profile, type: "Page",
+								name: { en: "Profile" }, slug: { en: "profile" },
+								children: [
+									{
+										uuid: ids.profileForm, type: "Content", subtype: "Form", section: "main", sequence: "1",
+										name: { en: "Profile Form" }, slug: { en: "profile-form" }
+									}
+								]
+							}
+						]
+					}
+				]
+			}
+		]
+	});
+
+	const makeSession = (lang = "en", roles = ["user"], mountTrail = null) => ({
+		sessionId: "area-page-shortcut-session",
+		portal,
+		roles,
+		mountTrail,
+		placeholders: new Map([["@@stwlanguage", lang], ["@@stwdefaultlanguage", "en"]])
+	});
+
+	try {
+		const enSession = makeSession("en");
+		const itSession = makeSession("it");
+
+		// 1. Area shortcut resolves descendants & mainpage, while canonical /stwc fallback keeps working
+		const mountedList = portal.resolve(enSession, "/support/tickets/list");
+		assert.equal(mountedList.element.uuid, ids.ticketsList);
+		assert.equal(mountedList.pathname(enSession), "/support/tickets/list");
+		assert.equal(mountedList.pathname(itSession), "/assistenza/segnalazioni/elenco");
+		assert.equal(mountedList.isVisible(enSession), true);
+
+		const mountedArea = portal.resolve(enSession, "/support/tickets");
+		assert.equal(mountedArea.node.uuid, ids.ticketsMount);
+		assert.equal(mountedArea.element.uuid, ids.tickets);
+		const areaMain = mountedArea.resolveMainpage(enSession);
+		assert.equal(areaMain.element.uuid, ids.ticketsList);
+		assert.equal(areaMain.pathname(enSession), "/support/tickets/list");
+
+		const mountedModal = portal.resolve(enSession, "/support/tickets/new");
+		assert.equal(mountedModal.element.uuid, ids.ticketsNew);
+		assert.equal(mountedModal.pathname(enSession), "/support/tickets/new");
+
+		const canonicalList = portal.resolve(enSession, "/stwc/tickets/list");
+		assert.equal(canonicalList.element.uuid, ids.ticketsList);
+		assert.equal(canonicalList.pathname(enSession), "/stwc/tickets/list");
+
+		// 2. Page shortcut resolves at /profile and /profilo, keeping /stwc/account/profile fallback
+		const mountedProfile = portal.resolve(enSession, "/profile");
+		assert.equal(mountedProfile.node.uuid, ids.profileMount);
+		assert.equal(mountedProfile.element.uuid, ids.profile);
+		assert.equal(mountedProfile.pathname(enSession), "/profile");
+		assert.equal(mountedProfile.pathname(itSession), "/profilo");
+		assert.equal(portal.resolve(enSession, "/stwc/account/profile").element.uuid, ids.profile);
+
+		// 3. Content inheritance skips stwc and uses the host mount chain + target subtree contents
+		const mountedListContents = mountedList.element.contents(enSession, true, mountedList.trail);
+		assert.ok(mountedListContents.includes(ids.ticketsListBody));
+		assert.ok(mountedListContents.includes(ids.ticketsMenu));
+		assert.ok(mountedListContents.includes(ids.supportSide));
+		assert.ok(mountedListContents.includes(ids.portalHeader));
+		assert.ok(!mountedListContents.includes(ids.stwcBanner));
+
+		const mountedProfileContents = mountedProfile.element.contents(enSession, true, mountedProfile.trail);
+		assert.ok(mountedProfileContents.includes(ids.profileForm));
+		assert.ok(mountedProfileContents.includes(ids.portalHeader));
+		assert.ok(!mountedProfileContents.includes(ids.stwcBanner));
+
+		// 4. Visibility requires both shortcut and target
+		const guestSession = makeSession("en", ["guest"]);
+		assert.equal(mountedList.isVisible(guestSession), false);
+		assert.deepEqual(mountedList.element.contents(guestSession, true, mountedList.trail), []);
+
+		// 5. Breadcrumbs follow the mounted trail without leaking /stwc
+		const breadcrumbs = new STWBreadcrumbs({ uuid: "cAreaPageShortcutBrd001", subtype: "Breadcrumbs" });
+		const crumbsEn = await breadcrumbs.render(new Request("http://localhost/support/tickets/list"), enSession, { fields: [], rows: [] });
+		assert.match(crumbsEn, /href="\/support">Support<\/a>\/<a href="\/support\/tickets">Tickets<\/a>\/<a href="\/support\/tickets\/list">List<\/a>/);
+		assert.doesNotMatch(crumbsEn, /stwc|STW Commons/);
+		const crumbsIt = await breadcrumbs.render(new Request("http://localhost/assistenza/segnalazioni/elenco"), itSession, { fields: [], rows: [] });
+		assert.match(crumbsIt, /href="\/assistenza">Assistenza<\/a>\/<a href="\/assistenza\/segnalazioni">Segnalazioni<\/a>\/<a href="\/assistenza\/segnalazioni\/elenco">Elenco<\/a>/);
+
+		// 6. WBLL a() and b() resolve UUIDs using active mount first, then host shortcut, then canonical fallback
+		const opsList = portal.resolve(enSession, "/ops-tickets/list");
+		const opsSession = makeSession("en", ["user"], opsList.trail);
+		const wbllLayout = new STWLayout(`a('${ids.ticketsDetail}')t('Detail')a('${ids.ticketsNew}')t('New')b('${ids.ticketsList};stwinsert')t('Save')`);
+		const opsRendered = await wbllLayout.render([], opsSession.placeholders, opsSession, "", ids.ticketsListBody);
+		assert.match(opsRendered.HTML, /href="\/ops-tickets\/detail"/);
+		assert.match(opsRendered.HTML, /href="\/ops-tickets\/new"/);
+		assert.match(opsRendered.HTML, /formaction="\/ops-tickets\/list"/);
+
+		// Outside any mount (e.g. header widget on home page): picks host shortcut (/support/tickets/...)
+		const homeRendered = await wbllLayout.render([], enSession.placeholders, enSession, "", ids.portalHeader);
+		assert.match(homeRendered.HTML, /href="\/support\/tickets\/detail"/);
+		assert.match(homeRendered.HTML, /href="\/support\/tickets\/new"/);
+		assert.match(homeRendered.HTML, /formaction="\/support\/tickets\/list"/);
+
+		// Profile link resolves to direct Page shortcut /profile (localized /profilo)
+		const profileLink = new STWLayout(`a('${ids.profile}')t('Me')`);
+		assert.match((await profileLink.render([], enSession.placeholders, enSession, "", ids.portalHeader)).HTML, /href="\/profile"/);
+		assert.match((await profileLink.render([], itSession.placeholders, itSession, "", ids.portalHeader)).HTML, /href="\/profilo"/);
+
+		// 7. STWMenus resolves mounted paths for Area/Page shortcuts and target UUIDs
+		const ticketsMenu = STWIndex.get(ids.ticketsMenu);
+		const menuHtml = await ticketsMenu.render(new Request("http://localhost/ops-tickets/list"), opsSession);
+		assert.match(menuHtml, /href="\/ops-tickets\/list"/);
+		assert.match(menuHtml, /href="\/ops-tickets\/detail"/);
+
+		const topMenu = new STWMenus({
+			uuid: "cAreaPageShortcutTopM01", subtype: "Menus",
+			options: [
+				{ name: { en: "Support Tickets" }, ref: ids.ticketsMount },
+				{ name: { en: "My Profile" }, ref: ids.profileMount }
+			]
+		});
+		const topMenuHtml = await topMenu.render(new Request("http://localhost/"), enSession);
+		assert.match(topMenuHtml, /href="\/support\/tickets\/list"/);
+		assert.match(topMenuHtml, /href="\/profile"/);
+
+		// 8. Childless invariant enforced on Area & Page shortcuts
+		assert.throws(() => new STWArea({
+			uuid: "aAreaPageShortcutBad001", ref: ids.tickets, name: { en: "Bad" },
+			children: [{ uuid: "pAreaPageShortcutBadP01", type: "Page", name: { en: "Child" } }]
+		}), /cannot contain children/i);
+		assert.throws(() => new STWPage({
+			uuid: "pAreaPageShortcutBad002", ref: ids.profile, name: { en: "Bad" },
+			children: [{ uuid: "cAreaPageShortcutBadC01", type: "Content", subtype: "Text", name: { en: "Child" } }]
+		}), /cannot contain children/i);
+		assert.throws(() => STWIndex.get(ids.support).update(enSession, { ref: ids.tickets }), /cannot become a shortcut/i);
+
+		// 9. WBOL API enforces childless shortcuts, rejects shortcut chaining and ancestor cycles
+		const devSession = makeSession("en", ["root", "leaddeveloper", "developer", "user"]);
+		const addChildRes = await handleWbolApi(new Request("http://localhost/wbol", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ parentId: ids.ticketsMount, element: { type: "Page", name: { en: "Nope" } } })
+		}), devSession);
+		assert.equal(addChildRes.status, 400);
+		assert.match((await addChildRes.json()).error, /cannot contain children/i);
+
+		const chainRes = await handleWbolApi(new Request("http://localhost/wbol", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ parentId: ids.portal, element: { type: "Area", ref: ids.ticketsMount, name: { en: "Chain" } } })
+		}), devSession);
+		assert.equal(chainRes.status, 400);
+		assert.match((await chainRes.json()).error, /cannot be another shortcut/i);
+
+		const cycleRes = await handleWbolApi(new Request("http://localhost/wbol", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ parentId: ids.support, element: { type: "Area", ref: ids.support, name: { en: "Cycle" } } })
+		}), devSession);
+		assert.equal(cycleRes.status, 400);
+		assert.match((await cycleRes.json()).error, /ancestor/i);
+
+		// 10. WBOL parse & export round-trip preserves ref on Area and Page shortcuts
+		const roundTripXml = `<?xml version="1.0" encoding="UTF-8"?>
+<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="wShortcutRoundTrip00001" mainpage="pShortcutRoundTripH001" langs="en">
+	<name><text xml:lang="en" slug="">Portal</text></name>
+	<children>
+		<page uuid="pShortcutRoundTripH001" origin="wShortcutRoundTrip00001"><name><text xml:lang="en" slug="home">Home</text></name></page>
+		<area uuid="aShortcutRoundTripA001" origin="wShortcutRoundTrip00001" ref="${ids.tickets}"><name><text xml:lang="en" slug="tickets">Tickets</text></name></area>
+		<page uuid="pShortcutRoundTripP001" origin="wShortcutRoundTrip00001" ref="${ids.profile}"><name><text xml:lang="en" slug="profile">Profile</text></name></page>
+	</children>
+</webbase>`;
+		const parsedDef = WBOL(roundTripXml);
+		const rtPortal = new STWPortal(parsedDef);
+		registerWBOLExportSource(rtPortal, rtPortal, parsedDef);
+		try {
+			const exportedXml = exportWBOL(rtPortal);
+			assert.match(exportedXml, new RegExp(`uuid="aShortcutRoundTripA001"[^>]*ref="${ids.tickets}"`));
+			assert.match(exportedXml, new RegExp(`uuid="pShortcutRoundTripP001"[^>]*ref="${ids.profile}"`));
+		} finally {
+			for (const id of ["wShortcutRoundTrip00001", "pShortcutRoundTripH001", "aShortcutRoundTripA001", "pShortcutRoundTripP001"])
+				STWIndex.delete(id);
+		}
+
+		// 11. stwCommon.wbol and stwStudio.wbol parse cleanly and stwCommon.wbol has no hardcoded /stwc/ paths
+		const commonXml = await readFile("./webbaselets/stwCommon.wbol", "utf8");
+		assert.doesNotMatch(commonXml, /\/stwc\//);
+		assert.equal(WBOL(commonXml).type, "Area");
+		const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+		assert.equal(WBOL(studioXml).type, "Area");
+	} finally {
+		for (const id of Object.values(ids)) STWIndex.delete(id);
+	}
 });
 
 function createFakeSqlClient(type, capture) {

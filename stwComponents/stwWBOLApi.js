@@ -452,10 +452,14 @@ async function handleWbolApi(request, session) {
 			if (!(parent instanceof STWElement) || parent instanceof STWContent) {
 				return jsonResponse({ error: "Parent element not found or cannot contain children" }, 400);
 			}
+			if ((parent instanceof STWArea || parent instanceof STWPage) && parent.ref) {
+				return jsonResponse({ error: "Shortcut elements cannot contain children" }, 400);
+			}
 			if (isProtectedWebbaselet(parent)) return jsonResponse({ error: "Webbaselet is read-only" }, 403);
 			if (!canEditElement(session, parent)) return jsonResponse({ error: "Forbidden" }, 403);
 			if (blockedByOther(parent, session)) return jsonResponse({ error: "Element is blocked by another session" }, 409);
 			validateDefinitionTree(body.element);
+			validateElementShortcutRef(body.element.type, body.element.ref, null, parent);
 			const definitionIds = collectDefinitionIds(body.element);
 			if (new Set(definitionIds).size !== definitionIds.length || definitionIds.some((elementId) => STWIndex.has(elementId))) {
 				return jsonResponse({ error: "Element UUID already exists" }, 409);
@@ -543,6 +547,9 @@ async function handleWbolApi(request, session) {
 				if (!(newParent instanceof STWPortal || newParent instanceof STWArea || newParent instanceof STWPage)) {
 					return jsonResponse({ error: "Parent element not found or cannot contain children" }, 400);
 				}
+				if ((newParent instanceof STWArea || newParent instanceof STWPage) && newParent.ref) {
+					return jsonResponse({ error: "Shortcut elements cannot contain children" }, 400);
+				}
 				if (element instanceof STWArea && newParent instanceof STWPage) {
 					return jsonResponse({ error: "An area cannot be a child of a page" }, 400);
 				}
@@ -571,6 +578,15 @@ async function handleWbolApi(request, session) {
 				return jsonResponse({ error: "Elements cannot move across linked webbaselet boundaries" }, 409);
 			if (moveTo && (treeBlockedByOther(element, session) || blockedByOther(moveTo, session) || blockedByOther(element.parent, session)))
 				return jsonResponse({ error: "Element is blocked by another session" }, 409);
+			if ((element instanceof STWArea || element instanceof STWPage) && "ref" in updates) {
+				if (typeof updates.ref !== "string") return jsonResponse({ error: "ref must be a string" }, 400);
+				const nextRef = updates.ref.trim();
+				if (nextRef && element.children.length)
+					return jsonResponse({ error: "Elements with children cannot become shortcuts" }, 400);
+				validateElementShortcutRef(element.type, nextRef, element, moveTo || element.parent);
+			} else if (moveTo && element instanceof STWArea && element.ref) {
+				validateElementShortcutRef(element.type, element.ref, element, moveTo);
+			}
 			if (replacement) replacement.blocked = element.blocked;
 			(replacement || element).update(localizedSession, updates);
 			if (replacement) {
@@ -691,6 +707,8 @@ function canEditElement(session, element) {
 async function importWebbaselet(session, parent, xml, mode = "import") {
 	if (!(parent instanceof STWPortal || parent instanceof STWArea || parent instanceof STWPage))
 		throw new TypeError("Destination cannot contain children");
+	if ((parent instanceof STWArea || parent instanceof STWPage) && parent.ref)
+		throw new TypeError("Shortcut elements cannot contain children");
 	if (isProtectedWebbaselet(parent)) throw new AdminApiError(403, "Webbaselet is read-only");
 	if (blockedByOther(parent, session)) throw new AdminApiError(409, "Destination is blocked by another session");
 	let definition;
@@ -748,6 +766,8 @@ async function importWebbaselet(session, parent, xml, mode = "import") {
 		};
 		await validateOptions(node.options);
 		for (const child of node.children || []) {
+			if ((node.type === "Area" || node.type === "Page") && node.ref)
+				throw new TypeError("Shortcut elements cannot contain children");
 			if (node.type === "Content" || node.type === "Page" && child.type !== "Content")
 				throw new TypeError(`Invalid child of ${node.type}`);
 			await validate(child);
@@ -1075,11 +1095,17 @@ async function handleMoveRoute(request, element, session) {
 		if (!(destination instanceof STWPortal || destination instanceof STWArea || destination instanceof STWPage)) {
 			return jsonResponse({ error: "Destination must be a Portal, Area, Page, or option-capable Content" }, 400);
 		}
+		if ((destination instanceof STWArea || destination instanceof STWPage) && destination.ref) {
+			return jsonResponse({ error: "Shortcut elements cannot contain children" }, 400);
+		}
 		if (element instanceof STWArea && destination instanceof STWPage) {
 			return jsonResponse({ error: "An area cannot be a child of a page" }, 400);
 		}
 		if (destination === element || isDescendantOf(destination, element)) {
 			return jsonResponse({ error: "An element cannot be moved into itself or its descendants" }, 400);
+		}
+		if (element instanceof STWArea && element.ref) {
+			validateElementShortcutRef(element.type, element.ref, element, destination);
 		}
 		const link = linkedRoot(element);
 		if (link?.element !== element && link !== linkedRoot(destination))
@@ -1598,6 +1624,26 @@ function collectDefinitionIds(definition) {
 	}
 	return ids;
 }
+function validateElementShortcutRef(elementType, ref, selfElement = null, destinationParent = null) {
+	if (!ref || (elementType !== "Area" && elementType !== "Page")) return;
+	const targetId = typeof ref === "string" ? ref.trim() : "";
+	if (!targetId) return;
+	const target = STWIndex.get(targetId);
+	if (!target) throw new TypeError("Shortcut target not found");
+	if (elementType === "Area") {
+		if (!(target instanceof STWArea)) throw new TypeError("Area shortcut target must be an Area");
+		if (target.ref) throw new TypeError("Shortcut target cannot be another shortcut");
+		if (selfElement && (target === selfElement || isDescendantOf(selfElement, target)))
+			throw new TypeError("Area shortcut cannot reference itself or an ancestor");
+		if (destinationParent && (target === destinationParent || isDescendantOf(destinationParent, target)))
+			throw new TypeError("Area shortcut cannot reference an ancestor");
+	} else if (elementType === "Page") {
+		if (!(target instanceof STWPage)) throw new TypeError("Page shortcut target must be a Page");
+		if (target.ref) throw new TypeError("Shortcut target cannot be another shortcut");
+		if (selfElement && target === selfElement)
+			throw new TypeError("Page shortcut cannot reference itself");
+	}
+}
 function validateDefinitionTree(definition) {
 	if ("visibility" in definition) {
 		throw new AdminApiError(403, "Use the visibility route to change role visibility");
@@ -1615,6 +1661,10 @@ function validateDefinitionTree(definition) {
 	const kind = typeof definition.subtype === "string" ? definition.subtype : definition.type;
 	if (typeof kind !== "string" || !STWFactory[kind] || kind === "Portal") {
 		throw new TypeError(`Unknown or unsupported element type: ${String(kind || "")}`);
+	}
+	if ((definition.type === "Area" || definition.type === "Page") && definition.ref &&
+		Array.isArray(definition.children) && definition.children.length > 0) {
+		throw new TypeError("Shortcut elements cannot contain children");
 	}
 	if (definition.children === void 0) return;
 	if (!Array.isArray(definition.children)) throw new TypeError("element.children must be an array");

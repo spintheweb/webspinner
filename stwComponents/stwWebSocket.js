@@ -68,22 +68,28 @@ function handleWebSocket(request, socket, session, stwSessions) {
 			session.tz = data.options.tz || "UTC";
 		}
 		let resourcesToProcess = [];
-		let element = STWPortal.instance.find(requestSession, data.resource);
-		if (element instanceof STWArea) {
-			if (!(element.isVisible(requestSession) & 1)) {
+		let resolved = STWPortal.instance.resolve(requestSession, data.resource);
+		let element = resolved?.element || null;
+		if (resolved && element instanceof STWArea) {
+			if (!resolved.isVisible(requestSession)) {
 				socket.send(JSON.stringify({ method: "REDIRECT", url: "/" }));
 				return;
 			}
-			element = STWPortal.index.get(element.mainpage);
+			resolved = resolved.resolveMainpage(requestSession);
+			element = resolved?.element || null;
 		}
-		if (element instanceof STWPage && !(element.isVisible(requestSession) & 1)) {
+		if (resolved && element instanceof STWPage && !resolved.isVisible(requestSession)) {
 			socket.send(JSON.stringify({ method: "REDIRECT", url: "/" }));
 			return;
 		}
+		const mountTrail = resolved?.trail || null;
+		const contentSession = Object.assign(Object.create(Object.getPrototypeOf(requestSession)), requestSession, { mountTrail });
 		if (data.method === "PATCH") {
 			if (element instanceof STWPage) {
-				resourcesToProcess = element.contents(requestSession, typeof data.options.recurse == "undefined" ? true : data.options.recurse) || [];
+				resourcesToProcess = element.contents(contentSession, typeof data.options.recurse == "undefined" ? true : data.options.recurse, mountTrail) || [];
 			} else if (element) {
+				const hiddenShortcut = mountTrail?.some((entry) => entry.node !== entry.target && !(entry.node.isVisible(contentSession) & 1));
+				if (hiddenShortcut) return;
 				resourcesToProcess = [data.resource];
 			}
 		} else if (data.method === "HEAD") {
@@ -91,9 +97,9 @@ function handleWebSocket(request, socket, session, stwSessions) {
 			socket.send(JSON.stringify({
 				method: "AUTH",
 				canStudio,
-				...(canStudio && element instanceof STWPage ? { pageId: element.uuid } : {})
+				...(canStudio && element instanceof STWPage ? { pageId: resolved.node.uuid } : {})
 			}));
-			resourcesToProcess = element instanceof STWPage ? element.contents(session) : [];
+			resourcesToProcess = element instanceof STWPage ? element.contents(contentSession, true, mountTrail) : [];
 		}
 		if (resourcesToProcess.length === 0) {
 			if (typeof data.options?.studioBlockToken === "string")
@@ -102,7 +108,7 @@ function handleWebSocket(request, socket, session, stwSessions) {
 		}
 		const finalData = [];
 		for (const resource of resourcesToProcess) {
-			const found = STWPortal.instance.find(requestSession, resource);
+			const found = STWPortal.instance.find(contentSession, resource);
 			if (!found) {
 				finalData.push({ method: "DELETE", id: resource });
 			} else {
@@ -124,7 +130,7 @@ function handleWebSocket(request, socket, session, stwSessions) {
 						: data.method === "PATCH" && data.options.sections?.includes(content.section) ? content : void 0;
 					const response = await content.serve(
 						syntheticRequest,
-						requestSession,
+						contentSession,
 						refOverride
 					);
 					if (response.status === 200) {
@@ -144,7 +150,7 @@ function handleWebSocket(request, socket, session, stwSessions) {
 						});
 					}
 				} catch (error) {
-					const result = await (await content.errorResponse(error, requestSession)).json();
+					const result = await (await content.errorResponse(error, contentSession)).json();
 					finalData.push(result);
 				}
 			}

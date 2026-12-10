@@ -20,20 +20,26 @@ import { registerElement } from "../stwComponents/stwFactory.js";
 import { debugLog } from "../stwComponents/stwConfig.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
 import { STWElement } from "./stwElement.js";
+import { STWIndex } from "./stwIndex.js";
 
 class STWPage extends STWElement {
 	icon = "file-lines";
 	template;
+	ref;
 
 	constructor(page) {
 		super(page);
-		this.template = page.template || "index.html";
+		this.ref = typeof page.ref === "string" ? page.ref.trim() : "";
+		this.template = page.template || (this.ref ? "" : "index.html");
+		if (this.ref && this.children.length)
+			throw new TypeError("Shortcut pages cannot contain children");
 	}
 
 	toLocalizedJSON(session) {
 		return {
 			...super.toLocalizedJSON(session),
-			template: this.template
+			template: this.template,
+			ref: this.ref
 		};
 	}
 
@@ -46,11 +52,44 @@ class STWPage extends STWElement {
     * @param session The current session
     * @returns String array of contents ids
     */
-	contents(session, recurse = true) {
+	contents(session, recurse = true, trail = null) {
 		if (!(this.isVisible(session) & 1)) return [];
+		if (Array.isArray(trail) && trail.length) {
+			for (const entry of trail) {
+				if (entry.node !== entry.target && !(entry.node.isVisible(session) & 1)) return [];
+			}
+		}
 		const contents = this.children.filter((content) => content.section && !/(modal|modeless)/.test(content.section) && content.isVisible(session) & 1).map((content) => content.uuid);
-		if (recurse)
-			climb(this.parent, contents, recurse);
+		if (recurse) {
+			if (Array.isArray(trail) && trail.length) {
+				const pushSectioned = (element) => {
+					element.children
+						.filter((content) => content.section && !/(modal|modeless)/.test(content.section) && content.isVisible(session) & 1)
+						.forEach((content) => contents.push(content.uuid));
+				};
+				let stopped = false;
+				for (let i = trail.length - 2; i >= 0; i--) {
+					const { node, target } = trail[i];
+					if (node !== target) {
+						pushSectioned(target);
+						if (target.inheritContents === false) { stopped = true; break; }
+						pushSectioned(node);
+						if (node.inheritContents === false) { stopped = true; break; }
+					} else {
+						pushSectioned(node);
+						if (node.inheritContents === false) { stopped = true; break; }
+					}
+				}
+				if (!stopped) {
+					for (let ancestor = trail[0].node.parent; ancestor; ancestor = ancestor.parent) {
+						pushSectioned(ancestor);
+						if (ancestor.inheritContents === false) break;
+					}
+				}
+			} else {
+				climb(this.parent, contents, recurse);
+			}
+		}
 		return contents;
 		function climb(element, contents2, recurse2) {
 			if (element) {
@@ -68,19 +107,34 @@ class STWPage extends STWElement {
     * @param session The current session
     * @returns - A response for the request
     */
-	async serve(req, session) {
-		if (!(this.isVisible(session) & 1))
+	async serve(req, session, resolved) {
+		if (this.ref) {
+			const target = STWIndex.get(this.ref);
+			if (!(target instanceof STWPage) || target.ref || !(this.isVisible(session) & 1) || !(target.isVisible(session) & 1))
+				return secureResponse(null, { status: 302, headers: { Location: "/" } });
+			return target.serve(req, session, { ...resolved, shortcutNode: this });
+		}
+		if (!(this.isVisible(session) & 1) || (resolved?.isVisible && !resolved.isVisible(session)))
 			return secureResponse(null, { status: 302, headers: { Location: "/" } });
-		debugLog(`${(new Date()).toISOString()}: ${this.type} (${this.pathname(session)}) [${this.uuid}]`);
-		const response = await serveFile(req, `./public/${this.template}`);
-		if (/^\/stws(?:\/|$)/.test(this.pathname(session)))
+		const mountedPath = resolved?.pathname ? resolved.pathname(session) : this.pathname(session);
+		const template = resolved?.shortcutNode?.template || resolved?.node?.template || this.template || "index.html";
+		debugLog(`${(new Date()).toISOString()}: ${this.type} (${mountedPath}) [${this.uuid}]`);
+		const response = await serveFile(req, `./public/${template}`);
+		if (/^\/stws(?:\/|$)/.test(mountedPath) || /^\/stws(?:\/|$)/.test(this.pathname(session)))
 			response.headers.append("Content-Security-Policy", "frame-ancestors 'none'");
 		return response;
 	}
 
 	update(session, data) {
+		if (typeof data.ref === "string") {
+			const nextRef = data.ref.trim();
+			if (nextRef && this.children.length)
+				throw new TypeError("A page with children cannot become a shortcut");
+			this.ref = nextRef;
+		}
 		super.update(session, data);
-		this.template = data.template || this.template;
+		if (typeof data.template === "string")
+			this.template = data.template.trim() || (this.ref ? "" : "index.html");
 	}
 }
 
