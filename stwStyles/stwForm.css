@@ -2,7 +2,7 @@
 	padding: var(--padding);
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.25rem;
+	gap: 0.5rem;
 }
 
 .stwCompact form {
@@ -14,10 +14,18 @@
 .stwHorizontal form {
 	padding: 0 !important;
 	align-items: center;
+	gap: 0.25rem;
 }
 .stwHorizontal > section {
 	display: flex !important;
 	flex-direction: row !important;
+}
+
+.stwForm .stwLine {
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+	min-width: 0;
 }
 
 .stwForm label {
@@ -25,11 +33,13 @@
 	font-weight: bolder;
 	display: flex;
 	flex-direction: column;
+	min-width: 0;
 }
 
 .stwForm input,
 .stwForm textarea,
 .stwForm select {
+	box-sizing: border-box;
 	margin: var(--padding) 0 0;
 	padding: var(--padding);
 }
@@ -42,14 +52,48 @@
 	background-color: var(--error) !important;
 }
 
-.stwForm label:has(> input[type="text"]),
-.stwForm label:has(> input:not([type])),
-.stwForm label:has(> textarea) {
+.stwForm label:has(> input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="button"]):not([type="submit"])),
+.stwForm label:has(> textarea),
+.stwForm label:has(> select) {
 	flex: 1 1 12rem;
 }
 
+.stwForm label > input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="button"]):not([type="submit"]),
+.stwForm label > select,
 .stwForm input[type="text"] {
 	width: 100%;
+}
+
+.stwForm fieldset.stwChoices,
+.stwForm .stwChoices fieldset {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 1rem;
+	margin: 0;
+	padding: var(--padding-reduced) var(--padding);
+	border: thin solid var(--border);
+	min-width: 0;
+}
+
+.stwForm fieldset.stwChoices:has(> label:only-child) {
+	border: none;
+	padding: var(--padding-reduced) 0;
+}
+
+.stwForm .stwChoices label {
+	flex-direction: row;
+	align-items: center;
+	gap: 0.4rem;
+	font-weight: normal;
+	cursor: pointer;
+}
+
+.stwForm .stwChoices input[type="checkbox"],
+.stwForm .stwChoices input[type="radio"] {
+	margin: 0;
+	padding: 0;
+	width: auto;
 }
 
 .stwForm textarea {

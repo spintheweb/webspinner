@@ -193,23 +193,31 @@ body:has(.stwMenusNav) > :is(#header, #frame, #footer) {
 }
 
 @media (max-width: 1024px) {
-	body:not(.stwStudioPage) .stwMenusNav .stwMenuItems {
+	body:not(.stwStudioPage) .stwMenusNav:not(.stwVerticalMenu) .stwMenuRoot > .stwMenuItems {
+		flex-wrap: wrap;
+	}
+
+	body:not(.stwStudioPage) .stwMenusNav:not(.stwVerticalMenu) .stwMenuItems li > menu {
 		max-width: calc(100vw - 2 * var(--padding));
 	}
 
-	body:not(.stwStudioPage) .stwMenusNav .stwMenuItems li {
+	body:not(.stwStudioPage) .stwMenusNav.stwVerticalMenu .stwMenuItems {
+		max-width: calc(100vw - 2 * var(--padding));
+	}
+
+	body:not(.stwStudioPage) .stwMenusNav.stwVerticalMenu .stwMenuItems li {
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
 
-	body:not(.stwStudioPage) .stwMenusNav .stwMenuItems li > menu {
+	body:not(.stwStudioPage) .stwMenusNav.stwVerticalMenu .stwMenuItems li > menu {
 		display: none;
 		position: static;
 		border: 0;
 		margin-left: var(--padding);
 	}
 
-	body:not(.stwStudioPage) .stwMenusNav .stwMenuItems li.stwMenuOpen > menu {
+	body:not(.stwStudioPage) .stwMenusNav.stwVerticalMenu .stwMenuItems li.stwMenuOpen > menu {
 		display: block;
 	}
 }

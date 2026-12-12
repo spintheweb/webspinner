@@ -29,13 +29,35 @@ import { releaseSessionBlocks } from "./stwWBOLApi.js";
 import { negotiateLanguage } from "./stwLocalization.js";
 
 const SESSION_CLEANUP_GRACE_PERIOD_MS = 3e4;
+const WS_HEARTBEAT_INTERVAL_MS = 3e4;
 
-function handleWebSocket(request, socket, session, stwSessions) {
+function handleWebSocket(request, socket, session, stwSessions, heartbeatIntervalMs = WS_HEARTBEAT_INTERVAL_MS) {
 	const url = new URL(request.url);
 	const tabId = url.searchParams.get("tab") || newId();
 	const prev = session.sockets.get(tabId);
 	session.sockets.set(tabId, socket);
 	const unregisterStudioConnection = registerStudioConnection(socket, session);
+
+	let heartbeat;
+	if (typeof socket.ping === "function" && typeof socket.terminate === "function") {
+		let isAlive = true;
+		socket.on("pong", () => {
+			isAlive = true;
+		});
+		heartbeat = setInterval(() => {
+			if (!isAlive) {
+				socket.terminate();
+				return;
+			}
+			isAlive = false;
+			try {
+				socket.ping();
+			} catch {
+				socket.terminate();
+			}
+		}, heartbeatIntervalMs);
+		heartbeat.unref?.();
+	}
 
 	if (prev && prev !== socket && prev.readyState === WebSocket.OPEN) {
 		try {
@@ -45,136 +67,147 @@ function handleWebSocket(request, socket, session, stwSessions) {
 	}
 
 	socket.on("message", async (message) => {
-		const data = JSON.parse(message.toString());
-		const url2 = new URL(data.resource, request.url);
-		for (const [key, value] of new URLSearchParams(data.search)) {
-			url2.searchParams.set(key, value);
-		}
-		const syntheticRequest = new Request(url2, { headers: request.headers });
-		const requestSession = data.method === "HEAD"
-			? session
-			: Object.assign(Object.create(Object.getPrototypeOf(session)), session);
-		if (requestSession !== session) requestSession.placeholders = new PlaceholderMap(session.placeholders);
-		requestSession.setPlaceholders(syntheticRequest);
-		if (data.method === "HEAD") {
-			const preferred = Array.isArray(data.options.langs) && data.options.langs.length
-				? data.options.langs
-				: data.options.lang ? [data.options.lang] : [];
-			session.langs = preferred.length ? preferred : ["en"];
-			if (!session.languageExplicit) {
-				const language = negotiateLanguage(session.portal.langs, preferred, session.placeholders.get("@@stwdefaultlanguage"));
-				session.setLanguage(language, false);
+		try {
+			const data = JSON.parse(message.toString());
+			if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.resource !== "string") {
+				return;
 			}
-			session.tz = data.options.tz || "UTC";
-		}
-		let resourcesToProcess = [];
-		let resolved = STWPortal.instance.resolve(requestSession, data.resource);
-		let element = resolved?.element || null;
-		if (resolved && element instanceof STWArea) {
-			if (!resolved.isVisible(requestSession)) {
+			const options = data.options && typeof data.options === "object" && !Array.isArray(data.options)
+				? data.options
+				: {};
+			const url2 = new URL(data.resource, request.url);
+			for (const [key, value] of new URLSearchParams(data.search ?? "")) {
+				url2.searchParams.set(key, value);
+			}
+			const syntheticRequest = new Request(url2, { headers: request.headers });
+			const requestSession = data.method === "HEAD"
+				? session
+				: Object.assign(Object.create(Object.getPrototypeOf(session)), session);
+			if (requestSession !== session) requestSession.placeholders = new PlaceholderMap(session.placeholders);
+			requestSession.setPlaceholders(syntheticRequest);
+			if (data.method === "HEAD") {
+				const preferred = Array.isArray(options.langs) && options.langs.length
+					? options.langs
+					: options.lang ? [options.lang] : [];
+				session.langs = preferred.length ? preferred : ["en"];
+				if (!session.languageExplicit) {
+					const language = negotiateLanguage(session.portal.langs, preferred, session.placeholders.get("@@stwdefaultlanguage"));
+					session.setLanguage(language, false);
+				}
+				session.tz = options.tz || "UTC";
+			}
+			let resourcesToProcess = [];
+			let resolved = STWPortal.instance.resolve(requestSession, data.resource);
+			let element = resolved?.element || null;
+			if (resolved && element instanceof STWArea) {
+				if (!resolved.isVisible(requestSession)) {
+					socket.send(JSON.stringify({ method: "REDIRECT", url: "/" }));
+					return;
+				}
+				resolved = resolved.resolveMainpage(requestSession);
+				element = resolved?.element || null;
+			}
+			if (resolved && element instanceof STWPage && !resolved.isVisible(requestSession)) {
 				socket.send(JSON.stringify({ method: "REDIRECT", url: "/" }));
 				return;
 			}
-			resolved = resolved.resolveMainpage(requestSession);
-			element = resolved?.element || null;
-		}
-		if (resolved && element instanceof STWPage && !resolved.isVisible(requestSession)) {
-			socket.send(JSON.stringify({ method: "REDIRECT", url: "/" }));
-			return;
-		}
-		const mountTrail = resolved?.trail || null;
-		const contentSession = Object.assign(Object.create(Object.getPrototypeOf(requestSession)), requestSession, { mountTrail });
-		if (data.method === "PATCH") {
-			if (element instanceof STWPage) {
-				resourcesToProcess = element.contents(contentSession, typeof data.options.recurse == "undefined" ? true : data.options.recurse, mountTrail) || [];
-			} else if (element) {
-				const hiddenShortcut = mountTrail?.some((entry) => entry.node !== entry.target && !(entry.node.isVisible(contentSession) & 1));
-				if (hiddenShortcut) return;
-				resourcesToProcess = [data.resource];
+			const mountTrail = resolved?.trail || null;
+			const contentSession = Object.assign(Object.create(Object.getPrototypeOf(requestSession)), requestSession, { mountTrail });
+			if (data.method === "PATCH") {
+				if (element instanceof STWPage) {
+					resourcesToProcess = element.contents(contentSession, typeof options.recurse == "undefined" ? true : options.recurse, mountTrail) || [];
+				} else if (element) {
+					const hiddenShortcut = mountTrail?.some((entry) => entry.node !== entry.target && !(entry.node.isVisible(contentSession) & 1));
+					if (hiddenShortcut) return;
+					resourcesToProcess = [data.resource];
+				}
+			} else if (data.method === "HEAD") {
+				const canStudio = session.roles.some((role) => ["leaddeveloper", "developer", "seo"].includes(role));
+				socket.send(JSON.stringify({
+					method: "AUTH",
+					canStudio,
+					...(canStudio && element instanceof STWPage ? { pageId: resolved.node.uuid } : {})
+				}));
+				resourcesToProcess = element instanceof STWPage ? element.contents(contentSession, true, mountTrail) : [];
 			}
-		} else if (data.method === "HEAD") {
-			const canStudio = session.roles.some((role) => ["leaddeveloper", "developer", "seo"].includes(role));
-			socket.send(JSON.stringify({
-				method: "AUTH",
-				canStudio,
-				...(canStudio && element instanceof STWPage ? { pageId: resolved.node.uuid } : {})
-			}));
-			resourcesToProcess = element instanceof STWPage ? element.contents(contentSession, true, mountTrail) : [];
-		}
-		if (resourcesToProcess.length === 0) {
-			if (typeof data.options?.studioBlockToken === "string")
-				socket.send(JSON.stringify({ method: "STW_EDITOR_ERROR", studioBlockToken: data.options.studioBlockToken }));
-			return;
-		}
-		const finalData = [];
-		for (const resource of resourcesToProcess) {
-			const found = STWPortal.instance.find(contentSession, resource);
-			if (!found) {
-				finalData.push({ method: "DELETE", id: resource });
-			} else {
-				const content = found;
-				if (resolveAPIContent(content) && !content.section) {
-					finalData.push({ method: "DELETE", id: content.uuid });
-					continue;
-				}
-				try {
-					const modalSection = ["modal", "modeless"].includes(data.options?.section) ? data.options.section : "";
-					const refOverride = modalSection
-						? {
-							uuid: content.uuid,
-							section: modalSection,
-							sequence: content.sequence,
-							cssClass: content.cssClass,
-							isVisible: (s) => content.isVisible(s)
-						}
-						: data.method === "PATCH" && data.options.sections?.includes(content.section) ? content : void 0;
-					const response = await content.serve(
-						syntheticRequest,
-						contentSession,
-						refOverride
-					);
-					if (response.status === 200) {
-						const result = await response.json();
-						const menu = content.type === "Menus" ||
-							content.type === "Shortcut" && STWPortal.index.get(content.ref)?.type === "Menus";
-						if (menu && !result.error && result.section === "modal") {
-							result.modalMenu = true;
-							if (data.options?.menuPosition !== undefined) result.menuPosition = data.options.menuPosition;
-						}
-						finalData.push(result);
-					} else {
-						finalData.push({
-							method: "DELETE", id: content.uuid,
-							...(response.status === 204 && typeof data.options?.studioBlockToken === "string"
-								? { visibilitySuppressed: true } : {})
-						});
-					}
-				} catch (error) {
-					const result = await (await content.errorResponse(error, contentSession)).json();
-					finalData.push(result);
-				}
-			}
-		}
-		send(finalData, data.options);
-		function send(payload, options) {
-			payload.sort((a, b) => {
-				if (a.section === b.section) {
-					return a.sequence < b.sequence ? -1 : 1;
-				}
-				return 0;
-			});
-			payload.forEach((content) => {
-				content.placeholder = options.placeholder;
+			if (resourcesToProcess.length === 0) {
 				if (typeof options.studioBlockToken === "string")
-					content.studioBlockToken = options.studioBlockToken;
-				socket.send(JSON.stringify(content));
-			});
+					socket.send(JSON.stringify({ method: "STW_EDITOR_ERROR", studioBlockToken: options.studioBlockToken }));
+				return;
+			}
+			const finalData = [];
+			for (const resource of resourcesToProcess) {
+				const found = STWPortal.instance.find(contentSession, resource);
+				if (!found) {
+					finalData.push({ method: "DELETE", id: resource });
+				} else {
+					const content = found;
+					if (resolveAPIContent(content) && !content.section) {
+						finalData.push({ method: "DELETE", id: content.uuid });
+						continue;
+					}
+					try {
+						const modalSection = ["modal", "modeless"].includes(options.section) ? options.section : "";
+						const refOverride = modalSection
+							? {
+								uuid: content.uuid,
+								section: modalSection,
+								sequence: content.sequence,
+								cssClass: content.cssClass,
+								isVisible: (s) => content.isVisible(s)
+							}
+							: data.method === "PATCH" && options.sections?.includes(content.section) ? content : void 0;
+						const response = await content.serve(
+							syntheticRequest,
+							contentSession,
+							refOverride
+						);
+						if (response.status === 200) {
+							const result = await response.json();
+							const menu = content.type === "Menus" ||
+								content.type === "Shortcut" && STWPortal.index.get(content.ref)?.type === "Menus";
+							if (menu && !result.error && result.section === "modal") {
+								result.modalMenu = true;
+								if (options.menuPosition !== undefined) result.menuPosition = options.menuPosition;
+							}
+							finalData.push(result);
+						} else {
+							finalData.push({
+								method: "DELETE", id: content.uuid,
+								...(response.status === 204 && typeof options.studioBlockToken === "string"
+									? { visibilitySuppressed: true } : {})
+							});
+						}
+					} catch (error) {
+						const result = await (await content.errorResponse(error, contentSession)).json();
+						finalData.push(result);
+					}
+				}
+			}
+			send(finalData, options);
+			function send(payload, opts) {
+				payload.sort((a, b) => {
+					if (a.section === b.section) {
+						return a.sequence < b.sequence ? -1 : 1;
+					}
+					return 0;
+				});
+				payload.forEach((content) => {
+					content.placeholder = opts.placeholder;
+					if (typeof opts.studioBlockToken === "string")
+						content.studioBlockToken = opts.studioBlockToken;
+					socket.send(JSON.stringify(content));
+				});
+			}
+		} catch (error) {
+			console.error("WebSocket message handling failed:", error);
 		}
 	});
 	socket.on("error", (error) => {
 		console.error(error);
 	});
 	socket.on("close", () => {
+		if (heartbeat) clearInterval(heartbeat);
 		unregisterStudioConnection();
 		if (session.sockets.get(tabId) === socket) {
 			session.sockets.delete(tabId);

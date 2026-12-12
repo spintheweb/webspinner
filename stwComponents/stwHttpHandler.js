@@ -23,6 +23,7 @@ import { handleStudioFiles } from "./stwStudioFiles.js";
 import { handleAssistantApi } from "./stwAssistant.js";
 import { verifyAction } from "./stwActionToken.js";
 import { STWSecurity, isAiAgentSession } from "./stwSecurity.js";
+import { handleOidcRequest } from "./stwOidc.js";
 import { serveAiAgentContract } from "./stwAgentContract.js";
 import { PlaceholderMap } from "./stwWBPL.js";
 import { negotiateLanguage, parseAcceptLanguage } from "./stwLocalization.js";
@@ -142,6 +143,11 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 		});
 	}
 
+	if (pathname.startsWith("/stw/auth/oidc/")) {
+		const oidcResponse = await handleOidcRequest(request, activeSession, sessionId, rotateSession);
+		if (oidcResponse) return oidcResponse;
+	}
+
 	if (pathname === "/wbol/studio-files") return await handleStudioFiles(request, activeSession);
 	if (pathname === "/wbol/assistant" || pathname.startsWith("/wbol/assistant/")) {
 		return await handleAssistantApi(request, activeSession);
@@ -203,7 +209,7 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 				}
 			}
 		}
-		if (!getCookies(request.headers).sessionId) {
+		if (getCookies(request.headers).sessionId !== sessionId) {
 			const headers = new Headers(response.headers);
 			const isSecure = new URL(request.url).protocol === "https:";
 			setCookie(headers, { name: "sessionId", value: sessionId, httpOnly: true, secure: isSecure, sameSite: "Lax" });

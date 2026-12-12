@@ -188,6 +188,7 @@
 			<xs:enumeration value="imagemap" />
 			<xs:enumeration value="map" />
 			<xs:enumeration value="serverside" />
+			<xs:enumeration value="script" />
 			<xs:enumeration value="clientside" />
 			<xs:enumeration value="style" />
 			<xs:enumeration value="shortcut" />

@@ -32,7 +32,7 @@ services:
       
       # Security
       - USERS=./.data/users.json
-      - ALLOW_ROOT=true
+      - ALLOW_ROOT=false
       
       # Database Connection (if using external database)
       # - DB_HOST=mysql

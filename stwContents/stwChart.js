@@ -1,6 +1,7 @@
 /**
  * @fileoverview Renders connector records as a D3 line chart.
  *
+ * @author Gemini
  * @module stwChart
  * @note Copilot-assisted
  * @license Apache-2.0

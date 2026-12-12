@@ -42,7 +42,10 @@ class STWMenus extends STWContent {
 		const firstRender = await layout.render([], placeholders, session, "", this.uuid, `stwFA${this.uuid}`);
 		const settings = firstRender.settings;
 		const isModal = (ref || this).section === "modal";
-		const vertical = settings.get("mode") === "vertical";
+		const mode = settings.get("mode") === "vertical" ? "vertical"
+			: settings.get("mode") === "horizontal" ? "horizontal"
+				: "responsive";
+		const vertical = mode === "vertical";
 
 		const items = cleanSeparators(this.options.map(option => subrender(option, false, true)).filter(Boolean));
 		const body = items.map(item => item.html).join("");
@@ -52,7 +55,7 @@ class STWMenus extends STWContent {
 			return `<nav><menu><li style="width:3rem"><div><i class="fa-light fa-bars"></i></div><menu>${body}</menu></li></menu></nav>${scripts}`;
 		if (!actionable || isModal)
 			return `<nav><menu>${body}</menu></nav>${scripts}`;
-		return `<nav class="stwMenusNav${vertical ? " stwVerticalMenu" : ""}" data-stw-menu="${vertical ? "vertical" : "horizontal"}"><menu><li class="stwMenuRoot"><div><button type="button" aria-label="Menu" aria-expanded="false" onclick="stwToggleMenu(event)"><i class="fa-light fa-bars" aria-hidden="true"></i></button></div><menu class="stwMenuItems">${body}</menu></li></menu></nav>${scripts}`;
+		return `<nav class="stwMenusNav${vertical ? " stwVerticalMenu" : ""}" data-stw-menu="${mode}"><menu><li class="stwMenuRoot"><div><button type="button" aria-label="Menu" aria-expanded="false" onclick="stwToggleMenu(event)"><i class="fa-light fa-bars" aria-hidden="true"></i></button></div><menu class="stwMenuItems">${body}</menu></li></menu></nav>${scripts}`;
 
 		function subrender(option, iteration = false, inherited = false) {
 			const visible = optionIsVisible(option, session, inherited);
@@ -201,7 +204,7 @@ function _stwUpdatePortalLayout(menus = [...document.querySelectorAll("nav[data-
 	const compact = window.matchMedia("(max-width: 1024px)").matches;
 	const previous = new Map(menus.map(menu => [menu, menu.classList.contains("stwVerticalMenu")]));
 	for (const menu of menus) {
-		const vertical = menu.dataset.stwMenu === "vertical" || compact;
+		const vertical = menu.dataset.stwMenu === "vertical" || (compact && menu.dataset.stwMenu !== "horizontal");
 		_stwSetMenuMode(menu, vertical);
 		if (previous.get(menu) !== vertical) _stwCloseMenu(menu.querySelector(".stwMenuRoot"));
 		for (const list of menu.querySelectorAll("menu")) {

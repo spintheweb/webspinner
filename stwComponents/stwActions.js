@@ -353,6 +353,8 @@ class STWActionRouter {
 		await STWSecurity.changePassword(session.user, oldPassword, newPassword);
 		return {
 			ok: true,
+			rotateSession: true,
+			preserveIdentity: true,
 			redirect: ctx.url || ctx.req.url,
 			data: { message: "Password changed" }
 		};

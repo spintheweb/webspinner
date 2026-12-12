@@ -1,5 +1,6 @@
 /**
  * @fileoverview Displays and edits BPMN diagrams from connector records.
+ * @author Gemini
  * @module stwBPMN
  * @note Copilot-assisted
  * @license Apache-2.0
@@ -62,6 +63,8 @@ async function fnSTWBPMN(script) {
 		}
 	});
 	observer.observe(document.body, { childList: true, subtree: true });
+	const notify = (message, severity = "error") =>
+		typeof stwMessage === "function" ? stwMessage(message, severity) : window.alert(message);
 	if (form) {
 		const xmlInput = document.createElement("input");
 		xmlInput.type = "hidden";
@@ -73,11 +76,11 @@ async function fnSTWBPMN(script) {
 			event.stopPropagation();
 			if (submitting) return;
 			if (!event.submitter?.dataset.stwActionToken) {
-				window.alert("BPMN save requires a WBLL action button.");
+				notify("BPMN save requires a WBLL action button.", "warning");
 				return;
 			}
 			if (!ready) {
-				window.alert("BPMN diagram is not ready to save.");
+				notify("BPMN diagram is not ready to save.", "warning");
 				return;
 			}
 			submitting = true;
@@ -90,7 +93,7 @@ async function fnSTWBPMN(script) {
 				form.requestSubmit(event.submitter);
 			} catch (error) {
 				console.error("Failed to save BPMN diagram:", error);
-				window.alert("Failed to save BPMN diagram: " + (error.message || String(error)));
+				notify("Failed to save BPMN diagram: " + (error.message || String(error)), "error");
 			} finally {
 				resubmitting = false;
 				submitting = false;

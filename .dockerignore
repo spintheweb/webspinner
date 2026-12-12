@@ -1,1 +1,8 @@
 /.vscode
+/.env
+/.env.*
+/.cert
+/.data
+/.git
+/node_modules
+/tests

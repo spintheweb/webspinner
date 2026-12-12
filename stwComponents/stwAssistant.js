@@ -6,9 +6,14 @@
  * @module stwAssistant
  * @license Apache-2.0
  */
-import { randomUUID } from "node:crypto";
-import { envGet, readBooleanSetting } from "./stwConfig.js";
+import { randomBytes, randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { envGet, envSet, readBooleanSetting } from "./stwConfig.js";
 import { handleWbolApi } from "./stwWBOLApi.js";
+import { STWSecurity } from "./stwSecurity.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { STWContent } from "../stwElements/stwContent.js";
 import {
@@ -34,6 +39,299 @@ const peerBlueprintsKey = "stwAssistantPeerBlueprints";
 const SCHEMA_TTL_MS = 5 * 60 * 1000;
 const MAX_CHAT_PAYLOAD_BYTES = 48000;
 const DEFAULT_CLOUD_PAYLOAD_BYTES = 512000;
+const ASSISTANT_HEALTH_TIMEOUT_MS = 1500;
+const ASSISTANT_START_TIMEOUT_MS = 6000;
+const ASSISTANT_START_POLL_MS = 150;
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+const ASSISTANT_ENV_PASS = [
+	"PATH", "SystemRoot", "WINDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "NODE_ENV",
+	"STW_ASSISTANT_PROVIDER", "STW_ASSISTANT_MODEL", "GEMINI_API_KEY", "GEMINI_API_BASE",
+	"STW_ASSISTANT_LOG", "STW_ASSISTANT_MAX_REQUEST_BYTES", "OLLAMA_HOST", "OLLAMA_NO_CLOUD"
+];
+
+let managedAssistant = null;
+let assistantStartPromise = null;
+let assistantCleanupRegistered = false;
+
+function isManagedAssistantAlive() {
+	return Boolean(managedAssistant?.child && managedAssistant.child.exitCode === null && !managedAssistant.child.killed);
+}
+
+function registerAssistantCleanup() {
+	if (assistantCleanupRegistered) return;
+	assistantCleanupRegistered = true;
+	const cleanup = () => {
+		if (isManagedAssistantAlive()) {
+			try {
+				managedAssistant.child.kill();
+			} catch {
+			}
+		}
+	};
+	process.once("exit", cleanup);
+}
+
+function resolveAssistantEndpoint() {
+	const rawUrl = (envGet("STW_ASSISTANT_URL") || "").trim();
+	if (rawUrl) {
+		let parsed;
+		try {
+			parsed = new URL(rawUrl);
+		} catch {
+			throw new TypeError("Invalid STW_ASSISTANT_URL");
+		}
+		if (!["http:", "https:"].includes(parsed.protocol)) {
+			throw new TypeError("STW_ASSISTANT_URL must use http or https");
+		}
+		const baseUrl = `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
+		const port = Number(parsed.port) || (parsed.protocol === "https:" ? 443 : 80);
+		return {
+			baseUrl,
+			port,
+			isLoopback: LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase()),
+			customUrl: rawUrl
+		};
+	}
+	const port = Number(envGet("STW_ASSISTANT_PORT") || 11435);
+	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid assistant port");
+	return {
+		baseUrl: `http://127.0.0.1:${port}`,
+		port,
+		isLoopback: true,
+		customUrl: ""
+	};
+}
+
+function isAutostartEnabled() {
+	const raw = (envGet("STW_ASSISTANT_AUTOSTART") || "").trim().toLowerCase();
+	if (!raw) return true;
+	return !["false", "0", "no", "off"].includes(raw);
+}
+
+function assistantScriptPath() {
+	const configured = (envGet("STW_ASSISTANT_SCRIPT") || "").trim();
+	if (configured) {
+		const resolved = resolve(configured);
+		return existsSync(resolved) ? resolved : "";
+	}
+	const candidates = [
+		fileURLToPath(new URL("../../assistant/server.js", import.meta.url)),
+		fileURLToPath(new URL("../../../assistant/server.js", import.meta.url))
+	];
+	return candidates.find((candidate) => existsSync(candidate)) || "";
+}
+
+function buildAssistantEnv(port, token) {
+	const env = {
+		STW_ASSISTANT_TOKEN: token,
+		STW_ASSISTANT_PORT: String(port)
+	};
+	for (const key of ASSISTANT_ENV_PASS) {
+		const value = envGet(key);
+		if (value !== undefined && String(value) !== "") env[key] = String(value);
+	}
+	return env;
+}
+
+async function probeAssistantHealth(fetchImpl = fetch) {
+	let endpoint;
+	try {
+		endpoint = resolveAssistantEndpoint();
+	} catch (error) {
+		return {
+			running: false,
+			status: "misconfigured",
+			managed: isManagedAssistantAlive(),
+			pid: isManagedAssistantAlive() ? managedAssistant.child.pid : null,
+			endpoint: "",
+			isLoopback: true,
+			error: error instanceof Error ? error.message : String(error)
+		};
+	}
+	const token = (envGet("STW_ASSISTANT_TOKEN") || "").trim();
+	const headers = token ? { Authorization: `Bearer ${token}` } : {};
+	try {
+		const response = await fetchImpl(`${endpoint.baseUrl}/health`, {
+			method: "GET",
+			headers,
+			signal: AbortSignal.timeout(ASSISTANT_HEALTH_TIMEOUT_MS)
+		});
+		if (response.status === 401) {
+			return {
+				running: false,
+				status: "unauthorized",
+				managed: isManagedAssistantAlive(),
+				pid: isManagedAssistantAlive() ? managedAssistant.child.pid : null,
+				endpoint: endpoint.baseUrl,
+				isLoopback: endpoint.isLoopback,
+				error: "Assistant token mismatch (HTTP 401)"
+			};
+		}
+		if (!response.ok) {
+			return {
+				running: false,
+				status: "error",
+				managed: isManagedAssistantAlive(),
+				pid: isManagedAssistantAlive() ? managedAssistant.child.pid : null,
+				endpoint: endpoint.baseUrl,
+				isLoopback: endpoint.isLoopback,
+				error: `Assistant health check returned HTTP ${response.status}`
+			};
+		}
+		const data = await response.json().catch(() => ({}));
+		return {
+			running: true,
+			status: "running",
+			managed: isManagedAssistantAlive(),
+			pid: isManagedAssistantAlive() ? managedAssistant.child.pid : null,
+			endpoint: endpoint.baseUrl,
+			isLoopback: endpoint.isLoopback,
+			liveProvider: typeof data.provider === "string" ? data.provider : "",
+			liveModel: typeof data.model === "string" ? data.model : "",
+			ollamaUrl: typeof data.ollamaUrl === "string" ? data.ollamaUrl : "",
+			error: ""
+		};
+	} catch (error) {
+		return {
+			running: false,
+			status: "stopped",
+			managed: false,
+			pid: null,
+			endpoint: endpoint.baseUrl,
+			isLoopback: endpoint.isLoopback,
+			error: error instanceof Error ? error.message : String(error)
+		};
+	}
+}
+
+async function stopManagedAssistant() {
+	if (assistantStartPromise) {
+		try {
+			await assistantStartPromise;
+		} catch {
+		}
+	}
+	if (!isManagedAssistantAlive()) {
+		managedAssistant = null;
+		return { stopped: false, wasManaged: false };
+	}
+	const child = managedAssistant.child;
+	await new Promise((resolveStop) => {
+		let settled = false;
+		const finish = () => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolveStop();
+		};
+		child.once("exit", finish);
+		const timer = setTimeout(() => {
+			try {
+				child.kill("SIGKILL");
+			} catch {
+			}
+			finish();
+		}, 2000);
+		try {
+			child.kill();
+		} catch {
+			finish();
+		}
+	});
+	managedAssistant = null;
+	return { stopped: true, wasManaged: true };
+}
+
+async function startManagedAssistant({ fetchImpl = fetch, spawnImpl = spawn, timeoutMs = ASSISTANT_START_TIMEOUT_MS, pollMs = ASSISTANT_START_POLL_MS } = {}) {
+	if (assistantStartPromise) return assistantStartPromise;
+	assistantStartPromise = (async () => {
+		const endpoint = resolveAssistantEndpoint();
+		if (!endpoint.isLoopback) {
+			throw new Error(`Cannot auto-start a remote assistant (${endpoint.baseUrl}); start it on that host`);
+		}
+		const token = (envGet("STW_ASSISTANT_TOKEN") || "").trim();
+		if (!token || token.length < 32) {
+			throw new Error("STW_ASSISTANT_TOKEN is not configured (must be at least 32 characters)");
+		}
+		const { provider } = assistantProviderConfig();
+		if (provider === "gemini" && !(envGet("GEMINI_API_KEY") || "").trim()) {
+			throw new Error("GEMINI_API_KEY is required when STW_ASSISTANT_PROVIDER=gemini");
+		}
+		const scriptPath = assistantScriptPath();
+		if (!scriptPath) {
+			throw new Error("Local assistant service (assistant/server.js) was not found");
+		}
+		const existing = await probeAssistantHealth(fetchImpl);
+		if (existing.running) return existing;
+		if (existing.status === "unauthorized") throw new Error(existing.error);
+
+		registerAssistantCleanup();
+		const env = buildAssistantEnv(endpoint.port, token);
+		const child = spawnImpl(process.execPath, [scriptPath], {
+			cwd: dirname(scriptPath),
+			env,
+			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true
+		});
+		let stderr = "";
+		let exitDetail = "";
+		child.stderr?.on("data", (chunk) => {
+			stderr = (stderr + chunk.toString("utf8")).slice(-2000);
+		});
+		child.on("error", (error) => {
+			exitDetail = error instanceof Error ? error.message : String(error);
+		});
+		child.on("exit", (code, signal) => {
+			if (managedAssistant?.child === child) managedAssistant = null;
+			if (!exitDetail) {
+				exitDetail = stderr.trim() || `Assistant exited early (code ${code ?? "null"}${signal ? `, signal ${signal}` : ""})`;
+			}
+		});
+		managedAssistant = { child, port: endpoint.port, startedAt: Date.now() };
+
+		const deadline = Date.now() + timeoutMs;
+		while (Date.now() < deadline) {
+			if (exitDetail) {
+				managedAssistant = null;
+				throw new Error(`Failed to start AI assistant: ${exitDetail}`);
+			}
+			const health = await probeAssistantHealth(fetchImpl);
+			if (health.running) return health;
+			if (health.status === "unauthorized") {
+				await stopManagedAssistant();
+				throw new Error(health.error);
+			}
+			await new Promise((r) => setTimeout(r, pollMs));
+		}
+		try {
+			child.kill();
+		} catch {
+		}
+		managedAssistant = null;
+		const suffix = stderr.trim() ? `: ${stderr.trim()}` : "";
+		throw new Error(`Timed out waiting for AI assistant on ${endpoint.baseUrl}${suffix}`);
+	})();
+	try {
+		return await assistantStartPromise;
+	} finally {
+		assistantStartPromise = null;
+	}
+}
+
+async function ensureAssistantRunning({ fetchImpl = fetch, spawnImpl = spawn } = {}) {
+	const health = await probeAssistantHealth(fetchImpl);
+	if (health.running) return health;
+	if (health.status === "unauthorized" || health.status === "misconfigured") {
+		throw new Error(health.error);
+	}
+	if (!health.isLoopback) {
+		throw new Error(`AI assistant at ${health.endpoint} is unreachable`);
+	}
+	if (!isAutostartEnabled()) {
+		throw new Error("AI assistant is not running and STW_ASSISTANT_AUTOSTART is disabled");
+	}
+	return startManagedAssistant({ fetchImpl, spawnImpl });
+}
 
 function assistantProviderConfig() {
 	const explicit = (envGet("STW_ASSISTANT_PROVIDER") || "").trim().toLowerCase();
@@ -474,8 +772,8 @@ function formatProposal(proposal, session) {
 async function sendFeedback(proposal, outcome, fetchImpl) {
 	if (!proposal?.proposalId) return;
 	try {
-		const port = Number(envGet("STW_ASSISTANT_PORT") || 11435);
-		await fetchImpl(`http://127.0.0.1:${port}/feedback`, {
+		const { baseUrl } = resolveAssistantEndpoint();
+		await fetchImpl(`${baseUrl}/feedback`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json", Authorization: `Bearer ${envGet("STW_ASSISTANT_TOKEN")}` },
 			body: JSON.stringify({ id: proposal.proposalId, outcome }),
@@ -500,7 +798,7 @@ async function readElementContext(session, uuid) {
 	return { element, context };
 }
 
-async function chat(session, fields, fetchImpl, collectSchemas = collectConnectorSchemas) {
+async function chat(session, fields, fetchImpl, collectSchemas = collectConnectorSchemas, ensureRunning) {
 	const consented = fields.consent === "yes" || fields.consent === true;
 	if (!consented) throw new TypeError("Confirm local context sharing first");
 	const uuid = String(fields.uuid ?? "").trim();
@@ -508,8 +806,7 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 	if (uuid.length > 128 || !message || message.length > 12000) throw new TypeError("Invalid assistant request");
 	const token = envGet("STW_ASSISTANT_TOKEN");
 	if (!token || token.length < 32) throw new Error("STW_ASSISTANT_TOKEN is not configured");
-	const port = Number(envGet("STW_ASSISTANT_PORT") || 11435);
-	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid assistant port");
+	const { baseUrl } = resolveAssistantEndpoint();
 
 	const { provider } = assistantProviderConfig();
 	if (provider === "gemini") {
@@ -517,6 +814,12 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 		if (cloudFlag === "false" || cloudFlag === "0" || cloudFlag === "no") {
 			throw new Error("Cloud AI assistant is disabled; set STW_ASSISTANT_CLOUD_OK=true or use STW_ASSISTANT_PROVIDER=ollama");
 		}
+	}
+
+	if (typeof ensureRunning === "function") {
+		await ensureRunning({ fetchImpl });
+	} else if (fetchImpl === fetch) {
+		await ensureAssistantRunning({ fetchImpl });
 	}
 
 	const state = history(session);
@@ -550,7 +853,7 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 	const modelHistory = state.messages.map(({ role, content }) => ({ role, content }));
 	const pending = [...modelHistory, { role: "user", content: message }].slice(-19);
 	const maxBytes = configuredMaxChatBytes(provider);
-	const response = await fetchImpl(`http://127.0.0.1:${port}/chat`, {
+	const response = await fetchImpl(`${baseUrl}/chat`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
 		body: buildChatPayload({
@@ -748,20 +1051,268 @@ function summarizeScope(webbase, connectors, peers = []) {
 	};
 }
 
+async function readAssistantAdminState(fetchImpl = fetch) {
+	const fileConfig = await STWSecurity.readConfiguration().catch(() => ({}));
+	const pick = (key, fallback = "") => {
+		const fromFile = Object.hasOwn(fileConfig, key) ? fileConfig[key] : undefined;
+		const fromEnv = envGet(key);
+		return String(fromFile !== undefined && fromFile !== "" ? fromFile : (fromEnv ?? fallback));
+	};
+	const { provider: effectiveProvider, model: effectiveModel } = assistantProviderConfig();
+	const health = await probeAssistantHealth(fetchImpl);
+	const apiKey = pick("GEMINI_API_KEY");
+	const token = pick("STW_ASSISTANT_TOKEN");
+	const scriptPath = assistantScriptPath();
+	return {
+		...health,
+		canAutostart: health.isLoopback && isAutostartEnabled() && Boolean(scriptPath),
+		scriptFound: Boolean(scriptPath),
+		config: {
+			ALLOW_AI: pick("ALLOW_AI", "false").toLowerCase() === "true" ? "true" : "false",
+			STW_ASSISTANT_PROVIDER: pick("STW_ASSISTANT_PROVIDER", effectiveProvider).toLowerCase() || effectiveProvider,
+			STW_ASSISTANT_MODEL: pick("STW_ASSISTANT_MODEL", effectiveModel),
+			STW_ASSISTANT_CLOUD_OK: pick("STW_ASSISTANT_CLOUD_OK", "true").toLowerCase() === "false" ? "false" : "true",
+			STW_ASSISTANT_MAX_CLOUD_PRIVACY: pick("STW_ASSISTANT_MAX_CLOUD_PRIVACY", ""),
+			STW_ASSISTANT_AUTOSTART: pick("STW_ASSISTANT_AUTOSTART", "true").toLowerCase() === "false" ? "false" : "true",
+			STW_ASSISTANT_PORT: pick("STW_ASSISTANT_PORT", "11435"),
+			STW_ASSISTANT_URL: pick("STW_ASSISTANT_URL", ""),
+			OLLAMA_HOST: pick("OLLAMA_HOST", ""),
+			hasApiKey: apiKey.trim().length > 0,
+			hasToken: token.trim().length >= 32
+		}
+	};
+}
+
+function validateAssistantConfigPatch(body) {
+	if (!body || typeof body !== "object" || Array.isArray(body)) {
+		throw new TypeError("Expected assistant configuration object");
+	}
+	const patch = {};
+	const readBool = (key) => {
+		if (!(key in body)) return;
+		const value = String(body[key] ?? "").trim().toLowerCase();
+		if (value !== "true" && value !== "false") throw new TypeError(`${key} must be "true" or "false"`);
+		patch[key] = value;
+	};
+	readBool("ALLOW_AI");
+	readBool("STW_ASSISTANT_CLOUD_OK");
+	readBool("STW_ASSISTANT_AUTOSTART");
+
+	if ("STW_ASSISTANT_PROVIDER" in body) {
+		const provider = String(body.STW_ASSISTANT_PROVIDER ?? "").trim().toLowerCase();
+		if (!["gemini", "ollama"].includes(provider)) {
+			throw new TypeError('STW_ASSISTANT_PROVIDER must be "gemini" or "ollama"');
+		}
+		patch.STW_ASSISTANT_PROVIDER = provider;
+	}
+	if ("STW_ASSISTANT_MODEL" in body) {
+		const model = String(body.STW_ASSISTANT_MODEL ?? "").trim();
+		if (model.length > 120 || /[\r\n]/.test(model)) throw new TypeError("Invalid STW_ASSISTANT_MODEL");
+		patch.STW_ASSISTANT_MODEL = model;
+	}
+	if ("STW_ASSISTANT_MAX_CLOUD_PRIVACY" in body) {
+		const raw = String(body.STW_ASSISTANT_MAX_CLOUD_PRIVACY ?? "").trim();
+		if (raw !== "") {
+			const n = Number(raw);
+			if (!Number.isInteger(n) || n < 0 || n > 5) {
+				throw new TypeError("STW_ASSISTANT_MAX_CLOUD_PRIVACY must be empty or an integer from 0 to 5");
+			}
+			patch.STW_ASSISTANT_MAX_CLOUD_PRIVACY = String(n);
+		} else {
+			patch.STW_ASSISTANT_MAX_CLOUD_PRIVACY = "";
+		}
+	}
+	if ("STW_ASSISTANT_PORT" in body) {
+		const raw = String(body.STW_ASSISTANT_PORT ?? "").trim() || "11435";
+		const port = Number(raw);
+		if (!Number.isInteger(port) || port < 1 || port > 65535) {
+			throw new TypeError("STW_ASSISTANT_PORT must be an integer from 1 to 65535");
+		}
+		patch.STW_ASSISTANT_PORT = String(port);
+	}
+	if ("STW_ASSISTANT_URL" in body) {
+		const raw = String(body.STW_ASSISTANT_URL ?? "").trim();
+		if (raw) {
+			let parsed;
+			try {
+				parsed = new URL(raw);
+			} catch {
+				throw new TypeError("STW_ASSISTANT_URL must be a valid http(s) URL");
+			}
+			if (!["http:", "https:"].includes(parsed.protocol)) {
+				throw new TypeError("STW_ASSISTANT_URL must use http or https");
+			}
+		}
+		patch.STW_ASSISTANT_URL = raw;
+	}
+	if ("OLLAMA_HOST" in body) {
+		const raw = String(body.OLLAMA_HOST ?? "").trim();
+		if (raw) {
+			const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`;
+			let parsed;
+			try {
+				parsed = new URL(candidate);
+			} catch {
+				throw new TypeError("OLLAMA_HOST must be a valid host:port or http(s) URL");
+			}
+			if (!["http:", "https:"].includes(parsed.protocol)) {
+				throw new TypeError("OLLAMA_HOST must use http or https");
+			}
+		}
+		patch.OLLAMA_HOST = raw;
+	}
+	if (body.clearApiKey === true || body.clearApiKey === "true") {
+		patch.GEMINI_API_KEY = "";
+	} else if ("GEMINI_API_KEY" in body) {
+		const key = String(body.GEMINI_API_KEY ?? "").trim();
+		if (key) {
+			if (/[\r\n]/.test(key)) throw new TypeError("Invalid GEMINI_API_KEY");
+			patch.GEMINI_API_KEY = key;
+		}
+	}
+	if ("STW_ASSISTANT_TOKEN" in body) {
+		const token = String(body.STW_ASSISTANT_TOKEN ?? "").trim();
+		if (token) {
+			if (token.length < 32 || /[\r\n]/.test(token)) {
+				throw new TypeError("STW_ASSISTANT_TOKEN must contain at least 32 characters");
+			}
+			patch.STW_ASSISTANT_TOKEN = token;
+		}
+	}
+	return patch;
+}
+
+async function ensureAssistantTokenPersisted(patch = {}) {
+	const existing = (patch.STW_ASSISTANT_TOKEN || envGet("STW_ASSISTANT_TOKEN") || "").trim();
+	if (existing.length >= 32) return existing;
+	const generated = randomBytes(32).toString("hex");
+	patch.STW_ASSISTANT_TOKEN = generated;
+	return generated;
+}
+
+async function handleAssistantAdmin(request, session, { fetchImpl = fetch, spawnImpl = spawn } = {}) {
+	if (!session?.roles?.includes("root")) {
+		return jsonResponse({ error: "Root access required" }, 403);
+	}
+	try {
+		if (request.method === "GET") {
+			return jsonResponse(await readAssistantAdminState(fetchImpl));
+		}
+		if (request.method === "PATCH") {
+			const body = await request.json();
+			const patch = validateAssistantConfigPatch(body);
+			if (patch.ALLOW_AI === "true") {
+				await ensureAssistantTokenPersisted(patch);
+			}
+			if (Object.keys(patch).length) {
+				await STWSecurity.updateConfiguration(patch);
+				for (const [key, value] of Object.entries(patch)) {
+					envSet(key, value);
+				}
+				session.setApplicationPlaceholders?.();
+			}
+			let note = "AI Assistant configuration saved.";
+			if (isManagedAssistantAlive()) {
+				const endpoint = resolveAssistantEndpoint();
+				await stopManagedAssistant();
+				if (readBooleanSetting("ALLOW_AI") && endpoint.isLoopback) {
+					try {
+						await startManagedAssistant({ fetchImpl, spawnImpl });
+						note = "AI Assistant configuration saved and service restarted.";
+					} catch (error) {
+						note = `Configuration saved, but restart failed: ${error instanceof Error ? error.message : String(error)}`;
+					}
+				} else {
+					note = "AI Assistant configuration saved and local service stopped.";
+				}
+			}
+			const state = await readAssistantAdminState(fetchImpl);
+			return jsonResponse({ ok: true, message: note, ...state });
+		}
+		if (request.method === "POST") {
+			const body = await request.json().catch(() => ({}));
+			const urlAction = new URL(request.url).searchParams.get("action") || "";
+			const action = String(body?.action || urlAction).trim().toLowerCase();
+			if (action === "test") {
+				const state = await readAssistantAdminState(fetchImpl);
+				return jsonResponse({
+					ok: state.running,
+					message: state.running
+						? `Connected to AI Assistant (${state.liveProvider || "unknown"}: ${state.liveModel || "default"}) at ${state.endpoint}.`
+						: (state.error || "AI Assistant is not running."),
+					...state
+				});
+			}
+			if (action === "stop") {
+				const result = await stopManagedAssistant();
+				const state = await readAssistantAdminState(fetchImpl);
+				return jsonResponse({
+					ok: true,
+					message: result.stopped
+						? "AI Assistant service stopped."
+						: (state.running
+							? "AI Assistant is running externally (not started by Webspinner) and cannot be stopped from here."
+							: "AI Assistant is already stopped."),
+					...state
+				});
+			}
+			if (action === "start" || action === "restart") {
+				const tokenPatch = {};
+				await ensureAssistantTokenPersisted(tokenPatch);
+				if (Object.keys(tokenPatch).length) {
+					await STWSecurity.updateConfiguration(tokenPatch);
+					envSet("STW_ASSISTANT_TOKEN", tokenPatch.STW_ASSISTANT_TOKEN);
+				}
+				if (action === "restart") {
+					await stopManagedAssistant();
+				}
+				await startManagedAssistant({ fetchImpl, spawnImpl });
+				const state = await readAssistantAdminState(fetchImpl);
+				return jsonResponse({
+					ok: true,
+					message: `AI Assistant ${action === "restart" ? "restarted" : "started"} (${state.liveProvider}: ${state.liveModel}).`,
+					...state
+				});
+			}
+			if (action === "regenerate-token") {
+				const token = randomBytes(32).toString("hex");
+				await STWSecurity.updateConfiguration({ STW_ASSISTANT_TOKEN: token });
+				envSet("STW_ASSISTANT_TOKEN", token);
+				let message = "Generated a new STW_ASSISTANT_TOKEN.";
+				if (isManagedAssistantAlive()) {
+					await stopManagedAssistant();
+					await startManagedAssistant({ fetchImpl, spawnImpl });
+					message = "Generated a new STW_ASSISTANT_TOKEN and restarted the local AI Assistant.";
+				}
+				const state = await readAssistantAdminState(fetchImpl);
+				return jsonResponse({ ok: true, message, ...state });
+			}
+			return jsonResponse({ error: `Unsupported assistant admin action: ${action || "(none)"}` }, 400);
+		}
+		return jsonResponse({ error: "Method not allowed" }, 405);
+	} catch (error) {
+		const status = error instanceof TypeError || error instanceof SyntaxError ? 400 : 502;
+		return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, status);
+	}
+}
+
 /**
  * Handles Studio JSON API routes under `/wbol/assistant/*`.
  *
  * @param {Request} request Incoming HTTP request.
  * @param {object} session Current session.
- * @param {{ fetchImpl?: typeof fetch, collectSchemas?: typeof collectConnectorSchemas }} [options]
+ * @param {{ fetchImpl?: typeof fetch, collectSchemas?: typeof collectConnectorSchemas, spawnImpl?: typeof spawn, ensureRunning?: typeof ensureAssistantRunning }} [options]
  * @returns {Promise<Response>} JSON response.
  */
-async function handleAssistantApi(request, session, { fetchImpl = fetch, collectSchemas = collectConnectorSchemas } = {}) {
+async function handleAssistantApi(request, session, { fetchImpl = fetch, collectSchemas = collectConnectorSchemas, spawnImpl = spawn, ensureRunning } = {}) {
+	const url = new URL(request.url);
+	const sub = url.pathname.replace(/^\/wbol\/assistant\/?/, "");
+	if (sub === "admin") {
+		return handleAssistantAdmin(request, session, { fetchImpl, spawnImpl });
+	}
 	if (!session?.roles?.includes("developer")) {
 		return jsonResponse({ error: "Developer access required" }, 403);
 	}
-	const url = new URL(request.url);
-	const sub = url.pathname.replace(/^\/wbol\/assistant\/?/, "");
 	const enabled = readBooleanSetting("ALLOW_AI");
 
 	if (request.method === "GET" && sub === "state") {
@@ -838,7 +1389,7 @@ async function handleAssistantApi(request, session, { fetchImpl = fetch, collect
 	try {
 		if (sub === "chat") {
 			const body = await request.json();
-			const { proposal } = await chat(session, body || {}, fetchImpl, collectSchemas);
+			const { proposal } = await chat(session, body || {}, fetchImpl, collectSchemas, ensureRunning);
 			const state = history(session);
 			return jsonResponse({
 				ok: true,
@@ -876,4 +1427,14 @@ async function handleAssistantApi(request, session, { fetchImpl = fetch, collect
 	}
 }
 
-export { buildChatPayload, collectWebbaseContext, executeAssistant, handleAssistantApi };
+export {
+	buildChatPayload,
+	collectWebbaseContext,
+	ensureAssistantRunning,
+	executeAssistant,
+	handleAssistantApi,
+	probeAssistantHealth,
+	resolveAssistantEndpoint,
+	startManagedAssistant,
+	stopManagedAssistant
+};

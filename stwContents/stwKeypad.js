@@ -2,8 +2,8 @@
  * @fileoverview Renders an on-screen keypad for the focused input.
  *
  * Copyright(c) 2017 Giancarlo Trevisan
- * MIT Licensed
  *
+ * @author Giancarlo Trevisan
  * @module stwKeypad
  * @note Copilot-assisted
  * @license MIT
@@ -27,7 +27,7 @@ class STWKeypad extends STWContent {
 		if (typeof mode !== "string" || !mode)
 			throw new Error("Keypad requires a non-empty mode setting");
 
-		const rows = mode.split(/\r\n|\r|\n/).map(row => {
+		const rows = mode.split(/\\n|\r\n|\r|\n/).map(row => {
 			let buttons = "";
 			for (let i = 0; i < row.length;) {
 				if (row[i] === "{") {

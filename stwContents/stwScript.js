@@ -1,6 +1,7 @@
 /**
  * Browser script and stylesheet contents.
  *
+ * @author Gemini
  * @module stwScript
  * @license Apache-2.0
  */

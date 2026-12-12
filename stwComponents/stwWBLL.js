@@ -184,7 +184,7 @@ class STWLayout {
 				else {
 					const argument = pattern[1] == null ? "null" : pattern[0] === "j"
 						? JSON.stringify(pattern[1].replace(/\\'(?=\))/g, "'"))
-						: '"' + pattern[1].replace(/"/g, '\\"') + '"';
+						: JSON.stringify(pattern[1]);
 					const fragment = `${pattern[0].replace("\\", "$")}(${argument}, ${expression.index}, runtime)`;
 					if (pattern[0].match(/(p|q|\\a)/) || code.length && code[code.length - 1].match(/^WBLL\.[aAb]/) && pattern[0].match(/^[defintvxyzt]/) && !closed) {
 						code[code.length - 1] = code[code.length - 1] + `.${fragment}`;
@@ -476,18 +476,29 @@ class TextSymbol extends BaseSymbol {
 function resolveElementDestination(raw, runtime) {
 	if (typeof raw !== "string") return raw;
 	const trimmed = raw.trim();
-	const match = trimmed.match(/^([xwapc][0-9a-zA-Z]{21,22})([?#][\s\S]*)?$/i);
-	if (!match) return raw;
-	const [, uuid, suffix = ""] = match;
 	const session = runtime?.Session;
 	const portal = session?.portal;
 	if (!portal) return raw;
-	const resolved = portal.resolve?.(session, uuid);
-	if (!resolved) {
-		const found = portal.find?.(session, uuid);
-		return found ? `${found.pathname(session)}${suffix}` : raw;
+	const uuidMatch = trimmed.match(/^([xwapc][0-9a-zA-Z]{21,22})([?#][\s\S]*)?$/i);
+	if (uuidMatch) {
+		const [, uuid, suffix = ""] = uuidMatch;
+		const resolved = portal.resolve?.(session, uuid);
+		if (!resolved) {
+			const found = portal.find?.(session, uuid);
+			return found ? `${found.pathname(session)}${suffix}` : raw;
+		}
+		const pathname = resolved.node !== resolved.target
+			? resolved.pathname(session)
+			: (portal.pathnameFor?.(session, resolved.target, session.mountTrail) ?? resolved.pathname(session));
+		return pathname ? `${pathname}${suffix}` : raw;
 	}
-	const pathname = resolved.node !== resolved.target
+	const pathMatch = trimmed.match(/^(\/[^?#]*)([?#][\s\S]*)?$/);
+	if (!pathMatch || pathMatch[1] === "/") return raw;
+	const [, rawPath, suffix = ""] = pathMatch;
+	const resolved = portal.resolve?.(session, rawPath);
+	if (!resolved) return raw;
+	const viaShortcut = Array.isArray(resolved.trail) && resolved.trail.some((entry) => entry.node !== entry.target);
+	const pathname = viaShortcut
 		? resolved.pathname(session)
 		: (portal.pathnameFor?.(session, resolved.target, session.mountTrail) ?? resolved.pathname(session));
 	return pathname ? `${pathname}${suffix}` : raw;
@@ -622,8 +633,15 @@ class LabelSymbol extends BaseSymbol {
 			return;
 		}
 		this.text = this.args[0] || (args == null ? mode === "header" ? runtime.Fields[runtime.FldIndex] : Field(runtime) : "");
-		if (runtime.RenderIn === "thead" && this.args[1] != null)
-			this.text += `<span class="stwOrderBy" data-orderby="${this.args[1] || runtime.Fields[runtime.FldIndex]}"><i class="fa-light fa-fw fa-angle-up"></i><i class="fa-light fa-fw fa-angle-down"></i></span>`;
+		if (runtime.RenderIn === "thead" && this.args[1] != null) {
+			const orderBy = this.args[1] || runtime.Fields[runtime.FldIndex] || "";
+			const active = String(runtime.Placeholders?.get("@orderby") || "").trim();
+			const match = /^(.*?)\s+(asc|desc)$/i.exec(active);
+			const activeDir = orderBy && match && match[1].trim().toLowerCase() === String(orderBy).trim().toLowerCase()
+				? match[2].toLowerCase()
+				: "";
+			this.text += `<span class="stwOrderBy" data-orderby="${escapeAttribute(orderBy)}"><i class="fa-light fa-fw fa-angle-up${activeDir === "asc" ? " stwOrdered" : ""}"></i><i class="fa-light fa-fw fa-angle-down${activeDir === "desc" ? " stwOrdered" : ""}"></i></span>`;
+		}
 		if (mode === "form") {
 			runtime.Wrappers.push("label");
 			if (!wrapping)
@@ -656,7 +674,15 @@ class FormSymbol extends BaseSymbol {
 		const noDefaultValue = Boolean(runtime.Mode & BLANK_DEFAULT_FLAGS);
 		if (!this.attrs.has("value")) {
 			const fieldValue = consumesField ? Field(runtime) : "";
-			this.attrs.set("value", !consumesField || noDefaultValue ? this.args[2] ?? "" : fieldValue);
+			if (isSearchFilterMode(runtime) && !(this instanceof ButtonSymbol)) {
+				const rawName = String(this.attrs.get("name") ?? "");
+				const searchValue = rawName
+					? (runtime.Placeholders.get(`@${rawName.toLowerCase()}`) ?? runtime.Placeholders.get(`@${rawName}`) ?? "")
+					: "";
+				this.attrs.set("value", searchValue);
+			} else {
+				this.attrs.set("value", !consumesField || noDefaultValue ? this.args[2] ?? "" : fieldValue);
+			}
 		}
 		if ((runtime.Mode & ROW_EDIT_FLAGS) && !(this instanceof ButtonSymbol) && hasTableKey(runtime)) {
 			if (String(this.attrs.get("name") ?? "").toLowerCase() === runtime.Settings.get("key").trim().toLowerCase())
@@ -1379,12 +1405,13 @@ function v(args, index, runtime) {
 	runtime.Index = index;
 	args = WBPL(args, runtime.Placeholders);
 	const symbol = new TextSymbol(args, void 0, runtime);
-	if (!isNaN(Number(symbol.args[2])))
-		symbol.text = formatNumber(Number(symbol.args[2]), symbol.args[0], runtime.Session.placeholders.get("@@stwlanguage"));
-	else if (!Number.isNaN(Date.parse(symbol.args[2])))
-		symbol.text = formatDate(symbol.args[2], symbol.args[0], runtime.Session.placeholders.get("@@stwlanguage"), runtime.Session.tz);
+	const raw = symbol.args[2] ?? "";
+	if (raw.trim() !== "" && !isNaN(Number(raw)))
+		symbol.text = formatNumber(Number(raw), symbol.args[0], runtime.Session.placeholders.get("@@stwlanguage"));
+	else if (raw.trim() !== "" && !Number.isNaN(Date.parse(raw)))
+		symbol.text = formatDate(raw, symbol.args[0], runtime.Session.placeholders.get("@@stwlanguage"), runtime.Session.tz);
 	else
-		symbol.text = symbol.args[2] ?? "";
+		symbol.text = raw;
 	const name = symbol.args[1];
 	if (name && !name.toLowerCase().startsWith("stw")) {
 		runtime.Session.placeholders.set(`@@${name.toLowerCase()}`, symbol.args[2]);

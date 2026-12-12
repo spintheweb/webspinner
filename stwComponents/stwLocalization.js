@@ -9,17 +9,28 @@
  * @module stwLocalization
  * @license Apache-2.0
  */
+function isEmptyLocalizedValue(value) {
+	if (value === undefined || value === null || value === "") return true;
+	if (typeof value === "object" && typeof value.wbll === "string") return value.wbll.trim() === "";
+	return false;
+}
+
 function localizedEntry(values, session) {
 	if (!(values instanceof Map)) return undefined;
-	const languages = [
-		session.placeholders.get("@@stwlanguage"),
-		session.placeholders.get("@@stwdefaultlanguage"),
-		...values.keys()
-	];
-	for (const language of languages) {
-		const value = values.get(language);
-		if (value !== undefined && value !== null && value !== "")
-			return [language, value];
+	const active = session.placeholders.get("@@stwlanguage");
+	const fallback = session.placeholders.get("@@stwdefaultlanguage");
+	if (active !== undefined) {
+		const value = values.get(active);
+		if (!isEmptyLocalizedValue(value)) return [active, value];
+		if (active === fallback && values.has(active)) return undefined;
+	}
+	if (fallback !== undefined && fallback !== active) {
+		const value = values.get(fallback);
+		if (!isEmptyLocalizedValue(value)) return [fallback, value];
+		if (values.has(fallback)) return undefined;
+	}
+	for (const [language, value] of values) {
+		if (!isEmptyLocalizedValue(value)) return [language, value];
 	}
 	return undefined;
 }

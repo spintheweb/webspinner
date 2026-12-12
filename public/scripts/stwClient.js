@@ -19,6 +19,31 @@ const stwPendingStudioBlocks = new Map();
 const stwPendingStudioDeletions = new Set();
 let stwPendingStudioTreeChange = false;
 let stwStudioReady;
+const stwMessageResource = "c8HsLk3VqP0aWm2NyR6DfZ";
+const stwPendingMessages = [];
+
+function stwMessage(message, severity = "info") {
+	const text = message instanceof Error ? message.message : String(message ?? "");
+	const level = ["info", "success", "warning", "error"].includes(severity) ? severity : "info";
+	const openState = typeof WebSocket !== "undefined" ? WebSocket.OPEN : 1;
+	if (stwWS && stwWS.readyState === openState && typeof stwWS.send === "function") {
+		try {
+			const params = new URLSearchParams({ severity: level, message: text });
+			stwPendingMessages.push(text);
+			stwWS.send(JSON.stringify({
+				method: "PATCH",
+				resource: stwMessageResource,
+				options: { placeholder: "" },
+				search: `?${params.toString()}`
+			}));
+			return true;
+		} catch {
+			stwPendingMessages.pop();
+		}
+	}
+	window.alert(text);
+	return false;
+}
 
 function toggleSidebar(event) {
 	const panelId = event.currentTarget.classList.contains("fa-sidebar-flip") ? "rightPanel" : "leftPanel";
@@ -292,7 +317,7 @@ document.addEventListener("submit", async (event) => {
 		}
 		_stwNavigateAction(response.url || target.href, button, target.href);
 	} catch (error) {
-		window.alert(error instanceof Error ? error.message : String(error));
+		stwMessage(error, "error");
 	}
 });
 
@@ -519,7 +544,7 @@ function stwStartWebsocket() {
 				stwCanStudio = false;
 				stwStudioReady = undefined;
 				console.error("Could not load Studio resources:", error);
-				window.alert("Could not load Studio resources.");
+				stwMessage("Could not load Studio resources.", "error");
 			});
 			await stwStudioReady;
 			if (typeof _stwStudioElementsDeleted === "function" && stwPendingStudioDeletions.size) {
@@ -533,6 +558,9 @@ function stwStartWebsocket() {
 			if (typeof _stwStudioBlockChanged === "function") {
 				for (const block of stwPendingStudioBlocks.values()) _stwStudioBlockChanged(block);
 				stwPendingStudioBlocks.clear();
+			}
+			if (typeof _stwStudioFlushPendingReleases === "function") {
+				void _stwStudioFlushPendingReleases();
 			}
 			return;
 		}
@@ -570,11 +598,11 @@ function stwStartWebsocket() {
 				} catch (error) {
 					console.error("Could not release the Studio block:", error);
 					if (typeof _stwStudioReportError === "function") _stwStudioReportError(error);
-					else window.alert(`Could not release the Studio block: ${error.message}`);
+					else stwMessage(`Could not release the Studio block: ${error.message}`, "error");
 				}
 			}
 			if (data.visibilitySuppressed) console.warn("Studio editor content is not visible.");
-			else window.alert("Could not open the Studio editor.");
+			else stwMessage("Could not open the Studio editor.", "error");
 			return;
 		}
 
@@ -584,8 +612,16 @@ function stwStartWebsocket() {
 		}
 
 		if (data.method === "DELETE") {
+			if (data.id === stwMessageResource && stwPendingMessages.length) {
+				window.alert(stwPendingMessages.shift());
+				return;
+			}
 			document.getElementById(data.placeholder || data.id)?.remove();
 			return;
+		}
+
+		if (data.id === stwMessageResource && stwPendingMessages.length) {
+			stwPendingMessages.shift();
 		}
 
 		if (data.placeholder) {
@@ -645,11 +681,13 @@ function stwStartWebsocket() {
 	};
 
 	stwWS.onclose = () => {
+		while (stwPendingMessages.length) window.alert(stwPendingMessages.shift());
 		setTimeout(stwStartWebsocket, 2000);
 	};
 
 	stwWS.onerror = (err) => {
 		console.error(err);
+		while (stwPendingMessages.length) window.alert(stwPendingMessages.shift());
 		stwWS = null;
 		setTimeout(stwStartWebsocket, 5000);
 	};
@@ -953,7 +991,7 @@ function _stwInitializeEditor(textarea) {
 	initializing.catch(error => {
 		if (_stwEditors.get(textarea) === initializing) _stwEditors.delete(textarea);
 		console.error("Could not initialize editor:", error);
-		window.alert(`Could not initialize editor: ${error instanceof Error ? error.message : String(error)}`);
+		stwMessage(`Could not initialize editor: ${error instanceof Error ? error.message : String(error)}`, "error");
 	});
 }
 
@@ -968,7 +1006,7 @@ function _stwWatchEditor(textarea, host, updateState, focus) {
 	const invalid = event => {
 		event.preventDefault();
 		focus();
-		window.alert(textarea.validationMessage);
+		stwMessage(textarea.validationMessage, "warning");
 	};
 	textarea.addEventListener("invalid", invalid);
 	return () => {

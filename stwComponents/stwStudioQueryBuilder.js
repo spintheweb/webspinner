@@ -498,6 +498,9 @@ async function executeQueryBuilderCommand(session, payload) {
 			return normalizeRows(result.rows, result.fields, result.affectedRows);
 		}
 		if (connector === "node") {
+			if (!session?.roles?.includes("root")) {
+				throw new Error("Only root can execute Node connector commands.");
+			}
 			const result = await STWConnectors.execute(
 				qbSession,
 				{ connector: "node", query: String(payload.command || ""), params: String(payload.params || "") },
@@ -528,6 +531,9 @@ async function executeQueryBuilderCommand(session, payload) {
 			return [{ Status: "SMTP is an action-only connector and does not return a record set." }];
 		}
 		if (cfg.type === "node") {
+			if (!session?.roles?.includes("root")) {
+				throw new Error("Only root can execute Node connector commands.");
+			}
 			const result = await STWConnectors.execute(
 				qbSession,
 				{ connector, query: String(payload.command || ""), params: String(payload.params || "") },

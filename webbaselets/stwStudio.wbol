@@ -21,6 +21,8 @@
  */
 
 const stwStudioBlocks = new Map();
+const stwStudioInFlightBlocks = new Map();
+const stwStudioPendingReleases = new Map();
 const stwStudioOpeningEditors = new Set();
 const stwStudioFocusIds = new Map();
 const stwStudioPendingFocus = new Map();
@@ -53,12 +55,19 @@ function _stwStudioCheckResponse(response) {
 	return response;
 }
 
+function _stwStudioMessage(message, severity = "info") {
+	const text = message instanceof Error ? message.message : String(message ?? "");
+	if (typeof stwMessage === "function") return stwMessage(text, severity);
+	window.alert(text);
+	return false;
+}
+
 function _stwStudioReportError(error) {
 	if (error instanceof STWStudioAccessDenied) {
 		console.warn(error.message);
 		return;
 	}
-	window.alert(error instanceof Error ? error.message : String(error));
+	_stwStudioMessage(error, "error");
 }
 
 // Sends a JSON request to the WBOL API. Returns the parsed response, or null when there is none.
@@ -133,19 +142,19 @@ function _stwStudioNavigate(destination, previewOnly = false, focusId = "") {
 		const base = frame?.dataset.url || window.stwStudioPreviewUrl || window.location.href;
 		url = new URL(String(destination || "").trim() || base, base);
 	} catch {
-		window.alert("Enter a valid preview URL.");
+		_stwStudioMessage("Enter a valid preview URL.", "warning");
 		return;
 	}
 	if (!["http:", "https:"].includes(url.protocol)) {
-		window.alert("Enter an HTTP or HTTPS preview URL.");
+		_stwStudioMessage("Enter an HTTP or HTTPS preview URL.", "warning");
 		return;
 	}
 	if (_isStudioUrl(url)) {
-		window.alert("Studio cannot be opened inside the portal preview.");
+		_stwStudioMessage("Studio cannot be opened inside the portal preview.", "warning");
 		return;
 	}
 	if (previewOnly && (!frame || url.origin !== window.location.origin)) {
-		window.alert(frame ? "The portal preview only supports URLs on this site." : "The Studio preview is unavailable.");
+		_stwStudioMessage(frame ? "The portal preview only supports URLs on this site." : "The Studio preview is unavailable.", "warning");
 		return;
 	}
 	stwStudioPreviewFocusPending = focusId ? { id: focusId, request: crypto.randomUUID(), loaded: false } : undefined;
@@ -204,7 +213,7 @@ async function _stwStudioSaveWebbase(event) {
 	stwStudioSavingWebbase = true;
 	try {
 		await _stwStudioFetch("/wbol/save", "POST", {});
-		window.alert("Webbase saved.");
+		_stwStudioMessage("Webbase saved.", "success");
 	} catch (error) {
 		console.error("Could not save the webbase:", error);
 		_stwStudioReportError(error);
@@ -215,13 +224,13 @@ async function _stwStudioSaveWebbase(event) {
 
 function _stwStudioPreviewElement(anchor) {
 	if (!anchor?.dataset.stwPreviewPath) {
-		window.alert("The preview path is unavailable.");
+		_stwStudioMessage("The preview path is unavailable.", "warning");
 		return;
 	}
 	const tab = document.getElementById("c4io3MxccFKaoFZjpLcOChD")
 		?.querySelector('dt[data-ref="c5LrmoXEnd3PMqGINzsj42E"]');
 	if (!tab) {
-		window.alert("The Portal Frame tab is unavailable.");
+		_stwStudioMessage("The Portal Frame tab is unavailable.", "warning");
 		return;
 	}
 	const selected = tab.classList.contains("stwSelected");
@@ -233,7 +242,7 @@ function _stwStudioPreviewElement(anchor) {
 		return;
 	}
 	if (!_stwStudioConnected()) {
-		window.alert("The Studio connection is unavailable.");
+		_stwStudioMessage("The Studio connection is unavailable.", "error");
 		return;
 	}
 	stwStudioPendingPreviewPath = { path: anchor.dataset.stwPreviewPath, focusId };
@@ -244,7 +253,7 @@ function _stwStudioEditTreeElement(event) {
 	event.preventDefault();
 	const anchor = event.currentTarget;
 	if (!anchor?.dataset.stwEditorUrl || !anchor.dataset.uuid) {
-		window.alert("The element editor is unavailable.");
+		_stwStudioMessage("The element editor is unavailable.", "warning");
 		return;
 	}
 	_stwSendEditorRequest(anchor.dataset.stwEditorUrl, anchor.dataset.uuid);
@@ -415,7 +424,7 @@ async function _stwStudioRevealPage() {
 		});
 		if (!revealed) console.warn("The current page is not available in the Webbase structure.");
 	} catch (error) {
-		window.alert(error instanceof Error ? error.message : String(error));
+		_stwStudioMessage(error, "error");
 	}
 }
 
@@ -573,10 +582,23 @@ function _stwStudioFocusEditor(uuid, remote = false) {
 	if (!token && !stwStudioOpeningEditors.has(uuid)) return false;
 	const dialog = token && [...document.querySelectorAll("dialog[data-stw-editor]")].find(item => item.dataset.stwBlockToken === token);
 	if (!dialog) {
-		stwStudioPendingFocus.set(uuid, remote || stwStudioPendingFocus.get(uuid) || false);
-		if (remote) window.focus();
-		return true;
+		const inFlightAt = token ? stwStudioInFlightBlocks.get(token) : 0;
+		if (stwStudioOpeningEditors.has(uuid) || (inFlightAt && Date.now() - inFlightAt < 5000)) {
+			stwStudioPendingFocus.set(uuid, remote || stwStudioPendingFocus.get(uuid) || false);
+			if (remote) window.focus();
+			return true;
+		}
+		if (token) {
+			stwStudioBlocks.delete(token);
+			stwStudioInFlightBlocks.delete(token);
+			stwStudioPendingReleases.set(token, uuid);
+			void _stwStudioFlushPendingReleases();
+		}
+		stwStudioFocusIds.delete(uuid);
+		stwStudioPendingFocus.delete(uuid);
+		return false;
 	}
+	if (token) stwStudioInFlightBlocks.delete(token);
 	stwStudioPendingFocus.delete(uuid);
 	return _stwStudioFocusDialog(dialog, remote);
 }
@@ -777,7 +799,7 @@ function _stwStudioSetupWBLL(textarea, editor) {
 			_stwStudioAceCompletionParent(editor, editor.container.closest("dialog") || document.body);
 		}).catch(error => {
 			console.error("Could not load WBLL completion:", error);
-			window.alert(`Could not load WBLL completion: ${error.message}`);
+			_stwStudioMessage(`Could not load WBLL completion: ${error.message}`, "error");
 		});
 	};
 	type?.addEventListener("change", update);
@@ -849,12 +871,11 @@ function _stwStudioPrepareAceEditors() {
 				icon.className = "fa-light fa-fw fa-code";
 				icon.setAttribute("aria-hidden", "true");
 				const closeIcon = document.createElement("i");
-				closeIcon.className = "fa-light fa-xmark";
+				closeIcon.className = "fa-light fa-xmark stwStudioDialogClose";
 				closeIcon.setAttribute("role", "button");
 				closeIcon.setAttribute("tabindex", "0");
 				closeIcon.setAttribute("aria-label", "Close");
 				closeIcon.title = "Close";
-				closeIcon.style.cssText = "float:right; cursor:pointer;";
 				closeIcon.addEventListener("click", () => fullscreen?.close());
 				closeIcon.addEventListener("keydown", event => {
 					if (event.key === "Enter" || event.key === " ") {
@@ -917,7 +938,7 @@ function _stwStudioPrepareAceEditors() {
 				} catch (error) {
 					cleanup();
 					console.error("Could not expand editor:", error);
-					window.alert(`Could not expand editor: ${error.message}`);
+					_stwStudioMessage(`Could not expand editor: ${error.message}`, "error");
 				}
 			}
 		});
@@ -955,21 +976,27 @@ async function _stwSendEditorRequest(resource, uuid) {
 		return;
 	}
 	if (!_stwStudioConnected()) {
-		window.alert("The Studio editor connection is unavailable.");
+		_stwStudioMessage("The Studio editor connection is unavailable.", "error");
 		return;
 	}
 	stwStudioOpeningEditors.add(uuid);
 	let token;
 	try {
-		const response = await fetch(`/wbol/${encodeURIComponent(uuid)}/block`, { method: "POST" });
+		let response = await fetch(`/wbol/${encodeURIComponent(uuid)}/block`, { method: "POST" });
 		_stwStudioCheckResponse(response);
 		if (!response.ok) {
 			const result = await response.json();
 			if (response.status === 409 && typeof result.focusId === "string") {
 				if (await _stwStudioRequestRemoteFocus(result.focusId)) return;
-				throw new Error("The editor is open in another Studio tab. Switch to that tab to continue.");
+				response = await fetch(`/wbol/${encodeURIComponent(uuid)}/block?reclaim=${encodeURIComponent(result.focusId)}`, { method: "POST" });
+				_stwStudioCheckResponse(response);
+				if (!response.ok) {
+					const retryResult = await response.json();
+					throw new Error(retryResult.error || `Could not open the editor (${response.status}).`);
+				}
+			} else {
+				throw new Error(result.error || `Could not open the editor (${response.status}).`);
 			}
-			throw new Error(result.error || `Could not open the editor (${response.status}).`);
 		}
 		const block = await response.json();
 		if (!block || typeof block.blocked !== "string" ||
@@ -978,6 +1005,7 @@ async function _stwSendEditorRequest(resource, uuid) {
 			throw new Error("Invalid block response from Webspinner.");
 		token = block.token;
 		stwStudioBlocks.set(token, uuid);
+		stwStudioInFlightBlocks.set(token, Date.now());
 		stwStudioFocusIds.set(uuid, block.focusId);
 		if (stwStudioRemoteFocus.has(block.focusId)) {
 			clearTimeout(stwStudioRemoteFocus.get(block.focusId));
@@ -1004,14 +1032,38 @@ async function _stwSendEditorRequest(resource, uuid) {
 async function _stwReleaseBlock(token) {
 	const uuid = stwStudioBlocks.get(token);
 	if (!uuid) return;
-	const response = await fetch(`/wbol/${encodeURIComponent(uuid)}/block?token=${encodeURIComponent(token)}`, {
-		method: "DELETE", keepalive: true
-	});
-	_stwStudioCheckResponse(response);
-	if (!response.ok && response.status !== 404) throw new Error(`Could not release block (${response.status}): ${await response.text()}`);
 	stwStudioBlocks.delete(token);
+	stwStudioInFlightBlocks.delete(token);
 	stwStudioFocusIds.delete(uuid);
 	stwStudioPendingFocus.delete(uuid);
+	try {
+		const response = await fetch(`/wbol/${encodeURIComponent(uuid)}/block?token=${encodeURIComponent(token)}`, {
+			method: "DELETE", keepalive: true
+		});
+		_stwStudioCheckResponse(response);
+		if (!response.ok && response.status !== 404) {
+			throw new Error(`Could not release block (${response.status}): ${await response.text()}`);
+		}
+		stwStudioPendingReleases.delete(token);
+	} catch (error) {
+		stwStudioPendingReleases.set(token, uuid);
+		throw error;
+	}
+}
+
+async function _stwStudioFlushPendingReleases() {
+	for (const [token, uuid] of [...stwStudioPendingReleases]) {
+		try {
+			const response = await fetch(`/wbol/${encodeURIComponent(uuid)}/block?token=${encodeURIComponent(token)}`, {
+				method: "DELETE", keepalive: true
+			});
+			_stwStudioCheckResponse(response);
+			if (response.ok || response.status === 404) {
+				stwStudioPendingReleases.delete(token);
+			}
+		} catch {
+		}
+	}
 }
 
 document.addEventListener("close", (event) => {
@@ -1366,7 +1418,7 @@ async function _stwStudioOptionsInit() {
 				if (saving) return;
 				if ([...stwStudioOptionEditors.values()].some(context => context.owner === article)) return;
 				if (!_stwStudioConnected()) {
-					window.alert("The Studio editor connection is unavailable.");
+					_stwStudioMessage("The Studio editor connection is unavailable.", "error");
 					return;
 				}
 				const item = path === null ? null : locate(path);
@@ -1412,7 +1464,7 @@ async function _stwStudioOptionsInit() {
 					const { targetUuid } = resolveOption(item);
 					if (!targetUuid) return;
 					const revealed = await _stwStudioRevealElement(targetUuid);
-					if (!revealed) window.alert("The referenced element is not available in the Webbase structure.");
+					if (!revealed) _stwStudioMessage("The referenced element is not available in the Webbase structure.", "warning");
 				} catch (error) {
 					_stwStudioReportError(error);
 				}
@@ -1666,7 +1718,7 @@ function _stwStudioPrepareOptionMenu() {
 	const target = stwStudioOptionMenuTarget;
 	if (!dialog || !target || !target.tree.isConnected) {
 		dialog?.close();
-		window.alert("The selected option is no longer available.");
+		_stwStudioMessage("The selected option is no longer available.", "warning");
 		return;
 	}
 	const enabled = {
@@ -1700,7 +1752,7 @@ function _stwStudioPrepareOptionMenu() {
 			if (!enabled[action]) return;
 			dialog.close();
 			if (!target.tree.isConnected) {
-				window.alert("The selected option is no longer available.");
+				_stwStudioMessage("The selected option is no longer available.", "warning");
 				return;
 			}
 			try {
@@ -1772,230 +1824,226 @@ function _stwStudioBuildPickerCatalog(webbase, language) {
 	return { root, byUuid, byRef, byDisplay, slugCounts };
 }
 
+const stwStudioPickers = new Map();
+
 async function _stwStudioOpenElementPicker(options) {
-	const {
-		title = "Select element",
-		language = "en",
-		mode = "any",
-		selectedUuid = "",
-		expandUuid = "",
-		excludeUuid = "",
-		allowClear = false,
-		onSelect
-	} = options || {};
-	const dialog = document.createElement("dialog");
-	dialog.className = "stwStudioElementPickerDialog";
-	const article = document.createElement("article");
-	const heading = document.createElement("h1");
-	const titleIcon = document.createElement("i");
-	titleIcon.className = "fa-light fa-fw fa-sitemap";
-	titleIcon.setAttribute("aria-hidden", "true");
-	const titleSpan = document.createElement("span");
-	titleSpan.textContent = title;
-	const closeBtn = document.createElement("i");
-	closeBtn.className = "fa-light fa-xmark";
-	closeBtn.setAttribute("role", "button");
-	closeBtn.tabIndex = 0;
-	closeBtn.title = "Close";
-	closeBtn.setAttribute("aria-label", "Close");
-	closeBtn.style.cssText = "float:right;cursor:pointer;";
-	closeBtn.onclick = () => dialog.close();
-	closeBtn.onkeydown = _stwStudioIconKey;
-	heading.append(titleIcon, " ", titleSpan, closeBtn);
-
-	const section = document.createElement("section");
-	section.className = "stwStudioElementPickerBody";
-	const searchWrap = document.createElement("div");
-	searchWrap.className = "stwStudioElementPickerSearch";
-	const searchIcon = document.createElement("i");
-	searchIcon.className = "fa-light fa-fw fa-magnifying-glass";
-	searchIcon.setAttribute("aria-hidden", "true");
-	const searchInput = document.createElement("input");
-	searchInput.type = "search";
-	searchInput.placeholder = "Filter by name, path or UUID…";
-	searchInput.setAttribute("aria-label", "Filter Webbase elements");
-	searchWrap.append(searchIcon, searchInput);
-
-	const treeBox = document.createElement("div");
-	treeBox.className = "stwTree stwStudioWebbaseTree stwStudioElementPickerTree";
-	const emptyMsg = document.createElement("div");
-	emptyMsg.className = "stwStudioElementPickerStatus";
-	emptyMsg.textContent = "Loading Webbase…";
-	treeBox.append(emptyMsg);
-	section.append(searchWrap, treeBox);
-
-	const footer = document.createElement("footer");
-	const hint = document.createElement("span");
-	hint.setAttribute("role", "status");
-	hint.textContent = mode === "page" || mode === "page-shortcut" ? "Select a page."
-		: mode === "area-shortcut" ? "Select an area."
-		: mode === "shortcut" ? "Select a content."
-		: "Select an element.";
-	footer.append(hint);
-	if (allowClear) {
-		const clearBtn = document.createElement("button");
-		clearBtn.type = "button";
-		clearBtn.textContent = "Clear";
-		clearBtn.onclick = () => {
-			dialog.close();
-			onSelect?.(null);
-		};
-		footer.append(clearBtn);
-	}
-	const cancelBtn = document.createElement("button");
-	cancelBtn.type = "button";
-	cancelBtn.textContent = "Cancel";
-	cancelBtn.onclick = () => dialog.close();
-	footer.append(cancelBtn);
-
-	article.append(heading, section, footer);
-	dialog.append(article);
-	dialog.addEventListener("close", () => dialog.remove(), { once: true });
-	document.body.append(dialog);
-	dialog.showModal();
-	if (typeof _stwMakeDialogDraggable === "function") _stwMakeDialogDraggable(dialog);
-	searchInput.focus();
-
-	let catalog;
-	try {
-		const webbase = await _stwStudioFetch("/wbol");
-		if (!dialog.isConnected) return;
-		catalog = _stwStudioBuildPickerCatalog(webbase, language);
-	} catch (error) {
-		if (dialog.isConnected) emptyMsg.textContent = "Could not load Webbase.";
-		_stwStudioReportError(error);
+	const existing = [...document.querySelectorAll("dialog[open] > .stwStudioElementPickerDialog")].at(-1)?.closest("dialog");
+	if (existing) {
+		_stwStudioFocusDialog(existing);
 		return;
 	}
-
-	const excludedAncestors = new Set();
-	if (excludeUuid && mode === "area-shortcut") {
-		const selfEntry = catalog.byUuid.get(excludeUuid);
-		for (let p = selfEntry?.parent; p; p = p.parent) excludedAncestors.add(p.uuid);
+	if (!_stwStudioConnected()) {
+		_stwStudioMessage("The Studio connection is unavailable.", "error");
+		return;
 	}
-	const isEligible = entry => {
-		if (excludeUuid && entry.uuid === excludeUuid) return false;
-		if (mode === "page") return entry.type === "Page";
-		if (mode === "page-shortcut") return entry.type === "Page" && !entry.ref;
-		if (mode === "area-shortcut") return entry.type === "Area" && !entry.ref && !excludedAncestors.has(entry.uuid);
-		if (mode === "shortcut") return entry.type === "Content" && String(entry.subtype || "").toLowerCase() !== "shortcut";
+	const token = crypto.randomUUID();
+	stwStudioPickers.set(token, {
+		title: options?.title || "Select element",
+		language: options?.language || "en",
+		mode: options?.mode || "any",
+		selectedUuid: options?.selectedUuid || "",
+		expandUuid: options?.expandUuid || "",
+		excludeUuid: options?.excludeUuid || "",
+		allowClear: Boolean(options?.allowClear),
+		onSelect: options?.onSelect
+	});
+	_stwStudioSend("/stws/edit/element-picker", {
+		stwPickerToken: token,
+		title: options?.title || "Select element",
+		pickerLanguage: options?.language || "en"
+	});
+}
+
+function _stwStudioPickerNodeClick(event, el) {
+	event.preventDefault();
+	event.stopPropagation();
+	const li = el.closest("li");
+	const article = el.closest("article.stwStudioElementPickerDialog") || el.closest(".stwStudioElementPickerDialog");
+	const dialog = article?.closest("dialog");
+	if (el.classList.contains("stwStudioPickerDisabled")) {
+		const ul = li?.querySelector(":scope > ul");
+		const toggle = li?.firstElementChild?.querySelector(":scope > i.fa-angle-down, :scope > i.fa-angle-right");
+		if (ul && toggle) {
+			const open = ul.style.display === "none";
+			ul.style.display = open ? "block" : "none";
+			toggle.classList.toggle("fa-angle-down", open);
+			toggle.classList.toggle("fa-angle-right", !open);
+		}
+		return;
+	}
+	const context = article?.dataset.stwPickerToken ? stwStudioPickers.get(article.dataset.stwPickerToken) : null;
+	const entry = {
+		uuid: el.dataset.pickerUuid || "",
+		type: el.dataset.pickerType || "",
+		subtype: el.dataset.pickerSubtype || "",
+		ref: el.dataset.pickerRef || "",
+		pathname: el.dataset.pickerPathname || "",
+		plainName: el.dataset.pickerPlain || "",
+		display: el.dataset.pickerDisplay || ""
+	};
+	dialog?.close();
+	context?.onSelect?.(entry);
+}
+
+function _stwStudioElementPickerInit(token) {
+	const searchInput = document.querySelector(`[data-stw-picker-search="${token}"]`);
+	const article = searchInput?.closest(".stwStudioElementPickerDialog");
+	const dialog = article?.closest("dialog");
+	const context = stwStudioPickers.get(token);
+	if (!dialog || !article || !context) {
+		dialog?.close();
+		return;
+	}
+	article.dataset.stwPickerToken = token;
+	const statusEl = article.querySelector("[data-picker-status]");
+	const clearBtn = article.querySelector("[data-picker-clear]");
+	if (statusEl) {
+		statusEl.textContent = context.mode === "page" || context.mode === "page-shortcut" ? "Select a page."
+			: context.mode === "area-shortcut" ? "Select an area."
+			: context.mode === "shortcut" ? "Select a content."
+			: "Select an element.";
+	}
+	if (clearBtn) {
+		clearBtn.hidden = !context.allowClear;
+		clearBtn.onclick = () => {
+			dialog.close();
+			context.onSelect?.(null);
+		};
+	}
+
+	let visibleEligible = [];
+	let applyFilter = () => [];
+	let observer = null;
+
+	const bindTree = treeBox => {
+		if (!treeBox || treeBox.dataset.stwPickerBound === "true") return Boolean(treeBox);
+		treeBox.dataset.stwPickerBound = "true";
+
+		const items = [...treeBox.querySelectorAll("li")].map(li => {
+			const el = li.firstElementChild?.querySelector("[data-picker-uuid]");
+			return {
+				li,
+				el,
+				row: li.firstElementChild,
+				uuid: el?.dataset.pickerUuid || "",
+				type: el?.dataset.pickerType || "",
+				subtype: el?.dataset.pickerSubtype || "",
+				ref: el?.dataset.pickerRef || "",
+				pathname: el?.dataset.pickerPathname || "",
+				plainName: el?.dataset.pickerPlain || "",
+				display: el?.dataset.pickerDisplay || "",
+				searchText: el?.dataset.pickerSearch || ""
+			};
+		}).filter(item => item.el);
+
+		const byUuid = new Map(items.map(item => [item.uuid, item]));
+		const excludedAncestors = new Set();
+		if (context.excludeUuid && context.mode === "area-shortcut") {
+			let cur = byUuid.get(context.excludeUuid)?.li?.parentElement?.closest("li");
+			while (cur) {
+				const parentUuid = cur.firstElementChild?.querySelector("[data-picker-uuid]")?.dataset.pickerUuid;
+				if (parentUuid) excludedAncestors.add(parentUuid);
+				cur = cur.parentElement?.closest("li");
+			}
+		}
+
+		const isEligible = item => {
+			if (context.excludeUuid && item.uuid === context.excludeUuid) return false;
+			if (context.mode === "page") return item.type === "Page";
+			if (context.mode === "page-shortcut") return item.type === "Page" && !item.ref;
+			if (context.mode === "area-shortcut") return item.type === "Area" && !item.ref && !excludedAncestors.has(item.uuid);
+			if (context.mode === "shortcut") return item.type === "Content" && item.subtype.toLowerCase() !== "shortcut";
+			return true;
+		};
+
+		const setBranchOpen = (li, open) => {
+			const ul = li?.querySelector(":scope > ul");
+			const toggle = li?.firstElementChild?.querySelector(":scope > i.fa-angle-down, :scope > i.fa-angle-right");
+			if (!ul || !toggle) return;
+			ul.style.display = open ? "block" : "none";
+			toggle.classList.toggle("fa-angle-down", open);
+			toggle.classList.toggle("fa-angle-right", !open);
+		};
+
+		for (const item of items) {
+			item.eligible = isEligible(item);
+			item.el.classList.toggle("stwStudioPickerNode", item.eligible);
+			item.el.classList.toggle("stwStudioPickerDisabled", !item.eligible);
+			if (item.eligible) {
+				item.el.tabIndex = 0;
+				item.el.onkeydown = event => {
+					if (event.key === "Enter" || event.key === " ") _stwStudioPickerNodeClick(event, item.el);
+				};
+			} else {
+				item.el.removeAttribute("tabindex");
+				item.el.removeAttribute("role");
+			}
+			if (item.uuid === context.selectedUuid) item.row?.classList.add("stwSelected");
+		}
+
+		const expandAncestors = li => {
+			let cur = li?.parentElement?.closest("li");
+			while (cur) {
+				setBranchOpen(cur, true);
+				cur = cur.parentElement?.closest("li");
+			}
+		};
+
+		const focusItem = byUuid.get(context.selectedUuid) || byUuid.get(context.expandUuid);
+		if (focusItem) {
+			if (focusItem.uuid === context.expandUuid) setBranchOpen(focusItem.li, true);
+			expandAncestors(focusItem.li);
+		}
+		treeBox.querySelector("div.stwSelected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+
+		applyFilter = query => {
+			const needle = query.trim().toLowerCase();
+			const rootLi = treeBox.querySelector("ul > li");
+			const visit = li => {
+				const item = items.find(entry => entry.li === li);
+				const childLis = [...(li.querySelector(":scope > ul")?.children || [])].filter(n => n.tagName === "LI");
+				const anyChildVisible = childLis.map(visit).some(Boolean);
+				const selfMatches = Boolean(item?.eligible && (!needle || item.searchText.includes(needle)));
+				const visible = selfMatches || anyChildVisible;
+				li.hidden = !visible;
+				if (needle && anyChildVisible) setBranchOpen(li, true);
+				return visible;
+			};
+			if (rootLi) visit(rootLi);
+			return items.filter(item => item.eligible && !item.li.closest("li[hidden]"));
+		};
+
+		visibleEligible = applyFilter(searchInput.value);
 		return true;
 	};
 
-	const expanded = new Set([catalog.root.uuid]);
-	const focusTarget = catalog.byUuid.get(selectedUuid) || catalog.byUuid.get(expandUuid);
-	if (focusTarget) {
-		if (focusTarget.uuid === expandUuid) expanded.add(focusTarget.uuid);
-		for (let p = focusTarget.parent; p; p = p.parent) expanded.add(p.uuid);
+	if (!bindTree(article.querySelector(".stwStudioElementPickerTree"))) {
+		observer = new MutationObserver(() => {
+			const treeBox = article.querySelector(".stwStudioElementPickerTree");
+			if (treeBox && bindTree(treeBox)) observer?.disconnect();
+		});
+		observer.observe(article, { childList: true, subtree: true });
 	}
 
-	const renderTree = (query = "", scrollSelected = false) => {
-		const needle = query.trim().toLowerCase();
-		const eligibleLinks = [];
-		const buildNode = (entry, depth) => {
-			const eligible = isEligible(entry);
-			const childResults = entry.children.map(child => buildNode(child, depth + 1)).filter(Boolean);
-			const selfMatches = eligible && (!needle || entry.searchText.includes(needle));
-			if (!selfMatches && !childResults.length) return null;
-			const li = document.createElement("li");
-			const row = document.createElement("div");
-			if (entry.uuid === selectedUuid) row.classList.add("stwSelected");
-			const indent = document.createElement("span");
-			indent.style.cssText = "display:inline-block;width:" + depth * 0.75 + "rem";
-			row.append(indent);
-			const hasChildren = childResults.length > 0;
-			const isOpen = Boolean(needle) || expanded.has(entry.uuid);
-			let toggle;
-			if (hasChildren) {
-				toggle = document.createElement("i");
-				toggle.className = "fa-light " + (isOpen ? "fa-angle-down" : "fa-angle-right");
-				toggle.style.cursor = "pointer";
-				row.append(toggle, " ");
-			} else {
-				const spacer = document.createElement("span");
-				spacer.style.cssText = "display:inline-block;width:0.9rem";
-				row.append(spacer);
-			}
-			const icon = document.createElement("span");
-			icon.className = "fa-light fa-fw fa-" + entry.icon;
-			icon.setAttribute("aria-hidden", "true");
-			row.append(icon, " ");
-
-			const labelEl = document.createElement(eligible ? "a" : "span");
-			if (eligible) {
-				labelEl.href = "#";
-				labelEl.dataset.pickerUuid = entry.uuid;
-				labelEl.className = "stwStudioPickerNode";
-				labelEl.onclick = event => {
-					event.preventDefault();
-					dialog.close();
-					onSelect?.(entry);
-				};
-				eligibleLinks.push({ link: labelEl, entry });
-			} else {
-				labelEl.className = "stwStudioPickerDisabled";
-			}
-			labelEl.append(_stwStudioNameFragment(entry.rawName || entry.uuid));
-			if (entry.pathname) {
-				const pathSpan = document.createElement("span");
-				pathSpan.className = "stwStudioSearchPath";
-				pathSpan.textContent = " (" + entry.pathname + ")";
-				labelEl.append(pathSpan);
-			}
-			labelEl.title = entry.display;
-			row.append(labelEl);
-			li.append(row);
-
-			let childList;
-			if (hasChildren) {
-				childList = document.createElement("ul");
-				childList.style.display = isOpen ? "block" : "none";
-				childList.append(...childResults);
-				li.append(childList);
-				const toggleBranch = event => {
-					event.preventDefault();
-					event.stopPropagation();
-					const opening = childList.style.display === "none";
-					childList.style.display = opening ? "block" : "none";
-					toggle.classList.toggle("fa-angle-down", opening);
-					toggle.classList.toggle("fa-angle-right", !opening);
-					if (opening) expanded.add(entry.uuid);
-					else expanded.delete(entry.uuid);
-				};
-				toggle.onclick = toggleBranch;
-				if (!eligible) row.onclick = toggleBranch;
-			}
-			return li;
-		};
-
-		const rootLi = buildNode(catalog.root, 0);
-		if (!rootLi) {
-			emptyMsg.textContent = needle ? "No matching elements." : "No eligible elements found.";
-			treeBox.replaceChildren(emptyMsg);
-			return eligibleLinks;
-		}
-		const ul = document.createElement("ul");
-		ul.append(rootLi);
-		treeBox.replaceChildren(ul);
-		if (scrollSelected) {
-			treeBox.querySelector("div.stwSelected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-		}
-		return eligibleLinks;
-	};
-
-	let visibleEligible = renderTree("", true);
 	searchInput.addEventListener("input", () => {
-		visibleEligible = renderTree(searchInput.value, false);
+		visibleEligible = applyFilter(searchInput.value);
 	});
 	searchInput.addEventListener("keydown", event => {
-		if (event.key === "Enter" && visibleEligible.length === 1) {
+		if (event.key === "Enter") {
 			event.preventDefault();
-			dialog.close();
-			onSelect?.(visibleEligible[0].entry);
+			if (visibleEligible.length === 1) {
+				_stwStudioPickerNodeClick(event, visibleEligible[0].el);
+			}
 		} else if (event.key === "ArrowDown" && visibleEligible.length) {
 			event.preventDefault();
-			visibleEligible[0].link.focus();
+			visibleEligible[0].el.focus();
 		}
 	});
+	searchInput.focus();
+	dialog.addEventListener("close", () => {
+		observer?.disconnect();
+		stwStudioPickers.delete(token);
+	}, { once: true });
 }
 
 function _stwStudioAttachElementPicker(input, config) {
@@ -2250,7 +2298,7 @@ function _stwStudioOptionEditorInit(token) {
 	const context = stwStudioOptionEditors.get(token);
 	if (!dialog || !context) {
 		dialog?.close();
-		window.alert("The selected option is no longer available.");
+		_stwStudioMessage("The selected option is no longer available.", "warning");
 		return;
 	}
 	dialog.addEventListener("close", () => stwStudioOptionEditors.delete(token), { once: true });
@@ -2446,7 +2494,7 @@ function _stwStudioOpenQueryBuilder(queryTextarea) {
 		return;
 	}
 	if (!_stwStudioConnected()) {
-		window.alert("The Studio connection is unavailable.");
+		_stwStudioMessage("The Studio connection is unavailable.", "error");
 		return;
 	}
 	const connectorSelect = form.elements.namedItem("connector");
@@ -2588,7 +2636,7 @@ function _stwStudioQBRefreshSchema(token) {
 	const context = stwStudioQueryBuilders.get(token);
 	if (!context?.article?.isConnected) return;
 	if (!_stwStudioConnected()) {
-		window.alert("The Studio connection is unavailable.");
+		_stwStudioMessage("The Studio connection is unavailable.", "error");
 		return;
 	}
 	const dd = context.article.querySelector('dt[data-ref="c7ItKXDErNNXNIMchSzFaxi"] + dd');
@@ -2949,109 +2997,19 @@ function _stwStudioQueryBuilderInit(token) {
 	}, { once: true });
 }
 
-function _stwStudioPrepareConnectorBindings(dialog) {
-	const form = dialog.querySelector('article[id="c5lX478nFb2AGAYczVv6GeL"] form');
-	const uuid = form?.querySelector('input[name="uuid"]')?.value;
-	if (!form || !uuid || form.dataset.stwBindingsUuid === uuid) return;
-	form.dataset.stwBindingsUuid = uuid;
-	const esc = v => String(v ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-	let box = form.querySelector(".stwStudioConnectorBindings");
-	const ensureBox = () => {
-		if (!box) {
-			box = document.createElement("fieldset");
-			box.className = "stwStudioConnectorBindings";
-			box.style.cssText = "grid-column:1 / -1;margin-top:0.75rem;padding:0.65rem 0.75rem;border:1px solid var(--border, currentColor);border-radius:4px;";
-			form.appendChild(box);
-		}
-		return box;
-	};
-	const renderSlot = async (slotName, previewConnector) => {
-		const query = slotName && previewConnector
-			? `?slot=${encodeURIComponent(slotName)}&connector=${encodeURIComponent(previewConnector)}`
-			: "";
-		const res = await fetch(`/wbol/${encodeURIComponent(uuid)}/requirements${query}`);
-		if (!res.ok) return;
-		const data = await res.json();
-		if (!Array.isArray(data.slots) || !data.slots.length) return;
-		const container = ensureBox();
-		const sqlConns = data.availableConnectors || [];
-		const rows = data.slots.map(info => {
-			const statusLabel = info.ready
-				? `Bound to ${info.boundTo} (${info.dialect || info.kind}) — ready`
-				: info.bound
-					? `Bound to ${info.boundTo} — missing: ${(info.missingTables || []).join(", ")}`
-					: "Unbound";
-			if (!data.canConfigure) {
-				return `<div style="margin:0.35rem 0"><strong>${esc(info.slot)}</strong>: ${esc(statusLabel)}</div>`;
-			}
-			const chosen = (slotName === info.slot && previewConnector) ? previewConnector : (info.target || sqlConns[0]?.id || "");
-			const options = sqlConns.map(c => `<option value="${esc(c.id)}"${c.id === chosen ? " selected" : ""}>${esc(c.name)} (${esc(c.type)}${c.connected ? "" : " - offline"})</option>`).join("");
-			const hasMissing = Boolean(info.missingTables?.length);
-			const detail = info.connectionError
-				? `<div style="color:crimson;font-size:0.85em;margin-top:0.25rem">${esc(info.connectionError)}</div>`
-				: hasMissing
-					? `<div style="font-size:0.85em;margin-top:0.25rem">Missing tables: <code>${esc(info.missingTables.join(", "))}</code></div>`
-					: info.existingTables?.length
-						? `<div style="font-size:0.85em;margin-top:0.25rem">Tables ready: <code>${esc(info.existingTables.join(", "))}</code></div>`
-						: "";
-			const ddlHtml = info.ddl
-				? `<details style="margin-top:0.35rem"><summary style="cursor:pointer;font-size:0.85em">Preview ${esc(info.dialect || "SQL")} DDL</summary><pre style="max-height:11rem;overflow:auto;padding:0.4rem;margin:0.25rem 0;font-size:0.8em;border:1px solid currentColor">${esc(info.ddl)}</pre></details>`
-				: "";
-			const controls = sqlConns.length
-				? `<div style="display:flex;flex-wrap:wrap;gap:0.4rem;align-items:center;margin-top:0.35rem"><select data-stw-bind-select="${esc(info.slot)}">${options}</select><button type="button" data-stw-bind-btn="${esc(info.slot)}" data-stw-has-missing="${hasMissing ? "true" : "false"}">${hasMissing ? "Create table &amp; bind" : "Bind connector"}</button></div>`
-				: `<div style="font-size:0.85em;margin-top:0.25rem">No SQL connectors configured yet. Create one in Connectors first.</div>`;
-			return `<div style="margin:0.4rem 0"><div><strong>${esc(info.slot)}</strong> <span style="opacity:0.8">(${esc(statusLabel)})</span></div>${info.description ? `<div style="font-size:0.85em;opacity:0.85">${esc(info.description)}</div>` : ""}${controls}${detail}${ddlHtml}<div data-stw-bind-status="${esc(info.slot)}" role="status" style="font-size:0.85em;margin-top:0.25rem"></div></div>`;
-		}).join("");
-		container.innerHTML = `<legend>Connector bindings</legend>${rows}`;
-		if (data.canConfigure) {
-			for (const select of container.querySelectorAll("[data-stw-bind-select]")) {
-				select.addEventListener("change", () => renderSlot(select.dataset.stwBindSelect, select.value));
-			}
-			for (const btn of container.querySelectorAll("[data-stw-bind-btn]")) {
-				btn.addEventListener("click", async () => {
-					const slot = btn.dataset.stwBindBtn;
-					const select = container.querySelector(`[data-stw-bind-select="${CSS.escape(slot)}"]`);
-					const status = container.querySelector(`[data-stw-bind-status="${CSS.escape(slot)}"]`);
-					const connector = select?.value;
-					if (!connector) return;
-					btn.disabled = true;
-					if (status) status.textContent = "Binding connector and running DDL...";
-					try {
-						const r = await fetch(`/wbol/${encodeURIComponent(uuid)}/bind-connector`, {
-							method: "POST",
-							headers: { "Content-Type": "application/json" },
-							body: JSON.stringify({ slot, connector, executeDdl: btn.dataset.stwHasMissing === "true", save: true })
-						});
-						const out = await r.json();
-						if (!r.ok) throw new Error(out.error || "Connector binding failed");
-						if (status) status.textContent = `Bound ${slot} → ${out.connector} (${out.dialect})${out.executedStatements ? `, executed ${out.executedStatements} DDL statement(s)` : ""}.`;
-						if (typeof _stwRefreshStudioTree === "function") _stwRefreshStudioTree();
-						setTimeout(() => renderSlot(slot, connector), 300);
-					} catch (error) {
-						if (status) status.textContent = error instanceof Error ? error.message : String(error);
-						btn.disabled = false;
-					}
-				});
-			}
-		}
-	};
-	renderSlot("", "").catch(() => {});
-}
-
 function _stwStudioPrepareEditors() {
 	for (const dialog of document.querySelectorAll("dialog[data-stw-editor]")) {
 		_stwStudioPrepareElementPickers(dialog);
 		_stwStudioPrepareContentProperties(dialog);
 		_stwStudioPrepareCommandLanguage(dialog);
-		_stwStudioPrepareConnectorBindings(dialog);
 		const editor = dialog.querySelector('article[id="c2wTDvvpusYceXR3MtZdGZQ"]');
 		if (!editor || editor.dataset.stwEditorReady) continue;
 		const header = editor.querySelector(":scope > header");
 		const list = editor.querySelector(":scope > section > dl");
-		const hasOptions = header?.textContent?.trim();
-		if (!header || !list || !["true", "false"].includes(hasOptions)) {
+		const [hasOptions, hasConnectors = "false"] = (header?.textContent?.trim() || "").split(",");
+		if (!header || !list || !["true", "false"].includes(hasOptions) || !["true", "false"].includes(hasConnectors)) {
 			console.error("Could not initialize the Studio editor tabs.");
-			window.alert("Could not initialize the Studio editor tabs.");
+			_stwStudioMessage("Could not initialize the Studio editor tabs.", "error");
 			dialog.close();
 			continue;
 		}
@@ -3073,20 +3031,23 @@ function _stwStudioPrepareEditors() {
 				position: "fixed", margin: "0", left: `${left}px`, top: `${top}px`, right: "auto", bottom: "auto"
 			});
 		}
-		if (hasOptions !== "true") {
-			const options = list.querySelector('dt[data-ref="c5p40ZViRTkdkK17cIEfZkm"]');
-			if (options?.classList.contains("stwSelected")) {
+		const hideTab = ref => {
+			const tab = list.querySelector(`dt[data-ref="${ref}"]`);
+			if (tab?.classList.contains("stwSelected")) {
 				const general = list.querySelector('dt[data-ref="c2UgXF7MnH6ySMO2VMNMv27"]');
 				if (!general) {
 					console.error("Could not select the Studio General tab.");
-					window.alert("Could not open the Studio General tab.");
+					_stwStudioMessage("Could not open the Studio General tab.", "error");
 					dialog.close();
-					continue;
+					return false;
 				}
 				general.click();
 			}
-			options?.remove();
-		}
+			tab?.remove();
+			return true;
+		};
+		if (hasOptions !== "true" && !hideTab("c5p40ZViRTkdkK17cIEfZkm")) continue;
+		if (hasConnectors !== "true" && !hideTab("c7ConnBind8K2mP4qR6vT9x")) continue;
 		header.remove();
 		editor.dataset.stwEditorReady = "true";
 	}
@@ -3373,6 +3334,19 @@ function _stwStudioMetadataInit() {
 			hidden.value = Object.keys(out).length ? JSON.stringify(out, null, "\t") : "";
 		};
 
+		const scalarFields = ["purpose", "privacy", "security", "availability", "domain", "owner"];
+		for (const key of scalarFields) {
+			const ctrl = form?.querySelector?.(`[data-stw-manifest-field="${key}"]`);
+			if (!ctrl) continue;
+			ctrl.removeAttribute?.("name");
+			ctrl.value = model[key];
+			ctrl.disabled = readonly;
+			ctrl.addEventListener(ctrl.tagName === "SELECT" ? "change" : "input", () => {
+				model[key] = ctrl.value;
+				sync();
+			});
+		}
+
 		const makeInput = (value, placeholder, onChange) => {
 			const input = document.createElement("input");
 			input.type = "text";
@@ -3426,13 +3400,6 @@ function _stwStudioMetadataInit() {
 				row.append(label, control);
 				grid.append(row);
 			};
-
-			addRow("purpose", makeInput(model.purpose, "Classify this element's business purpose", (v) => { model.purpose = v; }));
-			addRow("privacy", makeSelect(_STW_MANIFEST_SCALES.privacy, model.privacy, (v) => { model.privacy = v; }));
-			addRow("security", makeSelect(_STW_MANIFEST_SCALES.security, model.security, (v) => { model.security = v; }));
-			addRow("availability", makeSelect(_STW_MANIFEST_SCALES.availability, model.availability, (v) => { model.availability = v; }));
-			addRow("domain", makeInput(model.domain, "e.g. commerce, finance, hr", (v) => { model.domain = v; }));
-			addRow("owner", makeInput(model.owner, "Responsible team or owner", (v) => { model.owner = v; }));
 
 			// Policies array (key=array of policy refs/objects)
 			const policiesBox = document.createElement("div");
@@ -3538,7 +3505,7 @@ function _stwRefreshStudioTree() {
 	for (const refresh of stwStudioOptionPanels) refresh();
 	if (!document.getElementById("c4dbQEFRScZngYaMWKoW8em")) return;
 	if (!_stwStudioConnected()) {
-		window.alert("The Studio tree could not be refreshed because the connection is unavailable.");
+		_stwStudioMessage("The Studio tree could not be refreshed because the connection is unavailable.", "error");
 		return;
 	}
 	stwStudioTreeRefreshPending = false;
@@ -3553,8 +3520,8 @@ function _stwStudioSelectTreeAnchor(anchor) {
 
 function _stwStudioWarnSlugConflicts(result) {
 	if (result?.slugConflicts?.length)
-		window.alert("The operation created ambiguous sibling paths for these slugs:\n" +
-			result.slugConflicts.map(item => `${item.slug} (${item.language})`).join("\n"));
+		_stwStudioMessage("The operation created ambiguous sibling paths for these slugs:\n" +
+			result.slugConflicts.map(item => `${item.slug} (${item.language})`).join("\n"), "warning");
 }
 
 async function _stwStudioExport(anchor) {
@@ -3610,6 +3577,7 @@ async function _stwStudioTreeAction(action, anchor) {
 		}
 		else if (action === "export") await _stwStudioExport(anchor);
 		else if (action === "import") _stwStudioImport(anchor);
+		else if (action === "link") _stwStudioSend("/stws/edit/webbaselet-link");
 		else if (action === "cut" || action === "copy") {
 			if (action === "copy" && !window.confirm("The copy gets new UUIDs. Slug references and references outside the copied subtree remain unchanged and may need adjustment. Continue?")) return;
 			stwStudioClipboard = { mode: action, uuid: anchor.dataset.uuid, type: anchor.dataset.stwType };
@@ -3633,7 +3601,7 @@ function _stwStudioTreeMenuClick(event) {
 	event.stopPropagation();
 	const anchor = event.currentTarget.closest("li")?.firstElementChild?.querySelector("a[data-uuid][data-stw-type]");
 	if (!anchor) {
-		window.alert("The selected element is no longer available.");
+		_stwStudioMessage("The selected element is no longer available.", "warning");
 		return;
 	}
 	try {
@@ -3674,7 +3642,8 @@ function _stwStudioTreeActionsEnabled(anchor, roles) {
 		approve: canTransfer && anchor.dataset.stwLinkedRoot === "true" && anchor.dataset.stwApproved !== "true",
 		export: canTransfer,
 		import: canTransfer && container && !readonly,
-		cut: canTransfer && type !== "Portal" && (!readonly || referenceWritable),
+		link: canTransfer && type === "Portal" && !readonly,
+		cut: canTransfer && type !== "Portal" && anchor.dataset.stwLinkedRoot !== "true" && (!readonly || referenceWritable),
 		copy: canTransfer && type !== "Portal",
 		paste: canTransfer && container && !readonly && Boolean(stwStudioClipboard) &&
 			(type !== "Page" || stwStudioClipboard?.type === "Content"),
@@ -3695,7 +3664,7 @@ function _stwStudioPrepareTreeMenu() {
 	const anchor = findAnchor();
 	if (!dialog || !target || !anchor) {
 		dialog?.close();
-		window.alert("The selected element is no longer available.");
+		_stwStudioMessage("The selected element is no longer available.", "warning");
 		return;
 	}
 	const enabled = _stwStudioTreeActionsEnabled(anchor, target.roles);
@@ -3716,7 +3685,7 @@ function _stwStudioPrepareTreeMenu() {
 			link.setAttribute("aria-keyshortcuts", key === "Delete" ? "Delete" : `Control+${key} Meta+${key}`);
 		}
 		if (!enabled[action]) {
-			if (action === "approve" || anchor.dataset.stwReadonly === "true") {
+			if (action === "approve" || action === "link" || anchor.dataset.stwReadonly === "true") {
 				link.closest("li").remove();
 				continue;
 			}
@@ -3729,7 +3698,7 @@ function _stwStudioPrepareTreeMenu() {
 			const current = findAnchor();
 			dialog.close();
 			if (!current) {
-				window.alert("The selected element is no longer available.");
+				_stwStudioMessage("The selected element is no longer available.", "warning");
 				return;
 			}
 			_stwStudioTreeAction(action, current);
@@ -3842,7 +3811,7 @@ async function _stwStudioFocusPreview(id) {
 		}, 15000);
 	} catch (error) {
 		console.error("Could not focus the preview content:", error);
-		window.alert("Could not focus the preview content.");
+		_stwStudioMessage("Could not focus the preview content.", "error");
 	}
 }
 
@@ -3891,12 +3860,27 @@ if (_isStudioPreview()) {
 	});
 }
 
+const stwStudioAssistantHiddenKey = "stwStudioAssistantHidden";
+
+function _stwStudioAssistantIsHidden() {
+	try {
+		return localStorage.getItem(stwStudioAssistantHiddenKey) === "true";
+	} catch {
+		return false;
+	}
+}
+
 function _stwStudioPrepareActivities(allowAI) {
 	if (allowAI !== "true") return;
 	const activities = document.getElementById("c0noSBwtDMLHBsBzHQTRC5W");
-	const explorer = activities?.querySelector('dt[data-ref="c0ovmInBnNHda84cEVIm735"]');
+	const anchor = activities?.querySelector('dt[data-ref="c0ovmInBnNHda84cEVIm735"]') ||
+		activities?.querySelector('dt[data-ref="c4JnzAZnRwCNpZoigzyw4Z4"]') ||
+		activities?.querySelector('dt[data-ref="c0eBz1gqITmDJFQJBPWWqsk"]');
+	const rail = activities?.querySelector("dl.stwVTabs > div") || activities?.querySelector("dl > div");
 	const right = document.getElementById("rightPanel");
-	if (!explorer || !right || activities.querySelector(".stwStudioAssistantToggle")) return;
+	if ((!anchor && !rail) || !right || activities.querySelector(".stwStudioAssistantToggle")) return;
+	const initialHidden = _stwStudioAssistantIsHidden();
+	right.classList.toggle("stwStudioAssistantHidden", initialHidden);
 	const item = document.createElement("dt");
 	item.className = "stwStudioAssistantToggle";
 	const button = document.createElement("button");
@@ -3904,7 +3888,7 @@ function _stwStudioPrepareActivities(allowAI) {
 	button.title = "Show or hide AI Assistant";
 	button.setAttribute("aria-label", "Show or hide AI Assistant");
 	button.setAttribute("aria-controls", "c2qbIP9n0eN3sladhfm26yB");
-	button.setAttribute("aria-pressed", String(!right.classList.contains("stwStudioAssistantHidden")));
+	button.setAttribute("aria-pressed", String(!initialHidden));
 	const icon = document.createElement("i");
 	icon.className = "fa-light fa-2x fa-sparkles";
 	icon.setAttribute("aria-hidden", "true");
@@ -3912,9 +3896,14 @@ function _stwStudioPrepareActivities(allowAI) {
 	button.addEventListener("click", () => {
 		const hidden = right.classList.toggle("stwStudioAssistantHidden");
 		button.setAttribute("aria-pressed", String(!hidden));
+		try {
+			localStorage.setItem(stwStudioAssistantHiddenKey, String(hidden));
+		} catch {
+		}
 	});
 	item.append(button);
-	explorer.after(item);
+	if (anchor) anchor.after(item);
+	else rail.append(item);
 }
 
 function _stwSetupSplitters() {
@@ -4024,7 +4013,10 @@ if (!stwIsEmbedded && _isStudioPage() && stwStudioSmallScreen.matches) {
 	window.location.replace(destination);
 }
 document.body.classList.toggle("stwStudioPage", _isStudioPage());
-if (_isStudioPage()) _stwSetupSplitters();
+if (_isStudioPage()) {
+	document.getElementById("rightPanel")?.classList.toggle("stwStudioAssistantHidden", _stwStudioAssistantIsHidden());
+	_stwSetupSplitters();
+}
 
 window.addEventListener("keydown", (event) => {
 	if (!stwCanStudio || !event.altKey || event.key !== "F12")
@@ -4190,9 +4182,9 @@ function _stwAiElementIcon(type, subtype) {
 let _stwStudioAssistantRefresh;
 
 function _stwStudioAssistantInit() {
-	const root = document.querySelector("[data-stw-assistant-root]");
-	const panel = root?.closest("article");
-	if (!panel || panel.dataset.stwAssistantReady === "true") return;
+	const shell = document.querySelector("[data-stw-assistant-root].stwAiShell") || document.querySelector(".stwStudioAssistant .stwAiShell");
+	const panel = shell?.closest("article");
+	if (!panel || !shell || panel.dataset.stwAssistantReady === "true") return;
 	panel.dataset.stwAssistantReady = "true";
 
 	const state = {
@@ -4206,43 +4198,6 @@ function _stwStudioAssistantInit() {
 		error: "",
 		scopeOpen: false
 	};
-
-	const shell = document.createElement("div");
-	shell.className = "stwAiShell";
-	shell.innerHTML = `
-		<header class="stwAiHeader">
-			<span class="stwAiTitle"><i class="fa-light fa-sparkles" aria-hidden="true"></i><span>AI Assistant</span></span>
-			<div class="stwAiHeaderActions">
-				<button type="button" class="stwAiIconBtn" data-ai-action="toggle-scope" title="Inspect webbase.wbol &amp; connector schemas" aria-expanded="false"><i class="fa-light fa-database" aria-hidden="true"></i><span class="stwAiScopeCount" data-ai-scope-count></span></button>
-				<button type="button" class="stwAiIconBtn" data-ai-action="reset" title="New conversation" aria-label="New conversation"><i class="fa-light fa-pen-to-square" aria-hidden="true"></i></button>
-			</div>
-		</header>
-		<div class="stwAiScopePanel" data-ai-scope-panel hidden>
-			<div class="stwAiScopeHead">
-				<span><i class="fa-light fa-shield-check" aria-hidden="true"></i> <strong>webbase.wbol</strong> &amp; schemas only (no data)</span>
-				<button type="button" class="stwAiMiniBtn" data-ai-action="refresh-schemas" title="Reload connector schemas"><i class="fa-light fa-arrows-rotate" aria-hidden="true"></i></button>
-			</div>
-			<div class="stwAiScopeBody" data-ai-scope-body></div>
-		</div>
-		<div class="stwAiThread" data-ai-thread role="log" aria-live="polite"></div>
-		<div class="stwAiComposer">
-			<label class="stwAiConsent" data-ai-consent-row>
-				<input type="checkbox" data-ai-consent>
-				<span>Share <code>webbase.wbol</code> &amp; connector schemas with local model</span>
-			</label>
-			<div class="stwAiContextBar">
-				<span class="stwAiSelectedSlot" data-ai-selected></span>
-				<span class="stwAiScopePill" title="Restricted strictly to webbase.wbol and connector schemas">webbase.wbol</span>
-			</div>
-			<div class="stwAiInputBox">
-				<textarea class="stwAiInput" data-ai-input rows="2" placeholder="Ask about webbase.wbol, schemas, WBLL, or request an edit…"></textarea>
-				<button type="button" class="stwAiSendBtn" data-ai-action="send" title="Send (Enter)" aria-label="Send message"><i class="fa-light fa-arrow-up" aria-hidden="true"></i></button>
-			</div>
-		</div>
-	`;
-	const section = panel.querySelector(":scope > section");
-	if (section) section.replaceChildren(shell);
-	else panel.append(shell);
 
 	const scopeBtn = shell.querySelector('[data-ai-action="toggle-scope"]');
 	const scopeCount = shell.querySelector("[data-ai-scope-count]");
@@ -4681,6 +4636,32 @@ dialog.stwStudioAceFullscreen .stwCodeeditor {
 		margin-left: 0.4rem;
 	}
 
+	.stwStudioHeaderIcons {
+		float: right;
+		width: auto;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4em;
+	}
+
+	.stwStudioFilterStack {
+		width: 1.25em;
+		height: 1em;
+		line-height: 1em;
+		cursor: pointer;
+	}
+
+	.stwStudioIconBtn,
+	.stwStudioDialogClose {
+		cursor: pointer;
+	}
+
+	.stwStudioTreeBadges,
+	.stwStudioRight,
+	.stwStudioDialogClose {
+		float: right;
+	}
+
 	.stwStudioAssistantToggle > button {
 		display: block;
 		width: 100%;
@@ -4822,6 +4803,27 @@ dialog.stwStudioAceFullscreen .stwCodeeditor {
 	display: inline-block;
 }
 
+.stwStudioShortcutIcon {
+	position: relative;
+	display: inline-block;
+}
+
+.stwStudioShortcutIcon .stwStudioShortcutArrow {
+	position: absolute;
+	top: -0.15em;
+	right: -0.25em;
+	font-size: 0.58em;
+	line-height: 1;
+	padding: 0.05em;
+	border-radius: 2px;
+	background: var(--bg, Canvas);
+}
+
+.stwStudioWebbaseTree .stwSelected .stwStudioShortcutArrow,
+.stwStudioElementPickerTree .stwSelected .stwStudioShortcutArrow {
+	background: var(--special);
+}
+
 .stwStudioWebbaseTree a[data-stw-unsaved="true"] {
 	font-style: italic;
 }
@@ -4880,7 +4882,8 @@ dialog[data-stw-editor] .stwHTabs > dd > article > section:has(> .stwStudioEdito
 
 dialog[data-stw-editor] .stwStudioEditorForm,
 dialog[data-stw-editor] .stwStudioVisibility,
-dialog[data-stw-editor] .stwStudioOptions {
+dialog[data-stw-editor] .stwStudioOptions,
+dialog[data-stw-editor] .stwStudioConnectorBindings {
 	display: flex;
 	flex-direction: column;
 	flex: 1 1 0;
@@ -5002,42 +5005,64 @@ dialog[data-stw-editor] .stwStudioOptions {
 	display: none;
 }
 
-dialog.stwStudioElementPickerDialog {
+dialog:has(> .stwStudioElementPickerDialog) {
 	width: min(34rem, calc(100vw - 2rem));
 	height: min(36rem, calc(100vh - 2rem));
 	padding: 0;
 }
 
-dialog.stwStudioElementPickerDialog > article {
+dialog:has(> .stwStudioElementPickerDialog) > article {
 	display: flex;
 	flex-direction: column;
 	height: 100%;
 	margin: 0;
 }
 
-.stwStudioElementPickerBody {
+dialog:has(> .stwStudioElementPickerDialog) > article > section {
 	display: flex;
 	flex-direction: column;
 	flex: 1 1 0;
 	min-height: 0;
 	overflow: hidden;
-	padding: var(--padding);
+}
+
+.stwStudioElementPickerDialog form {
+	display: flex;
+	flex-direction: column;
+	flex-wrap: nowrap;
+	flex: 1 1 0;
+	min-height: 0;
+	overflow: hidden;
 	gap: 0.5rem;
 }
 
-.stwStudioElementPickerSearch {
+.stwStudioElementPickerBody {
 	display: flex;
-	align-items: center;
+	flex-direction: column;
+	flex: 1 1 0;
+	flex-basis: auto !important;
+	min-height: 0;
+	overflow: hidden;
+	gap: 0.5rem;
+	width: 100%;
+}
+
+.stwStudioElementPickerDialog input[type="search"] {
 	flex: 0 0 auto;
-	gap: 0.4rem;
+	width: 100%;
+	box-sizing: border-box;
+	margin: 0;
 }
 
-.stwStudioElementPickerSearch > input {
-	flex: 1 1 auto;
-	min-width: 0;
+.stwStudioElementPickerBody > .stwStudioElementPickerTree {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 0;
+	min-height: 0;
+	margin: 0;
 }
 
-.stwStudioElementPickerTree {
+.stwStudioElementPickerTree > section {
 	flex: 1 1 0;
 	min-height: 0;
 	overflow: auto;
@@ -5078,7 +5103,7 @@ dialog.stwStudioElementPickerDialog > article {
 	font-size: small;
 }
 
-dialog.stwStudioElementPickerDialog > article > footer {
+dialog:has(> .stwStudioElementPickerDialog) > article > footer {
 	display: flex;
 	flex: 0 0 auto;
 	align-items: center;
@@ -5089,13 +5114,13 @@ dialog.stwStudioElementPickerDialog > article > footer {
 	border-top: thin solid var(--border);
 }
 
-dialog.stwStudioElementPickerDialog > article > footer [role="status"] {
+dialog:has(> .stwStudioElementPickerDialog) > article > footer [role="status"] {
 	margin-inline-end: auto;
 	font-size: small;
 	opacity: 0.85;
 }
 
-dialog.stwStudioElementPickerDialog > article > footer button {
+dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	margin: 0;
 	padding: var(--padding);
 	min-width: 6rem;
@@ -5142,6 +5167,22 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 
 .stwStudioOptionVisibility tr[data-stw-bulk-actions] {
 	display: none;
+}
+
+.stwStudioOptionVisibility :is(th, td):last-child,
+.stwStudioVisibility :is(th, td):last-child {
+	text-align: center;
+}
+
+.stwStudioConnectorBindings .stwLine:has(> button) {
+	align-items: flex-end;
+}
+
+.stwStudioConnectorBindings details pre {
+	max-height: 11rem;
+	overflow: auto;
+	padding: 0.4rem;
+	border: thin solid var(--border);
 }
 
 .stwStudioMetadata > section {
@@ -5317,6 +5358,29 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 	.stwStudioPortalPreview form {
 		flex: 1 1 0;
 		flex-direction: column;
+		flex-wrap: nowrap;
+		min-height: 0;
+	}
+
+	.stwStudioPortalPreview .stwStudioPreviewBar {
+		display: flex;
+		flex: 0 0 auto !important;
+		align-items: center;
+		justify-content: space-evenly;
+		gap: 0.5rem;
+	}
+
+	.stwStudioPortalPreview .stwStudioPreviewUrl {
+		flex-grow: 1;
+		min-width: 0;
+		width: 100%;
+		box-sizing: border-box;
+		margin: 0;
+	}
+
+	.stwStudioPortalPreview .stwStudioPreviewFrameRow {
+		display: flex;
+		flex: 1 1 0 !important;
 		min-height: 0;
 	}
 
@@ -5804,6 +5868,18 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 	min-height: 0;
 	overflow: hidden;
 	padding: 0;
+}
+
+.stwStudioAssistant > section > form {
+	display: flex;
+	flex-direction: column;
+	flex-wrap: nowrap;
+	flex: 1 1 0;
+	min-height: 0;
+	height: 100%;
+	margin: 0;
+	padding: 0;
+	gap: 0;
 }
 
 .stwAiShell {
@@ -6397,10 +6473,10 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 						<text xml:lang="en" slug="structure"><![CDATA[Structure]]></text>
 					</name>
 					<query connector="wbol" parameters="/session">{
-						"icons": "&lt;span style='float:right;width:auto;display:inline-flex;align-items:center;gap:0.4em'&gt;" &amp;
-							"&lt;span class='fa-stack' style='width:1.25em;height:1em;line-height:1em;cursor:pointer' role='button' tabindex='0' aria-pressed='false' title='Hide sectionless contents' aria-label='Hide sectionless contents' onclick=\"event.stopPropagation();const h=this.getAttribute('aria-pressed')!=='true',l=h?'Show sectionless contents':'Hide sectionless contents';this.setAttribute('aria-pressed',h);this.title=l;this.setAttribute('aria-label',l);this.lastElementChild.classList.toggle('fa-slash',h);this.closest('dl').querySelectorAll('#c4dbQEFRScZngYaMWKoW8em [data-stw-sectionless]').forEach(e=&gt;e.closest('li').hidden=h)\" onkeydown='_stwStudioIconKey(event)'&gt;&lt;i class='fa-light fa-rectangle fa-stack-1x' aria-hidden='true'&gt;&lt;/i&gt;&lt;i class='fa-light fa-stack-1x' aria-hidden='true'&gt;&lt;/i&gt;&lt;/span&gt;" &amp;
+						"icons": "&lt;span class='stwStudioHeaderIcons'&gt;" &amp;
+							"&lt;span class='fa-stack stwStudioFilterStack' role='button' tabindex='0' aria-pressed='false' title='Hide sectionless contents' aria-label='Hide sectionless contents' onclick=\"event.stopPropagation();const h=this.getAttribute('aria-pressed')!=='true',l=h?'Show sectionless contents':'Hide sectionless contents';this.setAttribute('aria-pressed',h);this.title=l;this.setAttribute('aria-label',l);this.lastElementChild.classList.toggle('fa-slash',h);this.closest('dl').querySelectorAll('#c4dbQEFRScZngYaMWKoW8em [data-stw-sectionless]').forEach(e=&gt;e.closest('li').hidden=h)\" onkeydown='_stwStudioIconKey(event)'&gt;&lt;i class='fa-light fa-rectangle fa-stack-1x' aria-hidden='true'&gt;&lt;/i&gt;&lt;i class='fa-light fa-stack-1x' aria-hidden='true'&gt;&lt;/i&gt;&lt;/span&gt;" &amp;
 							(("root" in roles or "leaddeveloper" in roles) ?
-								"&lt;i class='fa-light fa-floppy-disk' style='cursor:pointer' role='button' tabindex='0' title='Save webbase' aria-label='Save webbase' onclick='_stwStudioSaveWebbase(event)' onkeydown='_stwStudioIconKey(event)'&gt;&lt;/i&gt;" : "") &amp;
+								"&lt;i class='fa-light fa-floppy-disk stwStudioIconBtn' role='button' tabindex='0' title='Save webbase' aria-label='Save webbase' onclick='_stwStudioSaveWebbase(event)' onkeydown='_stwStudioIconKey(event)'&gt;&lt;/i&gt;" : "") &amp;
 							"&lt;/span&gt;"
 					}</query>
 					<layout><text xml:lang="en">\s('header="WEBBASE"')</text></layout>
@@ -6438,8 +6514,10 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 							"<span data-stw-lock class='fa-light fa-fw fa-lock-open' aria-label='Locked by this session'></span>" :
 							"<span data-stw-lock class='fa-light fa-fw fa-lock' aria-label='Locked by another session'></span>") :
 							"<span data-stw-lock hidden></span>";
-						$shortcut := ($node.type = "Area" or $node.type = "Page") and $node.ref ?
-							"<span class='fa-light fa-fw fa-arrow-up-right-from-square' title='Shortcut' aria-label='Shortcut'></span>" : "";
+						$isShortcut := ($node.type = "Area" or $node.type = "Page") and $node.ref;
+						$nodeIcon := $isShortcut ?
+							"<span class='stwStudioShortcutIcon' title='Shortcut' aria-label='Shortcut'><span class='fa-light fa-fw fa-" & $node.icon & "'></span><span class='fa-solid fa-arrow-up-right stwStudioShortcutArrow' aria-hidden='true'></span></span>" :
+							"<span class='fa-light fa-fw fa-" & $node.icon & "'></span>";
 						$section := $node.type = "Content" ? (
 							$node.section = "" ? "<span class='fa-light fa-fw fa-rectangle' aria-label='No section'></span>" :
 							$node.section = "modal" ? "<span class='fa-light fa-fw fa-window-maximize' aria-label='Modal'></span>" :
@@ -6450,11 +6528,10 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 							$node.visibility = 2 ? "<span data-stw-visibility class='fa-thin fa-fw fa-eye-slash' aria-label='Hidden by inheritance'></span>" :
 							$node.visibility = 3 ? "<span data-stw-visibility class='fa-thin fa-fw fa-eye' aria-label='Visible by inheritance'></span>" : "";
 						$actions := "<i class='fa-light fa-fw fa-ellipsis stwStudioMenuIcon' role='button' tabindex='0' title='Element actions' aria-label='Element actions' aria-haspopup='dialog' onclick='_stwStudioTreeMenuClick(event)' onkeydown='_stwStudioIconKey(event)'></i>";
-						$badges := $lock & $shortcut & $section & $visibility & $actions;
+						$badges := $lock & $section & $visibility & $actions;
 						$editorurl := "/stws/edit/edit";
 						{
-							"icon": ($badges ? "<span style='float:right'>" & $badges & "</span>" : "") &
-								"<span class='fa-light fa-fw fa-" & $node.icon & "'></span>",
+							"icon": ($badges ? "<span class='stwStudioTreeBadges'>" & $badges & "</span>" : "") & $nodeIcon,
 							"url": $editorurl,
 							"uuid": $node.uuid,
 							"name": $escape($lookup($node.name, $lang) ?: $lookup($node.name, $defaultlang) ?: ""),
@@ -6487,7 +6564,7 @@ dialog.stwStudioElementPickerDialog > article > footer button {
 					})]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('rows="500" nodata="No roles found"')
-ff\t('style="float:right"')c('previewRole;;')\a('id="stwVisibilityRole-@@role" data-stw-preview-role="@@role" aria-label="Preview visibility for @@role" onclick="event.stopImmediatePropagation()" onchange="_stwStudioPreviewRolesChanged(this)"')
+ff\t('class="stwStudioRight"')c('previewRole;;')\a('id="stwVisibilityRole-@@role" data-stw-preview-role="@@role" aria-label="Preview visibility for @@role" onclick="event.stopImmediatePropagation()" onchange="_stwStudioPreviewRolesChanged(this)"')
 j('_stwStudioVisibilityRolesInit()')]]></text>
 					</layout>
 				</content><content uuid="c4JnzAZnRwCNpZoigzyw4Z4" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion" sequence="0">
@@ -6497,7 +6574,7 @@ j('_stwStudioVisibilityRolesInit()')]]></text>
 					<layout><text xml:lang="en">\s('header="SEARCH"')</text></layout>
 					<options><option ref="c64HscPpcM9pByUEWIVTocq"><text xml:lang="en"> </text></option><option ref="c3yHmo0bcieKXdrs7oi5WU1"><text xml:lang="en"/></option></options>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-05T06:20:10.675Z"
+	"modified": "2026-12-10T10:59:04.228Z"
 }</text></metadata></content><content uuid="c64HscPpcM9pByUEWIVTocq" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwStudioSearch" sequence="0">
 			<name><text xml:lang="en" slug="search">Search form</text></name>
 			<query connector="json"><![CDATA[{"icons": "<i class='fa-light fa-fw fa-font stwStudioSearchIcon' role='button' tabindex='0' data-stw-search-action='case' aria-pressed='false' title='Match case' aria-label='Match case' onclick='const p=this.getAttribute(`aria-pressed`)!==`true`;this.setAttribute(`aria-pressed`,p);this.classList.toggle(`stwSelected`,p)' onkeydown='_stwStudioIconKey(event)'></i><i class='fa-light fa-fw fa-text-width stwStudioSearchIcon' role='button' tabindex='0' data-stw-search-action='word' aria-pressed='false' title='Match whole word' aria-label='Match whole word' onclick='const p=this.getAttribute(`aria-pressed`)!==`true`;this.setAttribute(`aria-pressed`,p);this.classList.toggle(`stwSelected`,p)' onkeydown='_stwStudioIconKey(event)'></i><i class='fa-light fa-fw fa-asterisk stwStudioSearchIcon' role='button' tabindex='0' data-stw-search-action='regex' aria-pressed='false' title='Use regular expression' aria-label='Use regular expression' onclick='const p=this.getAttribute(`aria-pressed`)!==`true`;this.setAttribute(`aria-pressed`,p);this.classList.toggle(`stwSelected`,p)' onkeydown='_stwStudioIconKey(event)'></i><i class='fa-light fa-fw fa-magnifying-glass stwStudioSearchIcon' role='button' tabindex='0' data-stw-search-action='search' title='Search' aria-label='Search' onclick='_stwStudioSearch(this)' onkeydown='_stwStudioIconKey(event)'></i>"}]]></query>
@@ -6541,13 +6618,15 @@ fapf\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@
 						<text xml:lang="en"><![CDATA[\s('header="&emsp;EXPLORER"')
 ft(' ')f\a('data-stw-file="@@file" data-stw-kind="@@kind" {role="@@role" tabindex="0" onclick="_stwStudioOpenFile(this)" onkeydown="_stwStudioIconKey(event)"}')]]></text>
 					</layout>
-				</content><content uuid="c54PFaiY9SbYGiO8RQXSiSt" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion">
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-10T10:59:21.135Z"
+}</text></metadata><visibility><role id="developer" visibility="false"/><role id="leaddeveloper" visibility="true"/></visibility></content><content uuid="c54PFaiY9SbYGiO8RQXSiSt" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion">
 			<name>
 				<text xml:lang="en" slug="settings"><![CDATA[Settings]]></text>
 			</name>
 			<query connector="json"><![CDATA[{
-				"connectoricon": "<a href='/stws/edit/connector-new' style='float:right' title='New connector' aria-label='New connector' aria-haspopup='dialog' onclick='_stwStudioOpenSettingsDialog(event)'><i class='fa-thin fa-plus' aria-hidden='true'></i></a>",
-				"roleicon": "<a href='/stws/edit/role-new' style='float:right' title='New role' aria-label='New role' aria-haspopup='dialog' onclick='_stwStudioOpenSettingsDialog(event)'><i class='fa-thin fa-plus' aria-hidden='true'></i></a>"
+				"connectoricon": "<a href='/stws/edit/connector-new' class='stwStudioRight' title='New connector' aria-label='New connector' aria-haspopup='dialog' onclick='_stwStudioOpenSettingsDialog(event)'><i class='fa-thin fa-plus' aria-hidden='true'></i></a>",
+				"roleicon": "<a href='/stws/edit/role-new' class='stwStudioRight' title='New role' aria-label='New role' aria-haspopup='dialog' onclick='_stwStudioOpenSettingsDialog(event)'><i class='fa-thin fa-plus' aria-hidden='true'></i></a>"
 			}]]></query>
 			<layout>
 				<text xml:lang="en"><![CDATA[\s('header="&emsp;SETTINGS"')]]></text>
@@ -6581,9 +6660,9 @@ ft(' ')f\a('data-stw-file="@@file" data-stw-kind="@@kind" {role="@@role" tabinde
 					<query connector="json"><![CDATA[{"toolbar": "<i class='fa-light fa-fw fa-location-crosshairs' role='button' tabindex='0' title='Reveal page in Webbase' aria-label='Reveal page in Webbase' onclick='_stwStudioRevealPage()' onkeydown='_stwStudioIconKey(event)'></i><i class='fa-light fa-fw fa-arrow-left' role='button' tabindex='0' title='Back' aria-label='Back' onclick='stwStudioPreviewFocusPending=undefined;_stwStudioFrame()?.contentWindow?.history.back()' onkeydown='_stwStudioIconKey(event)'></i><i class='fa-light fa-fw fa-arrow-right' role='button' tabindex='0' title='Forward' aria-label='Forward' onclick='stwStudioPreviewFocusPending=undefined;_stwStudioFrame()?.contentWindow?.history.forward()' onkeydown='_stwStudioIconKey(event)'></i><i class='fa-light fa-rotate-right' role='button' tabindex='0' title='Refresh' aria-label='Refresh' onclick='stwStudioPreviewFocusPending=undefined;_stwStudioFrame()?.contentWindow?.location.reload()' onkeydown='_stwStudioIconKey(event)'></i><i class='fa-light fa-fw fa-house' role='button' tabindex='0' title='Home' aria-label='Home' onclick='_stwStudioNavigate(`/`,true)' onkeydown='_stwStudioIconKey(event)'></i>"}]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[
-\A('style="display:flex;flex:0 0 auto;align-items:center;justify-content:space-evenly;gap:0.5rem;"')
+\A('class="stwStudioPreviewBar"')
 f
-e(';url;@url')\a('data-stw-studio-url onchange="_stwStudioNavigate(this.value,true)" onkeydown="if(event.key===`Enter`){event.preventDefault();_stwStudioNavigate(this.value,true)}" aria-label="Portal URL" style="flex-grow:1;min-width:0;width:100%;box-sizing:border-box;margin:0;"')\n('style="display:flex;flex:1 1 0;min-height:0;"')
+e(';url;@url')\a('data-stw-studio-url onchange="_stwStudioNavigate(this.value,true)" onkeydown="if(event.key===`Enter`){event.preventDefault();_stwStudioNavigate(this.value,true)}" aria-label="Portal URL" class="stwStudioPreviewUrl"')\n('class="stwStudioPreviewFrameRow"')
 O('about:blank')\a('id="stwStudioPreview" title="Portal preview"')
 j('void stwStudioReady.then(() => _stwStudioInitializePreview()).catch(error => console.error("Could not initialize Studio preview:", error))')
 ]]></text>
@@ -6608,7 +6687,7 @@ j('_stwStudioFileEditor()')]]></text>
 i('@url')\a('alt="Image preview" onerror="_stwStudioImageError(this)"')
 t(' ')\a('role="status"')]]></text>
 					</layout>
-				</content><content uuid="c75TeuM2mX8shrmHxLIQpXW" ref="c2qbIP9n0eN3sladhfm26yB" origin="a1SbDf6uzrOfBICdIgscZx4" type="shortcut" section="rightPanel">
+				</content><content uuid="c75TeuM2mX8shrmHxLIQpXW" ref="c2qbIP9n0eN3sladhfm26yB" origin="a1SbDf6uzrOfBICdIgscZx4" type="shortcut" section="rightPanel" class="stwStudioAssistant">
 			<name>
 				<text xml:lang="en" slug="assistant-panel"><![CDATA[AI Assistant]]></text>
 			</name>
@@ -6649,6 +6728,7 @@ t(' ')\a('role="status"')]]></text>
 						<option/>
 						<option ref="#stw-tree-export"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-file-export" aria-hidden="true"></i><span>Export...</span><span class="stwStudioTreeShortcut stwStudioTreeSize" title="WBOL fragment size" hidden></span>]]></text></option>
 						<option ref="#stw-tree-import"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-file-import" aria-hidden="true"></i><span>Import...</span>]]></text></option>
+						<option ref="#stw-tree-link"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-link" aria-hidden="true"></i><span>Link webbaselet...</span>]]></text></option>
 						<option/>
 						<option ref="#stw-tree-cut"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-scissors" aria-hidden="true"></i><span>Cut</span><span class="stwStudioTreeShortcut" data-key="X" aria-hidden="true">Ctrl+X</span>]]></text></option>
 						<option ref="#stw-tree-copy"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-copy" aria-hidden="true"></i><span>Copy</span><span class="stwStudioTreeShortcut" data-key="C" aria-hidden="true">Ctrl+C</span>]]></text></option>
@@ -6684,15 +6764,17 @@ t(' ')\a('role="status"')]]></text>
 					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$,
 						{"name": $replace($replace($replace($replace($replace($string(name), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"), "'", "&#39;"),
 						 "editoricon": "<i class='fa-light fa-" & (type = "Portal" ? "globe" : type = "Area" ? "folder" : type = "Page" ? "page" : "rectangle") & "'></i> ",
-						 "hasoptions": $exists(options) ? "true" : "false"}])]]></query>
+						 "hasoptions": $exists(options) ? "true" : "false",
+						 "hasconnectors": hasConnectorRequirements = true ? "true" : "false"}])]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="@@editoricon<span data-stw-name>@@name</span>" header="@@hasoptions"')j('_stwStudioPrepareEditors()')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="@@editoricon<span data-stw-name>@@name</span>" header="@@hasoptions,@@hasconnectors"')j('_stwStudioPrepareEditors()')]]></text>
 					</layout>
 					<options>
 						<option ref="c2UgXF7MnH6ySMO2VMNMv27"><text xml:lang="en"><![CDATA[General]]></text></option>
 						<option ref="c7kASxh0FT5MOR18eP6R0V2"><text xml:lang="en"><![CDATA[Visibility]]></text></option>
 						<option ref="c5p40ZViRTkdkK17cIEfZkm"><text xml:lang="en"><![CDATA[Options]]></text></option>
 						<option ref="c3K5qDV2B2M7YXc4kUzTwll"><text xml:lang="en"><![CDATA[Metadata]]></text></option>
+						<option ref="c7ConnBind8K2mP4qR6vT9x"><text xml:lang="en"><![CDATA[Connector bindings]]></text></option>
 					</options>
 				</content><content uuid="c2UgXF7MnH6ySMO2VMNMv27" origin="a1SbDf6uzrOfBICdIgscZx4" type="form">
 					<name>
@@ -6706,10 +6788,147 @@ t(' ')\a('role="status"')]]></text>
 					<layout>
 						<text xml:lang="en"><![CDATA[o('@@generalref')p('uuid;@uuid')p('stwBlockToken;@stwblocktoken')]]></text>
 					</layout>
+				</content><content uuid="c7ConnBind8K2mP4qR6vT9x" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioConnectorBindings">
+					<name>
+						<text xml:lang="en" slug="connector-bindings"><![CDATA[Connector bindings]]></text>
+					</name>
+					<query connector="wbol" parameters="/@uuid/requirements"><![CDATA[(
+						$count(slots) = 0 ? [] : (
+							$canCfg := canConfigure = true;
+							$hasSql := $count(availableConnectors) > 0;
+							$defaultConn := availableConnectors[0].id ?: "";
+							$esc := function($v) {
+								$replace($replace($replace($replace($string($v), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;")
+							};
+							$map(slots, function($info) {
+								(
+									$chosen := $info.target ? $info.target : $defaultConn;
+									$missing := $join($info.missingTables, ", ");
+									$existing := $join($info.existingTables, ", ");
+									$hasMissing := $count($info.missingTables) > 0;
+									$statusLabel := $info.ready
+										? "Bound to " & $info.boundTo & " (" & ($info.dialect ?: $info.kind) & ") — ready"
+										: ($info.bound
+											? "Bound to " & $info.boundTo & " — missing: " & $missing
+											: "Unbound");
+									$detail := $not($canCfg) ? ""
+										: ($info.connectionError
+											? "<p class='stwSpecial'>" & $esc($info.connectionError) & "</p>"
+											: ($hasMissing
+												? "<p>Missing tables: <code>" & $esc($missing) & "</code></p>"
+												: ($count($info.existingTables) > 0
+													? "<p>Tables ready: <code>" & $esc($existing) & "</code></p>"
+													: "")));
+									$ddl := ($canCfg and $info.ddl)
+										? "<details><summary>Preview " & $esc($info.dialect ?: "SQL") & " DDL</summary><pre>" & $esc($info.ddl) & "</pre></details>"
+										: "";
+									{
+										"uuid": elementUuid,
+										"slot": $info.slot,
+										"headerline": "<strong>" & $esc($info.slot) & "</strong> (" & $esc($statusLabel) & ")",
+										"description": $info.description ? $esc($info.description) : "",
+										"target": $chosen,
+										"detail": $detail,
+										"ddl": $ddl,
+										"executeddl": $hasMissing ? "true" : "false",
+										"controlsclass": ($canCfg and $hasSql) ? "" : "stwHide",
+										"nosqlmsg": ($canCfg and $not($hasSql)) ? "<p>No SQL connectors configured yet. Create one in Connectors first.</p>" : ""
+									}
+								)
+							})
+						)
+					)]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\nv(';;@@headerline')\a('')
+\nv(';;@@description')\a('')
+\nh('slot;@@slot')h('executeDdl;@@executeddl')
+L('Connector')\a('class="@@controlsclass"')D('connector;@@target;wbol;/@uuid/requirements?format=options')\a('class="@@controlsclass"')
+b('.;stwsubmit;wbol;/@uuid/bind-connector')\a('class="@@controlsclass"')t('Bind Connector')
+\nv(';;@@nosqlmsg')\a('')
+\nv(';;@@detail')\a('')
+\nv(';;@@ddl')\a('')]]></text>
+					</layout>
+				</content><content uuid="c6ElemPick3N8mQ5wS2kV9p" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioElementPickerDialog">
+					<name>
+						<text xml:lang="en" slug="element-picker"><![CDATA[Select element]]></text>
+					</name>
+					<query connector="wbol" parameters="/session"><![CDATA[{
+						"title": "<i class='fa-light fa-fw fa-sitemap' aria-hidden='true'></i> " & $replace($replace($replace($replace($stwplaceholder("\@title") ?: "Select element", "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"),
+						"footer": "<span role='status' data-picker-status></span><button type='button' data-picker-clear hidden>Clear</button><button type='button' onclick='this.closest(`dialog`)?.close()'>Cancel</button>"
+					}]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="@@title" footer="@@footer"')
+\A('class="stwStudioElementPickerBody"')
+e('search;filter;')\a('placeholder="Filter by name, path or UUID…" aria-label="Filter Webbase elements" data-stw-picker-search="@stwpickertoken"')
+o('c6ElemPickTree8K2mP4qR6')p('stwPickerToken;@stwpickertoken')p('pickerLanguage;@pickerlanguage')
+j('_stwStudioElementPickerInit("@stwpickertoken")')]]></text>
+					</layout>
+				</content><content uuid="c6ElemPickTree8K2mP4qR6" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree stwStudioWebbaseTree stwStudioElementPickerTree">
+					<name>
+						<text xml:lang="en" slug="element-picker-tree"><![CDATA[Element picker tree]]></text>
+					</name>
+					<query connector="wbol" parameters="/"><![CDATA[(
+						$lang := $stwplaceholder("\@pickerlanguage") ?: ($stwplaceholder("\@\@stwlanguage") ?: "en");
+						$defaultlang := $exists(langs) ? langs[0] : "en";
+						$escape := function($value) {
+							$replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
+						};
+						$tree := function($node, $parentPath) {(
+							$slug := $lookup($node.slug, $lang) ?: $lookup($node.slug, $defaultlang) ?: "";
+							$path := $parentPath = "/" ? ($slug ? "/" & $slug : "/") : ($parentPath & ($slug ? "/" & $slug : ""));
+							$rawName := $lookup($node.name, $lang) ?: $lookup($node.name, $defaultlang) ?: "";
+							$plainName := $replace($rawName, /<[^>]*>/, "");
+							$display := $plainName and $path ? ($plainName & " (" & $path & ")") : ($plainName ?: ($path ?: $node.uuid));
+							$baseIcon := $node.type = "Portal" ? "globe" : $node.type = "Area" ? "folder" : $node.type = "Page" ? "page" : ($node.icon ?: "rectangle");
+							$nodeIcon := ($node.type = "Area" or $node.type = "Page") and $node.ref
+								? "<span class='stwStudioShortcutIcon' title='Shortcut' aria-label='Shortcut'><span class='fa-light fa-fw fa-" & $baseIcon & "' aria-hidden='true'></span><span class='fa-solid fa-arrow-up-right stwStudioShortcutArrow' aria-hidden='true'></span></span>"
+								: "<span class='fa-light fa-fw fa-" & $baseIcon & "' aria-hidden='true'></span>";
+							{
+								"icon": $nodeIcon,
+								"name": ($rawName ?: $escape($node.uuid)) & ($path ? "<span class='stwStudioSearchPath'> (" & $escape($path) & ")</span>" : ""),
+								"uuid": $node.uuid,
+								"type": $node.type,
+								"subtype": $node.subtype ?: $node.type,
+								"ref": $node.ref ?: "",
+								"slug": $slug,
+								"pathname": $path,
+								"plainname": $plainName,
+								"display": $display,
+								"searchtext": $lowercase($join([$plainName, $slug, $path, $node.uuid][$ != ""], " ")),
+								"children": $node.children ? [$map($node.children, function($child) { $tree($child, $path) })] : []
+							}
+						)};
+						$tree($, "/")
+					)]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('closable="false"')ft(' ')f\a('class="stwStudioPickerNode" data-picker-uuid="@@uuid" data-picker-type="@@type" data-picker-subtype="@@subtype" data-picker-ref="@@ref" data-picker-pathname="@@pathname" data-picker-plain="@@plainname" data-picker-display="@@display" data-picker-search="@@searchtext" title="@@display" role="button" tabindex="0" onclick="_stwStudioPickerNodeClick(event, this)"')]]></text>
+					</layout>
 				</content><content uuid="c3K5qDV2B2M7YXc4kUzTwll" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm stwStudioMetadata" sequence="0">
 					<name><text xml:lang="en" slug="edit-metadata">Element metadata</text><text xml:lang="it" slug="edit-metadata">Element metadata</text></name>
 					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$, {"metadatalocked": locked or metadataReadonly = true, "metadataencoded": $encodeUrlComponent(metadata ? metadata : ""), "footer": "<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-stw-editor-action='stwsave'" & (locked or metadataReadonly = true ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' data-stw-editor-action='stwupdate'" & (locked or metadataReadonly = true ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"}])]]></query>
-					<layout><text xml:lang="en">\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')h('metadata;@@metadata')t('')\a('class="stwStudioManifest" data-stw-metadata-manifest data-stw-readonly="@@metadatalocked" data-stw-metadata="@@metadataencoded"')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioMetadataInit()')</text><text xml:lang="it">\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')h('metadata;@@metadata')t('')\a('class="stwStudioManifest" data-stw-metadata-manifest data-stw-readonly="@@metadatalocked" data-stw-metadata="@@metadataencoded"')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioMetadataInit()')</text></layout>
+					<layout><text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
+h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')
+h('metadata;@@metadata')
+L('Purpose')e('text;manifest_purpose;')\a('data-stw-manifest-field="purpose" placeholder="Classify this element business purpose"')
+L('Privacy')D('manifest_privacy;;2;;Not set (0);0;0 - Public / Non-sensitive;1;1 - Internal operational;2;2 - Personal / Sensitive;3;3 - Regulated / PII;4;4 - Financial / Auth secrets;5;5 - Restricted / Secret')\a('data-stw-manifest-field="privacy"')
+L('Security')D('manifest_security;;2;;Not set (0);0;0 - Public / Unauthenticated;1;1 - Internal user;2;2 - Authenticated / RBV;3;3 - PII / Audited;4;4 - Privileged / Credentials;5;5 - Maximum / Critical')\a('data-stw-manifest-field="security"')
+L('Availability')D('manifest_availability;;2;;Not set (0);0;0 - Non-critical / Best-effort;1;1 - Convenience;2;2 - Standard business hours;3;3 - Business-critical;4;4 - High availability / SLA;5;5 - Mission-critical 24x7')\a('data-stw-manifest-field="availability"')
+L('Domain')e('text;manifest_domain;')\a('data-stw-manifest-field="domain" placeholder="e.g. commerce, finance, hr"')
+L('Owner')e('text;manifest_owner;')\a('data-stw-manifest-field="owner" placeholder="Responsible team or owner"')
+t('')\a('class="stwStudioManifest" data-stw-metadata-manifest data-stw-readonly="@@metadatalocked" data-stw-metadata="@@metadataencoded"')
+b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')
+j('_stwStudioMetadataInit()')]]></text><text xml:lang="it"><![CDATA[\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
+h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')
+h('metadata;@@metadata')
+L('Purpose')e('text;manifest_purpose;')\a('data-stw-manifest-field="purpose" placeholder="Classify this element business purpose"')
+L('Privacy')D('manifest_privacy;;2;;Not set (0);0;0 - Public / Non-sensitive;1;1 - Internal operational;2;2 - Personal / Sensitive;3;3 - Regulated / PII;4;4 - Financial / Auth secrets;5;5 - Restricted / Secret')\a('data-stw-manifest-field="privacy"')
+L('Security')D('manifest_security;;2;;Not set (0);0;0 - Public / Unauthenticated;1;1 - Internal user;2;2 - Authenticated / RBV;3;3 - PII / Audited;4;4 - Privileged / Credentials;5;5 - Maximum / Critical')\a('data-stw-manifest-field="security"')
+L('Availability')D('manifest_availability;;2;;Not set (0);0;0 - Non-critical / Best-effort;1;1 - Convenience;2;2 - Standard business hours;3;3 - Business-critical;4;4 - High availability / SLA;5;5 - Mission-critical 24x7')\a('data-stw-manifest-field="availability"')
+L('Domain')e('text;manifest_domain;')\a('data-stw-manifest-field="domain" placeholder="e.g. commerce, finance, hr"')
+L('Owner')e('text;manifest_owner;')\a('data-stw-manifest-field="owner" placeholder="Responsible team or owner"')
+t('')\a('class="stwStudioManifest" data-stw-metadata-manifest data-stw-readonly="@@metadatalocked" data-stw-metadata="@@metadataencoded"')
+b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')
+j('_stwStudioMetadataInit()')]]></text></layout>
 				<metadata><text xml:lang="en">{
 	"modified": "2026-12-04T08:23:14.876Z"
 }</text></metadata></content><content uuid="c3b2jk7exuuvHmcEWoQwMNP" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
@@ -6767,7 +6986,7 @@ b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')
 					</name>
 					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$, {"footer": "<span data-option-status role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-option-action='apply' disabled>Save</button><button type='button' data-option-action='save' disabled>OK</button>"}])]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('header="" footer="@@footer"')
+						<text xml:lang="en"><![CDATA[\s('footer="@@footer"')
 t(' ')\a('class="fa-light fa-fw fa-plus stwStudioMenuIcon" role="button" tabindex="-1" aria-disabled="true" data-option-action="add" title="Add option" aria-label="Add option" onkeydown="_stwStudioIconKey(event)" data-stw-uuid="@uuid" data-stw-language="@@stwlanguage" data-stw-readonly="@@locked" data-stw-type="@@type"')
 o('c3PZDwmWucheVDadShqbZno')p('uuid;@uuid')p('stwBlockToken;@stwblocktoken')]]></text>
 					</layout>
@@ -6807,7 +7026,7 @@ j('_stwStudioOptionEditorInit("@stwoptioneditor")')]]></text>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('rows="1000" nodata="No roles found" key="role"')
 l('Role')f
-l('Visibility')\a('style="text-align:center"')C('visibility;;')\a('disabled data-stw-option-role="@@role" data-option-editor="@stwoptioneditor" aria-label="Visibility for @@role"')
+l('Visibility')C('visibility;;')\a('disabled data-stw-option-role="@@role" data-option-editor="@stwoptioneditor" aria-label="Visibility for @@role"')
 j('_stwStudioOptionVisibilityInit("@stwoptioneditor")')]]></text>
 					</layout>
 				</content><content uuid="c1HtWsQlMPhwi4Z9GjxVJLl" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioQueryBuilder">
@@ -6819,14 +7038,14 @@ j('_stwStudioOptionVisibilityInit("@stwoptioneditor")')]]></text>
 					}]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="Query"')
-\A('class="stwStudioQBToolbar" style="display:flex;flex:0 0 auto;"')
+\A('class="stwStudioQBToolbar"')
 f
 t(' ')\a('class="stwStudioQBStatus" data-qb-status role="status"')
-\n('class="stwStudioQBWorkspace" style="display:flex;flex:1 1 0;min-height:0;"')
+\n('class="stwStudioQBWorkspace"')
 \t(' class="stwStudioQBLeft"')o('c2c5mLHYDOA3a0KERQ22K5Y')p('connector;@connector')p('stwQueryToken;@stwquerytoken')
 \t(' class="stwStudioQBSplitterV" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"')t(' ')
 \t(' class="stwStudioQBRight"')e(';params;')\a('class="stwStudioQBParams" data-qb-params="@stwquerytoken" placeholder="Parameters" aria-label="Parameters"')m('text;command;')\a('data-qb-editor="@stwquerytoken" aria-label="Query command"')t(' ')\a('class="stwStudioQBSplitterH" role="separator" aria-orientation="horizontal" aria-label="Resize editor and results" tabindex="0"')o('c0IxXghoLfc509b8Xf7F69G')p('stwQueryToken;@stwquerytoken')\a('data-qb-results')
-\n('class="stwStudioQBFooter" style="display:flex;flex:0 0 auto;"')
+\n('class="stwStudioQBFooter"')
 b(';stwnone')\a('type="button" data-qb-action="cancel"')t('Cancel')
 b(';stwnone')\a('type="button" data-qb-action="ok"')t('OK')
 j('_stwStudioQueryBuilderInit("@stwquerytoken")')]]></text>
@@ -6878,10 +7097,10 @@ j('_stwStudioQBPlaceholdersReady("@stwquerytoken")')]]></text>
 					})]]></query>
 					<layout><text xml:lang="en">\s('rows="1000" nodata="No roles found" key="role" footer="@@footer"')
 l('Role')f
-l('Visibility')\a('style="text-align:center"')C('visibility;;')\a('disabled data-stw-role="@@role" data-stw-uuid="@uuid" aria-label="Visibility for @@role"')
+l('Visibility')C('visibility;;')\a('disabled data-stw-role="@@role" data-stw-uuid="@uuid" aria-label="Visibility for @@role"')
 j('_stwStudioVisibilityInit()')</text><text xml:lang="it">\s('rows="1000" nodata="No roles found" key="role" footer="@@footer"')
 l('Role')f
-l('Visibility')\a('style="text-align:center"')C('visibility;;')\a('disabled data-stw-role="@@role" data-stw-uuid="@uuid" aria-label="Visibility for @@role"')
+l('Visibility')C('visibility;;')\a('disabled data-stw-role="@@role" data-stw-uuid="@uuid" aria-label="Visibility for @@role"')
 j('_stwStudioVisibilityInit()')
 </text></layout>
 				<metadata><text xml:lang="en">{
@@ -6966,6 +7185,17 @@ fa('/stws/edit/connector')p('connector;@@id')f\a('onclick="_stwStudioOpenSetting
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="New role" footer="@@footer"')l('Role')e(';role;')\a('required')b('.;stwsubmit;wbol;/roles')\a('hidden')t('OK')]]></text>
 					</layout>
+				</content><content uuid="c6iNTo65Z8mDZrQOED3O4tf" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioSettingsDialog">
+					<name>
+						<text xml:lang="en" slug="webbaselet-link"><![CDATA[Link webbaselet]]></text>
+					</name>
+					<query connector="wbol" parameters="/"><![CDATA[{
+						"uuid": uuid,
+						"footer": "<button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwsubmit][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>Link</button>"
+					}]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Link webbaselet" footer="@@footer"')h('uuid;@@uuid')l('HTTPS URL')e('url;src;')\a('required placeholder="https://example.org/module.wbol"')b('.;stwsubmit;wbol;/@@uuid/link')\a('hidden')t('Link')]]></text>
+					</layout>
 				</content></children>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-02T14:33:35.297Z"
@@ -6983,7 +7213,7 @@ fa('/stws/edit/connector')p('connector;@@id')f\a('onclick="_stwStudioOpenSetting
 						<text xml:lang="en" slug="assistant"><![CDATA[AI Assistant]]></text>
 					</name>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('visible="@@stwallow_ai"')t('')\a('class="stwStudioAssistantRoot" data-stw-assistant-root')j('_stwStudioAssistantInit()')]]></text>
+						<text xml:lang="en"><![CDATA[\s('visible="@@stwallow_ai"')t('<div class="stwAiShell stwStudioAssistantRoot" data-stw-assistant-root><header class="stwAiHeader"><span class="stwAiTitle"><i class="fa-light fa-sparkles" aria-hidden="true"></i><span>AI Assistant</span></span><div class="stwAiHeaderActions"><button type="button" class="stwAiIconBtn" data-ai-action="toggle-scope" title="Inspect webbase.wbol &amp; connector schemas" aria-expanded="false"><i class="fa-light fa-database" aria-hidden="true"></i><span class="stwAiScopeCount" data-ai-scope-count></span></button><button type="button" class="stwAiIconBtn" data-ai-action="reset" title="New conversation" aria-label="New conversation"><i class="fa-light fa-pen-to-square" aria-hidden="true"></i></button></div></header><div class="stwAiScopePanel" data-ai-scope-panel hidden><div class="stwAiScopeHead"><span><i class="fa-light fa-shield-check" aria-hidden="true"></i> <strong>webbase.wbol</strong> &amp; schemas only (no data)</span><button type="button" class="stwAiMiniBtn" data-ai-action="refresh-schemas" title="Reload connector schemas"><i class="fa-light fa-arrows-rotate" aria-hidden="true"></i></button></div><div class="stwAiScopeBody" data-ai-scope-body></div></div><div class="stwAiThread" data-ai-thread role="log" aria-live="polite"></div><div class="stwAiComposer"><label class="stwAiConsent" data-ai-consent-row><input type="checkbox" data-ai-consent><span>Share <code>webbase.wbol</code> &amp; connector schemas with local model</span></label><div class="stwAiContextBar"><span class="stwAiSelectedSlot" data-ai-selected></span><span class="stwAiScopePill" title="Restricted strictly to webbase.wbol and connector schemas">webbase.wbol</span></div><div class="stwAiInputBox"><textarea class="stwAiInput" data-ai-input rows="2" placeholder="Ask about webbase.wbol, schemas, WBLL, or request an edit…"></textarea><button type="button" class="stwAiSendBtn" data-ai-action="send" title="Send (Enter)" aria-label="Send message"><i class="fa-light fa-arrow-up" aria-hidden="true"></i></button></div></div></div>')j('_stwStudioAssistantInit()')]]></text>
 					</layout>
 				</content></children>
 		</area></children>

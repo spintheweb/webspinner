@@ -7,6 +7,7 @@
  * synthetic examples. Never executes connectors and never exposes live data,
  * passwords, connector secrets, or user accounts.
  *
+ * @author Gemini
  * @module stwAgentContract
  * @note Copilot-assisted
  * @license Apache-2.0

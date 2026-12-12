@@ -14,6 +14,8 @@ function secureResponse(body, init) {
 	const headers = new Headers(init?.headers);
 	headers.set("Server", "Webspinner");
 	headers.delete("X-Powered-By");
+	if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
+	if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "same-origin");
 	return new Response(body, { ...init, headers });
 }
 export {

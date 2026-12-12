@@ -7,6 +7,7 @@
  * `./.data/agent-peers.json`) and redacted before leaving the server. Only
  * `leaddeveloper` or `root` may create, update, or delete peer entries.
  *
+ * @author Gemini
  * @module stwAgentPeers
  * @note Copilot-assisted
  * @license Apache-2.0

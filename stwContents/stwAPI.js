@@ -1,6 +1,7 @@
 /**
  * @fileoverview Serves connector results as HTTP API resources.
  *
+ * @author Gemini
  * @module stwAPI
  * @license Apache-2.0
  */

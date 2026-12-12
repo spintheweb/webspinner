@@ -89,7 +89,7 @@ const server = secure ? createHttpsServer({
 	cert: readFileSync(envGet("CERTFILE")),
 	key: readFileSync(envGet("KEYFILE"))
 }) : createHttpServer();
-const websocketServer = new WebSocketServer({ noServer: true });
+const websocketServer = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
 const stwSessions = new Map();
 
 server.on("request", async (incoming, outgoing) => {
@@ -124,10 +124,9 @@ server.listen(port, hostname, () => {
 
 async function dispatchHttp(incoming, outgoing) {
 	const request = toRequest(incoming, secure, trustProxy);
-	const sessionId = getCookies(request.headers).sessionId || newId();
-	const session = getSession(request, incoming, sessionId);
+	const session = getSession(request, incoming);
 	session.setPlaceholders(request);
-	const response = await handleHttp(request, session, sessionId, rotateSession);
+	const response = await handleHttp(request, session, session.sessionId, rotateSession);
 	outgoing.writeHead(response.status, response.statusText, responseHeaders(response));
 	if (request.method === "HEAD" || !response.body) {
 		outgoing.end();
@@ -136,12 +135,12 @@ async function dispatchHttp(incoming, outgoing) {
 	Readable.fromWeb(response.body).pipe(outgoing);
 }
 
-function getSession(request, incoming, sessionId = getCookies(request.headers).sessionId || newId()) {
+function getSession(request, incoming, sessionId = getCookies(request.headers).sessionId) {
 	const remoteAddr = {
 		hostname: incoming.socket.remoteAddress || "",
 		port: incoming.socket.remotePort || 0
 	};
-	let session = stwSessions.get(sessionId);
+	let session = sessionId ? stwSessions.get(sessionId) : void 0;
 	if (!session || session.remoteAddr.hostname !== remoteAddr.hostname) {
 		if (session) {
 			debugLog(
@@ -149,11 +148,12 @@ function getSession(request, incoming, sessionId = getCookies(request.headers).s
 			);
 			releaseSessionBlocks(session);
 		}
-		session = new STWSession(sessionId, remoteAddr, STWPortal.instance);
+		const freshId = newId();
+		session = new STWSession(freshId, remoteAddr, STWPortal.instance);
 		const preferred = parseAcceptLanguage(request.headers.get("accept-language"));
 		if (preferred.length) session.langs = preferred;
 		session.setLanguage(negotiateLanguage(session.portal.langs, preferred, session.placeholders.get("@@stwdefaultlanguage")), false);
-		stwSessions.set(sessionId, session);
+		stwSessions.set(freshId, session);
 	}
 	return session;
 }

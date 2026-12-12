@@ -191,8 +191,9 @@ class STWContent extends STWElement {
 	}
 
 	update(session, data) {
+		const isRawLayout = ["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"].includes(this.type);
 		const layout = typeof data.layout === "string"
-			? ["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"].includes(this.type) ? data.layout : new STWLayout(data.layout)
+			? isRawLayout ? data.layout : new STWLayout(data.layout)
 			: undefined;
 		super.update(session, data);
 		this.cssClass = data.cssClass ?? this.cssClass;
@@ -203,9 +204,15 @@ class STWContent extends STWElement {
 		this.params = data.params ?? this.params;
 		this.contentType = data.contentType ?? this.contentType;
 		if (layout !== undefined) {
+			const language = session.placeholders.get("@@stwlanguage");
+			const defaultLanguage = session.placeholders.get("@@stwdefaultlanguage");
+			const emptyLayout = isRawLayout ? layout === "" : data.layout.trim() === "";
 			this.layout ??= new Map();
-			this.layout.set(session.placeholders.get("@@stwlanguage"), layout);
-			this.#layoutErrors.delete(session.placeholders.get("@@stwlanguage"));
+			if (emptyLayout && defaultLanguage && language !== defaultLanguage)
+				this.layout.delete(language);
+			else
+				this.layout.set(language, layout);
+			this.#layoutErrors.delete(language);
 		}
 	}
 }

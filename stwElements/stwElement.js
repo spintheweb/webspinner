@@ -42,8 +42,25 @@ class STWElement {
 		this.uuid = element.uuid ? element.uuid : newId(element.type === "Portal" ? "w" : element.type[0].toLowerCase());
 		this.type = element.type || this.constructor.name.replace("STW", "");
 		this.name = new Map(Object.entries(element.name || { "en": `New ${this.type}` }));
-		this.slug = new Map(Object.entries(element.slug || { "en": `New ${this.type}`.replace(/[^a-z0-9_]/gi, "").toLowerCase() }));
-		for (const slug of this.slug.values()) assertSlugAllowed(slug);
+		const slugEntries = element.slug ? Object.entries(element.slug) : [];
+		if (!slugEntries.length) {
+			this.slug = new Map([...this.name.keys()].map((lang) => [
+				lang,
+				this.type === "Portal" ? "" : this.defaultSlugForLocale(lang)
+			]));
+		} else {
+			this.slug = new Map();
+			for (const [lang, rawSlug] of slugEntries) {
+				if (this.type === "Portal") {
+					const slug = typeof rawSlug === "string" ? rawSlug : "";
+					this.slug.set(lang, assertSlugAllowed(slug));
+				} else if (typeof rawSlug === "string" && rawSlug.length > 0) {
+					this.slug.set(lang, assertSlugAllowed(rawSlug));
+				} else {
+					this.slug.set(lang, this.defaultSlugForLocale(lang));
+				}
+			}
+		}
 		this.metadata = new Map(Object.entries(element.metadata || {}));
 		this.visibility = new Map(Object.entries(element.visibility || {}));
 		this.modified = element.modified || Date.now();
@@ -120,11 +137,20 @@ class STWElement {
 			return this.parent.pathname(session) + "/" + this.localize(session, "slug");
 		return "";
 	}
+	defaultSlugForLocale(lang) {
+		const fallbackName = this.name.get(lang) || this.name.values().next().value || `New ${this.type}`;
+		return normalizeSlug(fallbackName);
+	}
 	localize(session, name, value = "") {
 		if (value) {
 			value = name === "slug" ? normalizeSlug(value) : value;
 			this[name].set(session.placeholders.get("@@stwlanguage"), value);
 			return value;
+		}
+		if (name === "slug" && this.type !== "Portal") {
+			const resolved = localizedValue(this.slug, session);
+			if (resolved) return resolved;
+			return normalizeSlug(localizedValue(this.name, session) || `New ${this.type}`);
 		}
 		return localizedValue(this[name], session) ?? "undefined";
 	}
@@ -177,8 +203,8 @@ class STWElement {
 	}
 
 	update(session, data) {
-		this.updateLocalizedField(session, "slug", data.slug);
 		this.updateLocalizedField(session, "name", data.name);
+		this.updateLocalizedField(session, "slug", data.slug);
 		this.updateLocalizedField(session, "metadata", data.metadata);
 		this.markModified();
 		if (data.visibility) {
@@ -195,7 +221,11 @@ class STWElement {
 
 	updateLocalizedField(session, field, value) {
 		if (typeof value === "string") {
-			if (field === "name" || field === "slug") this.localize(session, field, value);
+			if (field === "slug") {
+				const lang = session.placeholders.get("@@stwlanguage");
+				const normalized = normalizeSlug(value);
+				this.slug.set(lang, normalized || (this.type === "Portal" ? "" : this.defaultSlugForLocale(lang)));
+			} else if (field === "name") this.localize(session, field, value);
 			else if (field === "metadata") {
 				const lang = session.placeholders.get("@@stwlanguage");
 				if (value.trim()) this.metadata.set(lang, normalizeMetadata(value));
@@ -210,7 +240,13 @@ class STWElement {
 			throw new TypeError(`${field} must be a string or a map of language codes to strings`);
 		}
 		if (field === "slug") {
-			for (const [, slug] of entries) assertSlugAllowed(slug);
+			const nextSlugs = entries.map(([lang, slug]) => {
+				const normalized = normalizeSlug(slug);
+				return [lang, normalized || (this.type === "Portal" ? "" : this.defaultSlugForLocale(lang))];
+			});
+			this.slug.clear();
+			for (const [lang, slug] of nextSlugs) this.slug.set(lang, slug);
+			return;
 		}
 		if (field === "metadata") {
 			const metadata = entries.filter(([, text]) => text.trim()).map(([lang, text]) => [lang, normalizeMetadata(text)]);
@@ -219,10 +255,7 @@ class STWElement {
 		}
 		this[field].clear();
 		for (const [lang, localizedValue] of entries) {
-			this[field].set(
-				lang,
-				field === "slug" ? normalizeSlug(localizedValue) : localizedValue
-			);
+			this[field].set(lang, localizedValue);
 		}
 	}
 

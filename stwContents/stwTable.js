@@ -13,18 +13,19 @@
 import { registerElement } from "../stwComponents/stwFactory.js";
 import { STWContent } from "../stwElements/stwContent.js";
 
+function escapeAttribute(value) {
+	return String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 class STWTable extends STWContent {
 	icon = "table";
-	async render(_request, session, records) {
+	async render(request, session, records, _placeholders, ref) {
 		if (!records.fields.length)
 			return "";
 
 		const placeholders = new Map(session.placeholders);
 		placeholders.set("@@stworigin", this.uuid);
 		placeholders.set("@@stwuuid", this.uuid);
-		const orderKey = `@stwo${Buffer.from(this.uuid, "utf8").toString("hex")}`;
-		if (placeholders.has(orderKey))
-			placeholders.set("@stworderby", placeholders.get(orderKey) || "");
 
 		const setRowPlaceholders = (record) => {
 			records.fields.forEach((field) => {
@@ -46,7 +47,14 @@ class STWTable extends STWContent {
 		}
 		body += `</tbody><tfoot>${(await layout.render(records.fields, placeholders, session, "tfoot", this.uuid)).HTML}</tfoot>`;
 
-		return `<div style="overflow:auto"><form id="stwFS${this.uuid}"><input type="hidden" name="stwOrigin" value="${this.uuid}"></form><form id="stwFE${this.uuid}"><input type="hidden" name="stwOrigin" value="${this.uuid}"></form><table>${body}</table></div>
+		const requestSearch = request?.url ? new URL(request.url).search : "";
+		const resourceId = ref?.uuid || this.uuid;
+		const tableAttrs = [
+			...(request?.url ? [`data-stw-search="${escapeAttribute(requestSearch)}"`] : []),
+			...(resourceId !== this.uuid ? [`data-stw-resource="${escapeAttribute(resourceId)}"`] : [])
+		].join(" ");
+
+		return `<div style="overflow:auto"><form id="stwFS${this.uuid}"><input type="hidden" name="stwOrigin" value="${this.uuid}"></form><form id="stwFE${this.uuid}"><input type="hidden" name="stwOrigin" value="${this.uuid}"></form><table${tableAttrs ? ` ${tableAttrs}` : ""}>${body}</table></div>
 <script name="STWTable" onload="fnSTWTable('${this.uuid}')">
  function fnSTWTable(id) {
 	const table = self.document.getElementById(id);
@@ -73,7 +81,71 @@ class STWTable extends STWContent {
 			editRow.querySelector("input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled])")?.focus();
 		}
 	};
+	const getBaseSearch = () => {
+		const tableEl = table.querySelector("table");
+		return tableEl?.dataset?.stwSearch !== undefined
+			? tableEl.dataset.stwSearch
+			: (self.location?.search || "");
+	};
+	const reloadTable = (params) => {
+		const search = params.toString();
+		const resource = table.querySelector("table")?.dataset?.stwResource || id;
+		if (typeof stwWS !== "undefined" && stwWS && stwWS.readyState === 1) {
+			stwWS.send(JSON.stringify({
+				method: "PATCH",
+				resource,
+				options: { placeholder: id },
+				search: search ? "?" + search : ""
+			}));
+			return true;
+		}
+		return false;
+	};
+	const reloadOrder = (trigger) => {
+		const active = trigger.classList.contains("stwOrdered");
+		table.querySelectorAll("thead .stwOrderBy i.stwOrdered").forEach(el => el.classList.remove("stwOrdered"));
+		let orderby = "";
+		if (!active) {
+			trigger.classList.add("stwOrdered");
+			const field = trigger.closest(".stwOrderBy")?.dataset.orderby || "";
+			if (field) orderby = field + (trigger.classList.contains("fa-angle-down") ? " desc" : " asc");
+		}
+		const params = new URLSearchParams(getBaseSearch());
+		if (orderby) params.set("orderby", orderby);
+		else params.delete("orderby");
+		reloadTable(params);
+	};
+	const searchForm = table.querySelector('form[id^="stwFS"]');
+	searchForm?.addEventListener("submit", event => {
+		const button = event.submitter || table.querySelector('button[value="stwsearch"], button[value="stwfilter"]');
+		const action = button?.value;
+		if (action !== "stwsearch" && action !== "stwfilter") return;
+		const params = action === "stwfilter" ? new URLSearchParams(getBaseSearch()) : new URLSearchParams();
+		if (action === "stwfilter" && button?.dataset?.stwParams) {
+			try {
+				for (const [key, value] of JSON.parse(button.dataset.stwParams)) {
+					params.set(key, value);
+				}
+			} catch {}
+		}
+		const formData = new FormData(searchForm, button);
+		for (const [key, value] of formData.entries()) {
+			if (key.startsWith("stw") || (typeof File !== "undefined" && value instanceof File)) continue;
+			const text = String(value);
+			if (text.trim()) params.set(key, text);
+			else if (action === "stwfilter") params.delete(key);
+		}
+		if (reloadTable(params)) {
+			event.preventDefault();
+			event.stopPropagation();
+		}
+	});
 	table.addEventListener("click", event => {
+		const orderTrigger = event.target.closest("thead .stwOrderBy i.fa-angle-up, thead .stwOrderBy i.fa-angle-down");
+		if (orderTrigger) {
+			reloadOrder(orderTrigger);
+			return;
+		}
 		const editTrigger = event.target.closest(".stwTableEditRow");
 		if (editTrigger) {
 			openEditor(editTrigger);
@@ -99,18 +171,6 @@ class STWTable extends STWContent {
 				cancelEditing();
 			}
 		}
-	});
-	table.querySelector("thead .stwOrderBy")?.closest("tr").addEventListener("click", event => {
-    const active = event.target.classList.contains("stwOrdered");
-    event.currentTarget.querySelectorAll("i").forEach(el => el.classList.remove("stwOrdered"));
-    let orderby = "";
-    if (!active) {
-		event.target.classList.add("stwOrdered");
-		orderby = event.target.closest(".stwOrderBy")?.dataset.orderby || "";
-		if (orderby) orderby += event.target.classList.contains("fa-angle-down") ? " desc" : " asc";
-    }
-    const orderKey = Array.from(new TextEncoder().encode(id), byte => byte.toString(16).padStart(2, "0")).join("");
-    document.cookie = \`stwo\${orderKey}=\${orderby}; path=/\`;
 	});
  }
 <\/script>`;

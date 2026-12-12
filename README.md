@@ -60,28 +60,12 @@ it is not a security boundary.
 
 Root can read and update the active environment file through `GET /wbol/configuration` and `PATCH /wbol/configuration` (a JSON object of environment names and string values). The configuration page edits `HOST` and `ALLOW_DEV`. Changes require a restart; existing process environment variables take precedence over the file. Docker stores `.env.docker` in its persistent `.data` volume.
 
-## Local Studio assistant
+## Studio assistant
 
-The optional Spin the Web Assistant runs separately on the same host and uses a
-local Ollama model. Set a shared random `STW_ASSISTANT_TOKEN` of at least 32
-characters in both services; `STW_ASSISTANT_PORT` defaults to 11435. Set
-`ALLOW_AI=true` and enable developer access to use the AI Assistant tab in the
-sidebar. The assistant UI is ordinary Studio content (see
-`webbaselets/stwStudio.wbol`) backed by the reserved in-process `assistant`
-connector, so the token never reaches the browser.
-Enter an element UUID, confirm local context sharing, and send a question or edit request.
-The conversation is stored in the session and shown by the Conversation content.
-Review the Proposed changes content before selecting **Apply proposal**.
+The optional Spin the Web Assistant runs separately on the same host (`127.0.0.1`) and supports a local/configured Ollama model or the Gemini Interactions API (when `GEMINI_API_KEY` is configured and cloud use is permitted). Set a shared random `STW_ASSISTANT_TOKEN` of at least 32 characters in both services; `STW_ASSISTANT_PORT` defaults to 11435. Set `ALLOW_AI=true` and enable developer access to use the AI Assistant tab in the sidebar. The assistant UI is ordinary Studio content (see `webbaselets/stwStudio.wbol`) backed by the reserved in-process `assistant` connector, so the token never reaches the browser.
+Enter an element UUID, confirm context sharing, and send a question or edit request. The conversation is stored in the session and shown by the Conversation content. Review the Proposed changes content before selecting **Apply proposal**.
 
-The assistant edits one existing element's name, slug or JSON metadata,
-or a content's query or localized layout. It writes only a uniquely identified element in the
-configured local Webbase, Common or Studio WBOL sources; remote, downloaded
-and ambiguous sources cannot be saved. If the running element or source changed since the
-proposal, request a new proposal. Queries are never executed by the assistant,
-but a saved query or layout can execute when the portal renders. Generated WBOL,
-layouts and queries require careful developer review. Saving checks WBOL
-round-tripping and uses Webspinner's layout parser; it does not perform full
-XSD validation. This version does not create, delete or move elements.
+The assistant can propose updates to an element's `name`, `slug`, `metadata`, `query`, `layout`, `params`, `cssClass`, or `targetUuid`, as well as new child `Area`, `Page`, and `Content` elements via `creates`. It writes only to uniquely identified elements in the configured local Webbase, Common or Studio WBOL sources; remote, downloaded and ambiguous sources cannot be saved. If the running element or source changed since the proposal, request a new proposal. Queries are never executed by the assistant, but a saved query or layout can execute when the portal renders. Generated WBOL, layouts and queries require careful developer review. Saving checks WBOL round-tripping and uses Webspinner's layout parser; it does not perform full XSD validation. This version does not delete or move existing elements.
 
 ## Learn more
 Explore WBOL and the Webspinner architecture:

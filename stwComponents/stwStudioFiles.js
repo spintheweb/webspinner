@@ -1,6 +1,7 @@
 /**
  * Studio access to editable files under the public directory.
  *
+ * @author Gemini
  * @module stwStudioFiles
  * @license Apache-2.0
  */

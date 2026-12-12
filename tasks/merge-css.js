@@ -33,7 +33,8 @@ async function mergeAndMinify() {
 		console.log(`[${new Date().toLocaleTimeString()}] Merged & minified ${files.length} CSS files into ${output}`);
 }
 await mergeAndMinify();
-const watcher = watch(folder, (_event, filename) => {
+let debounceTimer;
+watch(folder, (_event, filename) => {
 		if (!filename || !filename.toString().endsWith(".css") || filename.toString() === "stwStyle.css")
 				return;
 		if (debounceTimer)
@@ -44,4 +45,3 @@ const watcher = watch(folder, (_event, filename) => {
 		}, 200);
 });
 console.log(`Watching ${folder} for CSS changes...`);
-let debounceTimer;

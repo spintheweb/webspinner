@@ -49,6 +49,7 @@
  * independently of Developer visibility. The portal grants RBV only to `root`;
  * LeadDeveloper and root can read and edit the portal through this API.
  *
+ * @author Gemini
  * @module stwWBOLAPI
  * @note Copilot-assisted
  * @license Apache-2.0
@@ -64,9 +65,16 @@ import { STWIndex } from "../stwElements/stwIndex.js";
 import { STWConnectors, assertConnectorId, connectorLanguages, parseConnectorConnection } from "./stwConnectors.js";
 import { STWSecurity, assertRoleCombinationAllowed, isAiAgentSession } from "./stwSecurity.js";
 import { addPeer, deletePeer, listPeers, updatePeer } from "./stwAgentPeers.js";
-import { envGet, readBooleanSetting } from "./stwConfig.js";
+import { readBooleanSetting } from "./stwConfig.js";
 import { canDevelopElement, isDeployed, isProtectedWebbaselet, webbaseletKind } from "./stwWebbaselets.js";
-import { WebbaseletApprovalConflict, approveLinkedWebbaselet, linkedRoot } from "./stwLinkedWebbaselets.js";
+import {
+	LinkedWebbaseletConflictError,
+	WebbaseletApprovalConflict,
+	approveLinkedWebbaselet,
+	attachLinkedWebbaselet,
+	linkedRoot,
+	unlinkLinkedWebbaselet
+} from "./stwLinkedWebbaselets.js";
 import { randomUUID } from "node:crypto";
 import { XMLSerializer } from "@xmldom/xmldom";
 import { broadcastElementBlock, broadcastElementDeletion, broadcastStudioTreeChange } from "./stwStudioEvents.js";
@@ -76,6 +84,8 @@ import { isWBOLModified, exportWBOL, getWBOLFragmentSizes, registerWBOLExportSou
 import { WBOL, WBOL_SOURCE } from "./stwWBOL.js";
 import { newId } from "./stwIds.js";
 import { handleStudioFileTree } from "./stwStudioFiles.js";
+import { handleAuthenticationAdminApi } from "./stwOidc.js";
+import { handleAssistantApi } from "./stwAssistant.js";
 import { handleQueryBuilderRun, handleQueryBuilderSchema } from "./stwStudioQueryBuilder.js";
 
 const MAX_BODY_SIZE = 2 * 1024 * 1024;
@@ -115,7 +125,7 @@ async function handleWbolApi(request, session) {
 			return jsonResponse({ error: "Could not persist webbaselet development approval" }, 500);
 		}
 	}
-	if (segments.length === 3 && ["export", "import", "copy"].includes(segments[2])) {
+	if (segments.length === 3 && ["export", "import", "copy", "link"].includes(segments[2])) {
 		if (!session.roles.includes("leaddeveloper") && !session.roles.includes("root"))
 			return jsonResponse({ error: "Forbidden" }, 403);
 		const element = STWIndex.get(segments[1]);
@@ -134,6 +144,44 @@ async function handleWbolApi(request, session) {
 			if (origin && origin !== url.origin) return jsonResponse({ error: "Forbidden" }, 403);
 			const body = await readJson(request);
 			if (!isRecord(body)) throw new TypeError("Expected a JSON object");
+			if (segments[2] === "link") {
+				if (!(element instanceof STWPortal))
+					throw new TypeError("Linked webbaselets can only be attached at the portal root");
+				if (blockedByOther(element, session))
+					return jsonResponse({ error: "Element is blocked by another session" }, 409);
+				if (typeof body.src !== "string" || !body.src.trim())
+					throw new TypeError("Expected an HTTPS webbaselet URL");
+				let entry;
+				try {
+					entry = await attachLinkedWebbaselet(element, body.src.trim());
+				} catch (error) {
+					if (error instanceof LinkedWebbaseletConflictError || /Duplicate .* UUID/i.test(error?.message || ""))
+						return jsonResponse({ error: error.message }, 409);
+					if (error instanceof SyntaxError || error instanceof TypeError)
+						return jsonResponse({ error: error.message }, 400);
+					return jsonResponse({ error: error instanceof Error ? error.message : "Could not link webbaselet" }, 502);
+				}
+				const slugConflicts = findImportedSlugConflicts(element, element, [entry.element]);
+				let connector = "";
+				const metaText = resolveLocalizedValue(entry.element.metadata, session);
+				if (metaText) {
+					try {
+						const parsedMeta = JSON.parse(metaText);
+						connector = String(parsedMeta?.database?.connector || parsedMeta?.connector || "").trim();
+					} catch {
+						// Ignore non-JSON metadata when inspecting optional connector hint.
+					}
+				}
+				element.markModified();
+				broadcastStudioTreeChange();
+				return jsonResponse({
+					uuid: entry.element.uuid,
+					name: entry.element.localize(session, "name"),
+					src: entry.source,
+					connector,
+					slugConflicts
+				}, 201);
+			}
 			if (segments[2] === "import") {
 				if (typeof body.wbol !== "string" || !body.wbol.trimStart().startsWith("<"))
 					throw new TypeError("Expected WBOL XML");
@@ -295,6 +343,12 @@ async function handleWbolApi(request, session) {
 			.sort((a, b) => a.value.localeCompare(b.value));
 		return jsonResponse(types);
 	}
+	if (segments.length === 2 && segments[1] === "authentication") {
+		return await handleAuthenticationAdminApi(request, session);
+	}
+	if (segments.length >= 2 && segments[1] === "assistant") {
+		return await handleAssistantApi(request, session);
+	}
 	if (segments.length === 3 && segments[1] === "studio-files" && segments[2] === "tree") {
 		return await handleStudioFileTree(request, session);
 	}
@@ -319,13 +373,19 @@ async function handleWbolApi(request, session) {
 			if (!canEdit) return jsonResponse({ error: "Forbidden" }, 403);
 			if (typeof session.sessionId !== "string" || !session.sessionId)
 				return jsonResponse({ error: "Session identifier required" }, 500);
+			const reclaim = url.searchParams.get("reclaim");
 			const reservations = editorReservations.get(element.uuid) || new Map();
 			const existing = reservations.get(session.sessionId);
-			if (existing)
-				return jsonResponse({
-					error: "This element editor is already open in this session",
-					...(existing.user === session.user ? { focusId: existing.focusId } : {})
-				}, 409);
+			if (existing) {
+				if (reclaim && existing.user === session.user && reclaim === existing.focusId) {
+					reservations.delete(session.sessionId);
+				} else {
+					return jsonResponse({
+						error: "This element editor is already open in this session",
+						...(existing.user === session.user ? { focusId: existing.focusId } : {})
+					}, 409);
+				}
+			}
 			const token = randomUUID();
 			const focusId = randomUUID();
 			const readonly = isProtectedWebbaselet(element) || blockedByOther(element, session);
@@ -503,7 +563,7 @@ async function handleWbolApi(request, session) {
 			const locale = seoOnly && !hasLocalizedStrings
 				? null
 				: resolveEditingLocale(url, session);
-			const localizedUpdates = prepareLocalizedUpdates(patch, locale, getSupportedLocales(session));
+			const localizedUpdates = prepareLocalizedUpdates(patch, locale, getSupportedLocales(session), element);
 			const parentId = patch.parentId;
 			const position = patch.position;
 			if ((parentId !== void 0 || position !== void 0) &&
@@ -574,6 +634,8 @@ async function handleWbolApi(request, session) {
 			}
 			const localizedSession = withLocale(session, locale);
 			const link = linkedRoot(element);
+			if (moveTo && link?.element === element && !(moveTo instanceof STWPortal))
+				return jsonResponse({ error: "Linked webbaselets must remain at the portal root" }, 409);
 			if (moveTo && link?.element !== element && link !== linkedRoot(moveTo))
 				return jsonResponse({ error: "Elements cannot move across linked webbaselet boundaries" }, 409);
 			if (moveTo && (treeBlockedByOther(element, session) || blockedByOther(moveTo, session) || blockedByOther(element.parent, session)))
@@ -620,6 +682,7 @@ async function handleWbolApi(request, session) {
 			const index = parent?.children.indexOf(element) ?? -1;
 			if (!parent || index < 0) return jsonResponse({ error: "Element is detached from the webbase" }, 409);
 			parent.children.splice(index, 1);
+			if (link?.element === element) unlinkLinkedWebbaselet(session.portal, element);
 			removeElementTree(element);
 			broadcastElementDeletion(element);
 			return secureResponse(null, { status: 204 });
@@ -965,12 +1028,16 @@ function serializeLocalizedElement(element, session) {
 		const layout = resolveLocalizedValue(element.layout, session);
 		result.layout = typeof layout === "string" ? layout : layout?.wbll || "";
 	}
+	result.hasConnectorRequirements = Object.keys(readConnectorRequirements(element, session)).length > 0;
 	return result;
 }
 
 function localizedValue(element, field, session) {
-	const values = element[field];
-	return resolveLocalizedValue(values, session) ?? "";
+	const resolved = resolveLocalizedValue(element[field], session);
+	if (field === "slug" && element.type !== "Portal") {
+		return resolved || normalizeSlug(resolveLocalizedValue(element.name, session) || `New ${element.type}`);
+	}
+	return resolved ?? "";
 }
 
 function resolveEditingLocale(url, session) {
@@ -987,13 +1054,26 @@ function getSupportedLocales(session) {
 	return portal.langs;
 }
 
-function prepareLocalizedUpdates(patch, defaultLocale, supportedLocales) {
+function prepareLocalizedUpdates(patch, defaultLocale, supportedLocales, element) {
 	const updates = [];
+	const patchedNames = new Map();
+	const defaultSlugFor = (locale) => {
+		if (!element || element.type === "Portal") return "";
+		const fallbackName = patchedNames.get(locale) ||
+			element.name.get(locale) ||
+			patchedNames.values().next().value ||
+			element.name.values().next().value ||
+			`New ${element.type}`;
+		return normalizeSlug(fallbackName);
+	};
 	for (const field of ["name", "slug", "metadata"]) {
 		if (!(field in patch)) continue;
 		const value = patch[field];
 		if (typeof value === "string") {
-			updates.push({ field, locale: defaultLocale, value: normalizeLocalizedValue(field, value) });
+			let normalized = normalizeLocalizedValue(field, value);
+			if (field === "name") patchedNames.set(defaultLocale, normalized);
+			else if (field === "slug" && !normalized) normalized = defaultSlugFor(defaultLocale);
+			updates.push({ field, locale: defaultLocale, value: normalized });
 			continue;
 		}
 		if (!isRecord(value)) {
@@ -1006,10 +1086,13 @@ function prepareLocalizedUpdates(patch, defaultLocale, supportedLocales) {
 			if (!supportedLocales.includes(locale)) {
 				throw new TypeError(`Unsupported editing locale: ${locale}`);
 			}
+			let normalized = normalizeLocalizedValue(field, localizedValue);
+			if (field === "name") patchedNames.set(locale, normalized);
+			else if (field === "slug" && !normalized) normalized = defaultSlugFor(locale);
 			updates.push({
 				field,
 				locale,
-				value: normalizeLocalizedValue(field, localizedValue)
+				value: normalized
 			});
 		}
 	}
@@ -1108,6 +1191,8 @@ async function handleMoveRoute(request, element, session) {
 			validateElementShortcutRef(element.type, element.ref, element, destination);
 		}
 		const link = linkedRoot(element);
+		if (link?.element === element && !(destination instanceof STWPortal))
+			return jsonResponse({ error: "Linked webbaselets must remain at the portal root" }, 409);
 		if (link?.element !== element && link !== linkedRoot(destination))
 			return jsonResponse({ error: "Elements cannot move across linked webbaselet boundaries" }, 409);
 		if (treeBlockedByOther(element, session))
@@ -1326,6 +1411,14 @@ async function handleElementRequirementsRoute(request, element, portal, session,
 		const requestedSlot = url.searchParams.get("slot") || "";
 		const previewConnector = url.searchParams.get("connector") || "";
 		const sqlConnectors = canConfigure ? await STWConnectors.listSqlConnectors() : [];
+		if (url.searchParams.get("format") === "options") {
+			return jsonResponse(canConfigure
+				? sqlConnectors.map((c) => ({
+					value: c.id,
+					label: `${c.name} (${c.type}${c.connected ? "" : " - offline"})`
+				}))
+				: []);
+		}
 		const slots = [];
 		const missingSlots = [];
 
@@ -1404,12 +1497,15 @@ async function handleElementRequirementsRoute(request, element, portal, session,
 async function handleElementBindConnectorRoute(request, element, portal, session) {
 	if (request.method.toUpperCase() !== "POST") return methodNotAllowed("POST");
 	try {
+		const url = new URL(request.url);
 		const body = await readJson(request);
 		if (!isRecord(body)) throw new TypeError("Expected a JSON object");
-		const slot = requireNonEmptyString(body.slot, "slot");
+		const slot = requireNonEmptyString(body.slot ?? url.searchParams.get("slot") ?? "", "slot");
 		const connector = requireNonEmptyString(body.connector, "connector");
-		const executeDdl = body.executeDdl !== false;
-		const shouldSave = body.save !== false;
+		const rawExecuteDdl = body.executeDdl ?? url.searchParams.get("executeDdl");
+		const executeDdl = rawExecuteDdl !== false && rawExecuteDdl !== "false";
+		const rawSave = body.save ?? url.searchParams.get("save");
+		const shouldSave = rawSave !== false && rawSave !== "false";
 
 		const requirements = readConnectorRequirements(element, session);
 		const spec = requirements[slot];
@@ -1769,7 +1865,7 @@ async function handleWbolAdminApi(request, session, segments) {
 		if (error instanceof SyntaxError || error instanceof TypeError) {
 			return jsonResponse({ error: error.message }, 400);
 		}
-		if (error instanceof Error && /already exists/i.test(error.message)) {
+		if (error instanceof Error && /(?:already exists|already assigned)/i.test(error.message)) {
 			return jsonResponse({ error: error.message }, 409);
 		}
 		if (error instanceof Error && /not found/i.test(error.message)) {
@@ -1810,11 +1906,16 @@ async function usersRoute(request, method, id, session) {
 	if (method === "GET" && !id) return jsonResponse(await STWSecurity.listUsers());
 	if (method === "POST" && !id) {
 		const body = await readAdminJson(request);
-		if (!isRecord(body) || typeof body.password !== "string" || !body.password.trim()) {
+		if (!isRecord(body)) {
+			throw new AdminApiError(400, "Expected user object");
+		}
+		const externalId = optionalString(body.externalId, "externalId")?.trim() ?? "";
+		const hasPassword = typeof body.password === "string" && body.password.trim().length > 0;
+		if (!hasPassword && !externalId) {
 			throw new AdminApiError(400, "Expected user and password");
 		}
 		const user = requireNonEmptyString(body.user, "user");
-		const password = requireNonEmptyString(body.password, "password");
+		const password = hasPassword ? body.password : "";
 		const name = optionalString(body.name, "name") ?? user;
 		const email = optionalString(body.email, "email") ?? "";
 		const roles = await validateRoles(body.roles ?? ["user"]);
@@ -1830,14 +1931,14 @@ async function usersRoute(request, method, id, session) {
 		if (!isRoot && !isLeadDeveloper && roles.some((role) => leadAssignableRoles.includes(role))) {
 			throw new AdminApiError(403, "Only LeadDeveloper or root can assign developer, SEO and AI agent roles");
 		}
-		await STWSecurity.createUser(user, name, password, roles, email);
-		return jsonResponse({ user, name, roles: roles.join(","), email }, 201);
+		await STWSecurity.createUser(user, name, password, roles, email, externalId);
+		return jsonResponse({ user, name, roles: roles.join(","), email, ...(externalId ? { externalId } : {}) }, 201);
 	}
 	if (method === "PATCH" && id) {
 		const body = await readAdminJson(request);
 		if (!isRecord(body)) throw new AdminApiError(400, "Expected a JSON object");
 		for (const key of Object.keys(body)) {
-			if (!["name", "email", "password", "roles"].includes(key)) {
+			if (!["name", "email", "password", "roles", "externalId"].includes(key)) {
 				throw new AdminApiError(400, `Unsupported user field: ${key}`);
 			}
 		}
@@ -1845,15 +1946,18 @@ async function usersRoute(request, method, id, session) {
 		if ("name" in body) patch.name = requireString(body.name, "name");
 		if ("email" in body) patch.email = requireString(body.email, "email");
 		if ("password" in body) patch.password = requireNonEmptyString(body.password, "password");
+		if ("externalId" in body) patch.externalId = requireString(body.externalId, "externalId").trim();
 		if ("roles" in body) {
 			patch.roles = await validateRoles(body.roles);
 			await assertProtectedRoleChangesAllowed(id, patch.roles, session);
 		}
+		await assertPrivilegedUserManageable(id, session);
 		await assertAdminWillRemain(id, patch.roles);
 		await STWSecurity.updateUser(id, patch);
 		return jsonResponse((await STWSecurity.listUsers()).find((user) => user.user === id));
 	}
 	if (method === "DELETE" && id) {
+		await assertPrivilegedUserManageable(id, session);
 		await assertAdminWillRemain(id, []);
 		await STWSecurity.deleteUser(id);
 		return secureResponse(null, { status: 204 });
@@ -2038,6 +2142,16 @@ async function validateRoles(value) {
 		if (!await STWSecurity.isKnownRole(role)) throw new AdminApiError(400, `Unknown role: ${role}`);
 	}
 	return roles;
+}
+async function assertPrivilegedUserManageable(userId, session) {
+	if (session.roles.includes("root")) return;
+	const users = await STWSecurity.listUsers();
+	const user = users.find((entry) => entry.user === userId);
+	if (!user) throw new AdminApiError(404, "User not found");
+	const roles = user.roles.split(",").map((role) => role.trim()).filter(Boolean);
+	if (roles.some((role) => ["root", "leaddeveloper", ...leadAssignableRoles].includes(role))) {
+		throw new AdminApiError(403, "Only root can modify or delete privileged accounts");
+	}
 }
 async function assertProtectedRoleChangesAllowed(userId, replacementRoles, session) {
 	if (session.roles.includes("root")) return;

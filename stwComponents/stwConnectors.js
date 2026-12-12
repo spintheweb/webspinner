@@ -611,8 +611,14 @@ class STWConnectors {
 			throw new TypeError("No DDL statements provided");
 		}
 		for (const statement of statements) {
+			if (statement.includes(";")) {
+				throw new TypeError("DDL statements must not contain embedded semicolons");
+			}
 			if (!/^(?:CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|VIEW)|ALTER\s+TABLE|IF\s+(?:NOT\s+)?EXISTS|IF\s+OBJECT_ID\s*\()/i.test(statement)) {
 				throw new TypeError(`Unsupported DDL statement: ${statement.slice(0, 60)}`);
+			}
+			if (/^IF\b/i.test(statement) && /\b(?:DROP|DELETE|UPDATE|INSERT|TRUNCATE|EXEC|EXECUTE|GRANT|REVOKE)\b/i.test(statement)) {
+				throw new TypeError(`Unsupported conditional DDL statement: ${statement.slice(0, 60)}`);
 			}
 		}
 		for (const statement of statements) {
@@ -1199,7 +1205,13 @@ async function executeWbolConnector(session, command, method, fields = {}, query
 		throw new Error(typeof data?.error === "string" ? data.error : `WBOL API request failed with status ${response.status}`);
 	}
 	if (query !== undefined) {
-		data = await jsonata(WBPL(query, session.placeholders)).evaluate(data, { stwlogin: session.user });
+		data = await jsonata(WBPL(query, session.placeholders)).evaluate(data, {
+			stwlogin: session.user,
+			stwplaceholder: (name) => {
+				const value = session.placeholders?.get(String(name ?? ""));
+				return value === undefined || value === null ? "" : String(value);
+			}
+		});
 	}
 	const rows = data === undefined ? [] : Array.isArray(data) ? data : [data];
 	return {

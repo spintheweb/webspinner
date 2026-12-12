@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd ../public/schemas/wbol.xsd          https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd" uuid="w4xSP56cYx8n53DB5oxNXXH" mainpage="p6Tni4MpBg99guTteYwaZGj" langs="en it fr de nl">
+<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd ../public/schemas/wbol.xsd          https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd" uuid="w4xSP56cYx8n53DB5oxNXXH" mainpage="p6Tni4MpBg99guTteYwaZGj" langs="en it">
 	<visibility>
 		<role id="root"/>
 		<role id="administrator"/>
@@ -10,9 +10,7 @@
 		<role id="seo"/>
 		<role id="ai_agent"/>
 	</visibility>
-	<name>
-		<text xml:lang="en" slug="spin-the-web"><![CDATA[Spin the Web]]></text>
-	</name>
+	<name><text xml:lang="en" slug="spin-the-web">Spin the Web</text><text xml:lang="it" slug="spin-the-web">Spin the Web</text></name>
 	<children>
 		
 		
@@ -26,19 +24,15 @@
 		
 		
 	<content uuid="c3L56h3psyZNWRcV6hISjFv" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="0">
-			<name>
-				<text xml:lang="en" slug="top-menu"><![CDATA[Top menu]]></text>
-			</name>
-			<layout>
-				<text xml:lang="en"/>
-			</layout>
+			<name><text xml:lang="en" slug="top-menu">Top menu</text><text xml:lang="it" slug="top-menu">Top menu</text></name>
+			<layout><text xml:lang="en"/><text xml:lang="it">\s('mode="horizontal" ')</text></layout>
 			<visibility>
 				<role id="guest" visibility="true"/>
 				<role id="user" visibility="true"/>
 			</visibility>
 			<options><option ref="c71FTIWQJ1oO1U7tbtJi1Gj"/><option/><option><text xml:lang="en">&lt;i class="fa-light fa-user" title="Log on" aria-label="Log on"&gt;&lt;/i&gt;</text><visibility><role id="guest" visibility="true"/><role id="user" visibility="false"/></visibility><options><option ref="c5NFNrQaPOxr4yZ4Po3oMwV"/></options></option><option ref="c3E8j7GKWTKU1z92E74cWfk"/></options>
 		<metadata><text xml:lang="en">{
-	"modified": "2026-12-10T05:22:33.525Z"
+	"modified": "2026-12-11T01:43:52.027Z"
 }</text></metadata></content><content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="1">
 			<name>
 				<text xml:lang="en" slug="menus"><![CDATA[Menus]]></text>
@@ -50,26 +44,10 @@
 				<role id="guest" visibility="true"/>
 				<role id="user" visibility="true"/>
 			</visibility>
-			<options>
-				<option ref="/home"/>
-				<option>
-					<text xml:lang="en"><![CDATA[Data]]></text>
-					<options>
-						<option ref="/sales"/>
-						<option ref="/customers"/>
-						<option ref="/contents"/>
-					</options>
-				</option>
-				<option ref="/quality">
-					<text xml:lang="en"><![CDATA[Quality]]></text>
-				</option>
-				<option ref="p62eCggnWTgLCY38i1hS3Mo"/>
-				<option ref="p1hQ1ew1IUeWeAtyBFsgkjb"/>
-				<option ref="p2QRzp9e4jh4XK8EEMPXEMH"/>
-				<option/>
-				<option ref="c5hu0R0BOZqvwaeyvZ9Q0Mh"/>
-			</options>
-		</content><content uuid="c3lA1gupRRNqK7HuXGuCdTY" ref="c5frCCWxZlrOqrWFI3Mb0wd" origin="w4xSP56cYx8n53DB5oxNXXH" type="shortcut" section="header" sequence="2">
+			<options><option ref="/home"/><option><text xml:lang="en">Data</text><options><option ref="/sales"/><option ref="p6v9TviSz2iiLu9StaJrhVk"><text xml:lang="en"/></option><option ref="/contents"/></options></option><option ref="/quality"><text xml:lang="en">Quality</text></option><option ref="p62eCggnWTgLCY38i1hS3Mo"/><option ref="p1hQ1ew1IUeWeAtyBFsgkjb"/><option ref="p2QRzp9e4jh4XK8EEMPXEMH"/><option/><option ref="c5hu0R0BOZqvwaeyvZ9Q0Mh"/></options>
+		<metadata><text xml:lang="en">{
+	"modified": "2026-12-10T19:04:38.835Z"
+}</text></metadata></content><content uuid="c3lA1gupRRNqK7HuXGuCdTY" ref="c5frCCWxZlrOqrWFI3Mb0wd" origin="w4xSP56cYx8n53DB5oxNXXH" type="shortcut" section="header" sequence="2">
 			<name>
 				<text xml:lang="en" slug="breadcrumbs"><![CDATA[Breadcrumbs]]></text>
 			</name>
@@ -77,7 +55,72 @@
 				<role id="guest" visibility="true"/>
 				<role id="user" visibility="true"/>
 			</visibility>
-		</content><area uuid="a47tXeNOmP2wM11l88YdWco" origin="w4xSP56cYx8n53DB5oxNXXH" mainpage="p34LnCIbs7sXTmCjdkaLn34">
+		</content><area uuid="a0BjSdqsQcOeixEnhQoYFXI" origin="w4xSP56cYx8n53DB5oxNXXH" inheritContents="true"><name><text xml:lang="en" slug="registry">Registry</text></name><metadata><text xml:lang="en">{
+	"created": "2026-12-10T19:01:24.380Z",
+	"author": "john.h",
+	"modified": "2026-12-10T19:03:40.832Z"
+}</text></metadata><visibility><role id="developer" visibility="true"/></visibility><children><page uuid="p6v9TviSz2iiLu9StaJrhVk" origin="w4xSP56cYx8n53DB5oxNXXH">
+			<name>
+				<text xml:lang="en" slug="customers"><![CDATA[Customers]]></text>
+			</name>
+			<children>
+
+
+				
+				
+				
+			<content uuid="c0Q2e9ncOHRr62VJWIKcZgb" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="1">
+					<name>
+						<text xml:lang="en" slug="list">Customers</text>
+						<text xml:lang="it" slug="list">Customers</text>
+					</name>
+					<query connector="mysqlsample">SELECT
+    *
+FROM
+    customers
+{ WHERE
+    [customername like '%@customerName%'] }
+{ ORDER BY
+    [@orderby] }</query>
+					<layout><text xml:lang="en">\s('caption="Customers @customernumber" rows="3" nodata="&lt;span&gt;No customer name found that includes &lt;b&gt;@txt&lt;/b&gt;&lt;/span&gt;"')
+l('Name;1')a('/registry/customers')pe
+l('Contact last name;')f
+l('Contact name;')f
+lf
+
+b(';stwsearch')b(';stwreset')</text><text xml:lang="it"/></layout>
+					<visibility>
+						<role id="guest" visibility="true"/>
+					</visibility>
+					<metadata><text xml:lang="en">{
+	"modified": "2026-12-11T01:03:03.620Z"
+}</text></metadata>
+				</content><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="2">
+					<name>
+						<text xml:lang="en" slug="customer"><![CDATA[Customer]]></text>
+					</name>
+					<query connector="mysqlsample">SELECT 
+    * 
+FROM 
+    customers 
+WHERE 
+    '@customernumber' REGEXP '^[0-9]+$' 
+    AND customerNumber = CAST('@customernumber' AS UNSIGNED)</query>
+					<layout><text xml:lang="en">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' ')&gt;&gt;
+l('Contact last name')\tf\n
+l('Contact name')\tf\n
+l\tf</text></layout>
+					<visibility>
+						<role id="guest" visibility="true"/>
+					</visibility>
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-10T18:08:36.000Z"
+}</text></metadata></content></children>
+			<visibility>
+				<role id="guest" visibility="true"/>
+				<role id="user" visibility="true"/>
+			</visibility>
+		</page></children></area><area uuid="a47tXeNOmP2wM11l88YdWco" origin="w4xSP56cYx8n53DB5oxNXXH" mainpage="p34LnCIbs7sXTmCjdkaLn34">
 			<name>
 				<text xml:lang="en" slug="quality"><![CDATA[Quality]]></text>
 			</name>
@@ -218,7 +261,7 @@
 			<content uuid="c4MzsdUNqYB23SMZlLoSXwQ" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1">
 					<name><text xml:lang="en" slug="types">Content types</text><text xml:lang="it" slug="types">Content types</text></name>
 					<layout><text xml:lang="en">\s('caption="These are the types of contents"')
-							\n('style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;flex-basis:100%;"')
+							\n('style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(22rem,(100% - 2rem)/3)),1fr));gap:1rem;flex-basis:100%;"')
 							o('/contents/form')\t
 							o('/contents/table')\t
 							o('/contents/menus')\t
@@ -242,32 +285,7 @@
 							o('/contents/style')\t
 							o('/contents/tabs')\t
 							o('/contents/text')\t
-							o('/contents/tree')</text><text xml:lang="it">\s('caption="These are the types of contents"')
-\A('style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;flex-basis:100%;"')
-o('/contents/form')\t
-o('/contents/table')\t
-o('/contents/menus')\t
-o('/contents/accordion')\t
-o('/contents/api')\t
-o('/contents/bpmn')\t
-o('/contents/breadcrumbs')\t
-o('/contents/calendar')\t
-o('/contents/chart')\t
-o('/contents/clientside')\t
-o('/contents/error')\t
-o('/contents/geomap')\t
-o('/contents/graph')\t
-o('/contents/imagemap')\t
-o('/contents/keypad')\t
-o('/contents/languages')\t
-o('/contents/list')\t
-o('/contents/pivot')\t
-o('/contents/script')\t
-o('/contents/shortcut')\t
-o('/contents/style')\t
-o('/contents/tabs')\t
-o('/contents/text')\t
-o('/contents/tree')</text></layout>
+							o('/contents/tree')</text></layout>
 					<metadata><text xml:lang="en">{
 	"modified": "2026-12-03T23:23:06.643Z"
 }</text></metadata>
@@ -386,7 +404,7 @@ o('/contents/tree')</text></layout>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="Geomap" field="latlng"')f]]></text>
 					</layout>
-				</content><content uuid="c76dm5x9J9TRCkvLqANcdxs" origin="w4xSP56cYx8n53DB5oxNXXH" type="graph" section="modal" sequence="0">
+				</content><content uuid="c76dm5x9J9TRCkvLqANcdxs" origin="w4xSP56cYx8n53DB5oxNXXH" type="graph" sequence="0">
 					<name>
 						<text xml:lang="en" slug="graph"><![CDATA[Graph]]></text>
 						<text xml:lang="it" slug="graph"><![CDATA[Grafo]]></text>
@@ -405,7 +423,8 @@ o('/contents/tree')</text></layout>
     {"id":"e8","spec":"edge; Rainy-&gt;Cloudy; 0.5;;0.5","target":"/contents/list"},
     {"id":"e9","spec":"edge; Rainy-&gt;Rainy; 0.2;;0.2","target":"/contents/bpmn"}
 ]</query>
-					<layout><text xml:lang="en">\s('caption="Graph" header="Weather Markov Process — drag to pan, scroll to zoom, click any state or transition." field="spec" key="id"')o('@@target')p('id;@@id')</text><text xml:lang="it">\s('caption="Grafo" header="Processo di Markov meteo — trascina per spostare, scorri per ingrandire, clicca su uno stato o una transizione." field="spec" key="id"')o('@@target')p('id;@@id')</text></layout>
+					<layout><text xml:lang="en">\s('caption="Graph" header="Weather Markov Process — drag to pan, scroll to zoom, click any state or transition." field="spec" key="id"')o('@@target')p('id;@@id')</text><text xml:lang="it">\s('caption="Grafo" header="Processo di Markov meteo — trascina per spostare, scorri per ingrandire, clicca su uno stato o una transizione." field="spec" key="id"')
+o('@@target')p('id;@@id')</text></layout>
 					<metadata><text xml:lang="en">{
 	"purpose": "Interactive SVG Markov process example demonstrating circular nodes, curved opposing edges, self-loops, arrowheads, pan/zoom, and per-element modal content loading via o().",
 	"privacy": 0,
@@ -417,16 +436,21 @@ o('/contents/tree')</text></layout>
 		"markov",
 		"svg"
 	],
-	"modified": "2026-12-04T10:38:00.000Z"
+	"modified": "2026-12-11T02:24:55.551Z"
 }</text></metadata>
-				</content><content uuid="c4HxNtoGHA3VYR2HEPtRGOB" origin="w4xSP56cYx8n53DB5oxNXXH" type="imagemap">
-					<name>
-						<text xml:lang="en" slug="imagemap"><![CDATA[Imagemap]]></text>
-					</name>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Imagemap" header="This renderer is not implemented yet."')]]></text>
-					</layout>
-				</content><content uuid="c45iU9sMVgcYE7wDDZQbUZB" origin="w4xSP56cYx8n53DB5oxNXXH" type="keypad">
+				</content><content uuid="c4HxNtoGHA3VYR2HEPtRGOB" origin="w4xSP56cYx8n53DB5oxNXXH" type="imagemap" sequence="0">
+					<name><text xml:lang="en" slug="imagemap">Imagemap</text><text xml:lang="it" slug="imagemap">Imagemap</text></name>
+					<query connector="json">[
+    {"id":"top","area":"rect:16,16,240,92","label":"Text content","target":"/contents/text"},
+    {"id":"center","area":"circle:128,136,44","label":"Graph content","target":"/contents/graph"},
+    {"id":"bottom","area":"poly:24,188,232,188,200,244,56,244","label":"Chart content","target":"/contents/chart"}
+]</query>
+					<layout><text xml:lang="en">\s('caption="Imagemap" header="Click a region on the image to open the linked content." src="/media/Logo_256x256.png" field="area"')a('@@target')t('@@label')</text><text xml:lang="it">\s('caption="Imagemap" header="Click a region on the image to open the linked content." src="/media/Logo_256x256.png" field="area"')
+a('@@target')t('@@label')
+b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-11T10:30:48.771Z"
+}</text></metadata></content><content uuid="c45iU9sMVgcYE7wDDZQbUZB" origin="w4xSP56cYx8n53DB5oxNXXH" type="keypad">
 					<name>
 						<text xml:lang="en" slug="keypad"><![CDATA[Keypad]]></text>
 					</name>
@@ -448,15 +472,13 @@ o('/contents/tree')</text></layout>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="List"')f]]></text>
 					</layout>
-				</content><content uuid="c0DkWfnT0wkxBCS4JVtiW8J" origin="w4xSP56cYx8n53DB5oxNXXH" type="pivot">
-					<name>
-						<text xml:lang="en" slug="pivot"><![CDATA[Pivot]]></text>
-					</name>
+				</content><content uuid="c0DkWfnT0wkxBCS4JVtiW8J" origin="w4xSP56cYx8n53DB5oxNXXH" type="pivot" sequence="0">
+					<name><text xml:lang="en" slug="pivot">Pivot</text><text xml:lang="it" slug="pivot">Pivot</text></name>
 					<query connector="json"><![CDATA[[{"category":"Visual","type":"Chart","count":1},{"category":"Visual","type":"Geomap","count":1},{"category":"Navigation","type":"Menus","count":1}]]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Pivot" header="This renderer is not implemented yet."')]]></text>
-					</layout>
-				</content><content uuid="c5mdRWORInKVlOu9J1AMf5o" origin="w4xSP56cYx8n53DB5oxNXXH" type="clientside">
+					<layout><text xml:lang="en">\s('caption="Pivot" header="This renderer is not implemented yet."')</text><text xml:lang="it">\s('caption="Pivot" ')</text></layout>
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-11T02:25:28.013Z"
+}</text></metadata></content><content uuid="c5mdRWORInKVlOu9J1AMf5o" origin="w4xSP56cYx8n53DB5oxNXXH" type="clientside">
 					<name>
 						<text xml:lang="en" slug="script"><![CDATA[Script]]></text>
 					</name>
@@ -516,76 +538,6 @@ o('/contents/tree')</text></layout>
 							}</text>
 					</metadata>
 				</content></children>
-		</page><page uuid="p6v9TviSz2iiLu9StaJrhVk" origin="w4xSP56cYx8n53DB5oxNXXH">
-			<name>
-				<text xml:lang="en" slug="customers"><![CDATA[Customers]]></text>
-			</name>
-			<children>
-
-
-				
-				
-				
-			<content uuid="c0EAHTAygretbafjT2yR9Nt" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1">
-					<name>
-						<text xml:lang="en" slug="search"><![CDATA[Search]]></text>
-					</name>
-					<layout>
-						<text xml:lang="en"><![CDATA[e('search;txt;@txt')b('/customers;stwsearch')\a('style="margin-right:0.5rem" ')b(';stwreset')]]></text>
-					</layout>
-					<visibility>
-						<role id="guest" visibility="true"/>
-					</visibility>
-				</content><content uuid="c0Q2e9ncOHRr62VJWIKcZgb" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="2">
-					<name>
-						<text xml:lang="en" slug="list">Customers</text>
-						<text xml:lang="it" slug="list">Customers</text>
-					</name>
-					<query connector="mysqlsample">SELECT
-*
-FROM
-customers
-WHERE
-[customername like '%@txt%']</query>
-					<layout><text xml:lang="en">\s('caption="Customers" rows="3" nodata="&lt;span&gt;No
-							customer name found that includes &lt;b&gt;@txt&lt;/b&gt;&lt;/span&gt;"
-							')l('Name;1')a('/customers/customer')pfl('Contact last name;')el('Contact
-							name;;sum')flfb(';stwsearch')</text><text xml:lang="it">\s('caption="Customers" rows="25" nodata="&lt;span&gt;No
-							customer name found that includes &lt;b&gt;@txt&lt;/b&gt;&lt;/span&gt;"
-							key="customerNumber" ')
-
-							l('Name')a('/customers/customer')pe
-							l('Contact last name;')e
-							l('Contact name')e
-							le
-
-							b(';stwinsert')b(';stwupdate')b(';stwdelete')
-						</text></layout>
-					<visibility>
-						<role id="guest" visibility="true"/>
-					</visibility>
-					<metadata><text xml:lang="en">{
-	"modified": "2026-12-04T00:57:58.058Z"
-}</text></metadata>
-				</content><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="3">
-					<name>
-						<text xml:lang="en" slug="customer"><![CDATA[Customer]]></text>
-					</name>
-					<query connector="mysqlsample"><![CDATA[SELECT * FROM customers WHERE '@customernumber' REGEXP '^[0-9]+$' AND customerNumber = CAST('@customernumber' AS UNSIGNED)]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption='<i class="fa-light fa-fw fa-user"></i> @@customername' ')>>
-							l('Contact last name')\tf\n
-							l('Contact name')\tf\n
-							l\tf]]></text>
-					</layout>
-					<visibility>
-						<role id="guest" visibility="true"/>
-					</visibility>
-				</content></children>
-			<visibility>
-				<role id="guest" visibility="true"/>
-				<role id="user" visibility="true"/>
-			</visibility>
 		</page><page uuid="p6Tni4MpBg99guTteYwaZGj" origin="w4xSP56cYx8n53DB5oxNXXH">
 			<name>
 				<text xml:lang="en" slug="home"><![CDATA[Home]]></text>
@@ -816,5 +768,5 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 				</content></children>
 		</page><webbaselet uuid="a5SgchgDWf1i2qYfrfoON4h" src="https://raw.githubusercontent.com/spintheweb/webbaselets/refs/heads/main/BPMS.wbol"/></children>
 <metadata><text xml:lang="en">{
-	"modified": "2026-12-04T01:51:36.265Z"
+	"modified": "2026-12-11T11:45:17.705Z"
 }</text></metadata></webbase>

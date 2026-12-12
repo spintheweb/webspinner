@@ -12,9 +12,12 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { Readable } from "node:stream";
+import { EventEmitter } from "node:events";
+import { createHash, generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -37,6 +40,7 @@ import { STWLanguages } from "../stwContents/stwLanguages.js";
 import { STWForm } from "../stwContents/stwForm.js";
 import { STWGeomap } from "../stwContents/stwGeomap.js";
 import { STWGraph } from "../stwContents/stwGraph.js";
+import { STWImagemap, parseAreaDescriptor, formatAreaDescriptor } from "../stwContents/stwImagemap.js";
 import { STWCalendar } from "../stwContents/stwCalendar.js";
 import { STWBreadcrumbs } from "../stwContents/stwBreadcrumbs.js";
 import { STWKeypad } from "../stwContents/stwKeypad.js";
@@ -52,7 +56,7 @@ import { STWIndex } from "../stwElements/stwIndex.js";
 import { handleWbolApi, releaseSessionBlocks } from "../stwComponents/stwWBOLApi.js";
 import { changedWebbaselets, isProtectedWebbaselet, registerWebbaselet } from "../stwComponents/stwWebbaselets.js";
 import { initializeWebbaseSave, initializeWebbaseletSave, saveWebbase } from "../stwComponents/stwWBOLSave.js";
-import { approveLinkedWebbaselet, linkedRoot, loadLinkedWebbaselets } from "../stwComponents/stwLinkedWebbaselets.js";
+import { approveLinkedWebbaselet, linkedEntries, linkedRoot, loadLinkedWebbaselets } from "../stwComponents/stwLinkedWebbaselets.js";
 import { getWBOLExportSources, getWBOLFragmentSizes, exportWBOL, registerWBOLExportSource } from "../stwComponents/stwWBOLExport.js";
 import { applyPersistentChanges, captureRevision } from "../stwComponents/stwAssistantPersistence.js";
 import { STWLayout } from "../stwComponents/stwWBLL.js";
@@ -60,6 +64,7 @@ import { PlaceholderMap, WBPL } from "../stwComponents/stwWBPL.js";
 import { signAction, verifyAction } from "../stwComponents/stwActionToken.js";
 import { STWActionRouter } from "../stwComponents/stwActions.js";
 import { handleHttp } from "../stwComponents/stwHttpHandler.js";
+import { handleAuthenticationAdminApi, handleOidcRequest, resetOidcCache } from "../stwComponents/stwOidc.js";
 import { handleStudioFiles } from "../stwComponents/stwStudioFiles.js";
 import { STWConnectors, parseConnectorConnection, resolveApiUrl, resolveConnectorConfiguration } from "../stwComponents/stwConnectors.js";
 import { executeImapQuery, executeSmtpAction, parseImapCommand } from "../stwComponents/stwMailConnector.js";
@@ -68,8 +73,17 @@ import { STWSession } from "../stwComponents/stwSession.js";
 import { negotiateLanguage, parseAcceptLanguage } from "../stwComponents/stwLocalization.js";
 import { handleWebSocket } from "../stwComponents/stwWebSocket.js";
 import { registerStudioConnection } from "../stwComponents/stwStudioEvents.js";
-import { buildChatPayload, collectWebbaseContext, executeAssistant, handleAssistantApi } from "../stwComponents/stwAssistant.js";
+import {
+	buildChatPayload,
+	collectWebbaseContext,
+	ensureAssistantRunning,
+	executeAssistant,
+	handleAssistantApi,
+	resolveAssistantEndpoint,
+	stopManagedAssistant
+} from "../stwComponents/stwAssistant.js";
 import { collectConnectorSchemas } from "../stwComponents/stwConnectorSchema.js";
+import { executeQueryBuilderCommand } from "../stwComponents/stwStudioQueryBuilder.js";
 import { validateChanges } from "../stwComponents/stwAssistantPersistence.js";
 
 test("manual WBOL edits require a Webspinner restart even under the debugger", async () => {
@@ -1776,6 +1790,16 @@ test("menus honor the explicit vertical mode setting", async () => {
 	assert.match(html, /class="stwMenusNav stwVerticalMenu" data-stw-menu="vertical"/);
 	assert.match(html, /fa-angle-right" data-stw-menu-arrow/);
 	assert.match(html, /<li><hr><\/li>/);
+
+	menu.layout = new Map([["en", new STWLayout("\\s('mode=\"horizontal\"')")]]);
+	const horizontalHtml = await menu.render(new Request("http://localhost/"), session);
+	assert.match(horizontalHtml, /class="stwMenusNav" data-stw-menu="horizontal"/);
+	assert.match(horizontalHtml, /fa-angle-down" data-stw-menu-arrow/);
+
+	menu.layout = new Map([["en", new STWLayout("")]]);
+	const responsiveHtml = await menu.render(new Request("http://localhost/"), session);
+	assert.match(responsiveHtml, /class="stwMenusNav" data-stw-menu="responsive"/);
+	assert.match(responsiveHtml, /fa-angle-down" data-stw-menu-arrow/);
 });
 
 test("modal menus render empty and dash options as separators, including through shortcuts", async () => {
@@ -1949,7 +1973,7 @@ test("menus use the 1024px viewport breakpoint and restore authored modes", asyn
 			}
 		};
 	};
-	const menu = (mode = "horizontal") => {
+	const menu = (mode = "responsive") => {
 		const arrow = { classList: classes(mode === "vertical" ? "fa-angle-right" : "fa-angle-down") };
 		const trigger = { expanded: "false", setAttribute(_name, value) { this.expanded = value; } };
 		const root = {
@@ -1967,7 +1991,7 @@ test("menus use the 1024px viewport breakpoint and restore authored modes", asyn
 		trigger.closest = () => root;
 		return result;
 	};
-	const horizontal = menu(), vertical = menu("vertical");
+	const responsive = menu(), fixedHorizontal = menu("horizontal"), vertical = menu("vertical");
 	const context = {
 		window: {
 			innerWidth: 1025, location: { pathname: "/home" },
@@ -1978,38 +2002,49 @@ test("menus use the 1024px viewport breakpoint and restore authored modes", asyn
 		}
 	};
 	runInNewContext(source, context);
-	const update = () => context._stwUpdatePortalLayout([horizontal, vertical]);
+	const update = () => context._stwUpdatePortalLayout([responsive, fixedHorizontal, vertical]);
 	update();
-	assert.equal(horizontal.classList.contains("stwVerticalMenu"), false);
+	assert.equal(responsive.classList.contains("stwVerticalMenu"), false);
+	assert.equal(fixedHorizontal.classList.contains("stwVerticalMenu"), false);
 	assert.equal(vertical.classList.contains("stwVerticalMenu"), true);
-	assert.equal(horizontal.separator.hidden, false);
+	assert.equal(responsive.separator.hidden, false);
 
 	context.window.innerWidth = 1024;
 	update();
-	assert.equal(horizontal.classList.contains("stwVerticalMenu"), true);
-	assert.equal(horizontal.arrow.classList.contains("fa-angle-right"), true);
-	assert.equal(horizontal.separator.hidden, true);
+	assert.equal(responsive.classList.contains("stwVerticalMenu"), true);
+	assert.equal(responsive.arrow.classList.contains("fa-angle-right"), true);
+	assert.equal(responsive.separator.hidden, true);
+	assert.equal(fixedHorizontal.classList.contains("stwVerticalMenu"), false);
+	assert.equal(fixedHorizontal.arrow.classList.contains("fa-angle-down"), true);
+	assert.equal(fixedHorizontal.separator.hidden, false);
 	context.window.innerWidth = 1023;
 	update();
-	assert.equal(horizontal.classList.contains("stwVerticalMenu"), true);
+	assert.equal(responsive.classList.contains("stwVerticalMenu"), true);
+	assert.equal(fixedHorizontal.classList.contains("stwVerticalMenu"), false);
 
-	context.stwToggleMenu({ type: "keydown", key: "Enter", currentTarget: horizontal.trigger, preventDefault() {} });
-	assert.equal(horizontal.root.classList.contains("stwMenuOpen"), true);
-	assert.equal(horizontal.trigger.expanded, "true");
-	context.stwToggleMenu({ type: "keydown", key: " ", currentTarget: horizontal.trigger, preventDefault() {} });
-	assert.equal(horizontal.root.classList.contains("stwMenuOpen"), false);
+	context.stwToggleMenu({ type: "keydown", key: "Enter", currentTarget: responsive.trigger, preventDefault() {} });
+	assert.equal(responsive.root.classList.contains("stwMenuOpen"), true);
+	assert.equal(responsive.trigger.expanded, "true");
+	context.stwToggleMenu({ type: "keydown", key: " ", currentTarget: responsive.trigger, preventDefault() {} });
+	assert.equal(responsive.root.classList.contains("stwMenuOpen"), false);
 
 	context.window.innerWidth = 1025;
 	update();
-	assert.equal(horizontal.classList.contains("stwVerticalMenu"), false);
+	assert.equal(responsive.classList.contains("stwVerticalMenu"), false);
+	assert.equal(fixedHorizontal.classList.contains("stwVerticalMenu"), false);
 	assert.equal(vertical.classList.contains("stwVerticalMenu"), true);
-	assert.equal(horizontal.arrow.classList.contains("fa-angle-down"), true);
-	assert.equal(horizontal.separator.hidden, false);
+	assert.equal(responsive.arrow.classList.contains("fa-angle-down"), true);
+	assert.equal(responsive.separator.hidden, false);
 
 	context.window.innerWidth = 1024;
 	context.window.location.pathname = "/stws";
 	update();
-	assert.equal(horizontal.classList.contains("stwVerticalMenu"), false);
+	assert.equal(responsive.classList.contains("stwVerticalMenu"), false);
+	assert.equal(fixedHorizontal.classList.contains("stwVerticalMenu"), false);
+
+	const menusCss = await readFile(new URL("../stwStyles/stwMenus.css", import.meta.url), "utf8");
+	assert.match(menusCss, /@media \(max-width: 1024px\)[\s\S]*\.stwMenusNav:not\(\.stwVerticalMenu\)\s+\.stwMenuRoot\s*>\s*\.stwMenuItems\s*\{[^}]*flex-wrap:\s*wrap/);
+	assert.match(menusCss, /@media \(max-width: 1024px\)[\s\S]*\.stwMenusNav\.stwVerticalMenu\s+\.stwMenuItems\s+li\s*>\s*menu\s*\{[^}]*position:\s*static/);
 });
 
 test("menu scripts observe only while menu contents are present and restart without duplication", async () => {
@@ -2830,6 +2865,189 @@ test("assistant API scopes strictly to webbase.wbol, shares connector schemas wi
 	}
 });
 
+test("assistant lazy auto-launch, endpoint resolution, and root /wbol/assistant/admin control panel", async () => {
+	const envKeys = [
+		"ALLOW_AI", "STW_ASSISTANT_TOKEN", "STW_ASSISTANT_PORT", "STW_ASSISTANT_URL",
+		"STW_ASSISTANT_PROVIDER", "STW_ASSISTANT_MODEL", "STW_ASSISTANT_AUTOSTART",
+		"STW_ASSISTANT_CLOUD_OK", "STW_ASSISTANT_MAX_CLOUD_PRIVACY", "GEMINI_API_KEY",
+		"OLLAMA_HOST", "MAIL_PASSWORD"
+	];
+	const oldEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+	const origReadCfg = STWSecurity.readConfiguration;
+	const origUpdateCfg = STWSecurity.updateConfiguration;
+	const storedEnv = {
+		ALLOW_AI: "false",
+		STW_ASSISTANT_PROVIDER: "gemini",
+		STW_ASSISTANT_MODEL: "gemini-4-hydrogen",
+		STW_ASSISTANT_PORT: "11435",
+		STW_ASSISTANT_AUTOSTART: "true",
+		STW_ASSISTANT_TOKEN: "a".repeat(64),
+		GEMINI_API_KEY: "super-secret-gemini-key"
+	};
+	STWSecurity.readConfiguration = async () => ({ ...storedEnv });
+	STWSecurity.updateConfiguration = async (patch) => { Object.assign(storedEnv, patch); };
+	try {
+		Object.assign(process.env, storedEnv);
+		delete process.env.STW_ASSISTANT_URL;
+		process.env.MAIL_PASSWORD = "do-not-leak-mail-secret";
+
+		// Endpoint resolution: default loopback vs remote STW_ASSISTANT_URL
+		assert.deepEqual(resolveAssistantEndpoint(), {
+			baseUrl: "http://127.0.0.1:11435",
+			port: 11435,
+			isLoopback: true,
+			customUrl: ""
+		});
+		process.env.STW_ASSISTANT_URL = "http://gpu-assistant.lan:11435/";
+		assert.equal(resolveAssistantEndpoint().isLoopback, false);
+		assert.equal(resolveAssistantEndpoint().baseUrl, "http://gpu-assistant.lan:11435");
+
+		// Remote unreachable endpoint never spawns locally
+		let spawnCalls = 0;
+		const downFetch = async () => { throw new Error("ECONNREFUSED"); };
+		await assert.rejects(
+			ensureAssistantRunning({ fetchImpl: downFetch, spawnImpl: () => { spawnCalls++; } }),
+			/unreachable/
+		);
+		assert.equal(spawnCalls, 0);
+
+		// Loopback with STW_ASSISTANT_AUTOSTART=false never spawns
+		delete process.env.STW_ASSISTANT_URL;
+		process.env.STW_ASSISTANT_AUTOSTART = "false";
+		await assert.rejects(
+			ensureAssistantRunning({ fetchImpl: downFetch, spawnImpl: () => { spawnCalls++; } }),
+			/STW_ASSISTANT_AUTOSTART is disabled/
+		);
+		assert.equal(spawnCalls, 0);
+
+		// 401 token mismatch fails fast without spawning
+		process.env.STW_ASSISTANT_AUTOSTART = "true";
+		await assert.rejects(
+			ensureAssistantRunning({
+				fetchImpl: async () => new Response("Unauthorized", { status: 401 }),
+				spawnImpl: () => { spawnCalls++; }
+			}),
+			/token mismatch/i
+		);
+		assert.equal(spawnCalls, 0);
+
+		// Single-flight auto-launch passes allowlisted env only (no MAIL_PASSWORD) and deduplicates concurrent callers
+		let running = false;
+		let capturedEnv = null;
+		const fakeSpawn = (_cmd, _args, options) => {
+			spawnCalls++;
+			capturedEnv = options.env;
+			const listeners = {};
+			const child = {
+				pid: 42424,
+				exitCode: null,
+				killed: false,
+				stderr: { on() {} },
+				on(ev, fn) { listeners[ev] = fn; },
+				once(ev, fn) { listeners[ev] = fn; },
+				kill() {
+					child.killed = true;
+					child.exitCode = 0;
+					running = false;
+					listeners.exit?.(0, null);
+				}
+			};
+			setTimeout(() => { running = true; }, 20);
+			return child;
+		};
+		const toggleFetch = async (url) => {
+			if (String(url).endsWith("/health") && running) {
+				return new Response(JSON.stringify({ ok: true, provider: "gemini", model: "gemini-4-hydrogen" }), { status: 200 });
+			}
+			throw new Error("ECONNREFUSED");
+		};
+		const [h1, h2] = await Promise.all([
+			ensureAssistantRunning({ fetchImpl: toggleFetch, spawnImpl: fakeSpawn }),
+			ensureAssistantRunning({ fetchImpl: toggleFetch, spawnImpl: fakeSpawn })
+		]);
+		assert.equal(spawnCalls, 1);
+		assert.equal(h1.running, true);
+		assert.equal(h2.running, true);
+		assert.equal(capturedEnv.STW_ASSISTANT_TOKEN, "a".repeat(64));
+		assert.equal(capturedEnv.GEMINI_API_KEY, "super-secret-gemini-key");
+		assert.equal(capturedEnv.MAIL_PASSWORD, undefined);
+
+		// /wbol/assistant/admin enforces root role and never leaks raw secrets
+		const devSession = { roles: ["developer"] };
+		const rootSession = { roles: ["root"] };
+		const denied = await handleAssistantApi(new Request("http://localhost/wbol/assistant/admin"), devSession, { fetchImpl: toggleFetch });
+		assert.equal(denied.status, 403);
+
+		const getRes = await handleAssistantApi(new Request("http://localhost/wbol/assistant/admin"), rootSession, { fetchImpl: toggleFetch });
+		assert.equal(getRes.status, 200);
+		const adminText = await getRes.text();
+		assert.doesNotMatch(adminText, /super-secret-gemini-key/);
+		assert.doesNotMatch(adminText, new RegExp("a".repeat(64)));
+		const adminData = JSON.parse(adminText);
+		assert.equal(adminData.running, true);
+		assert.equal(adminData.managed, true);
+		assert.equal(adminData.config.hasApiKey, true);
+		assert.equal(adminData.config.hasToken, true);
+
+		// PATCH hot-applies config to process.env, persists, and restarts managed assistant
+		const patchRes = await handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/admin", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ ALLOW_AI: "true", STW_ASSISTANT_MODEL: "gemini-4-neon", GEMINI_API_KEY: "" })
+			}),
+			rootSession,
+			{ fetchImpl: toggleFetch, spawnImpl: fakeSpawn }
+		);
+		assert.equal(patchRes.status, 200);
+		assert.equal(process.env.ALLOW_AI, "true");
+		assert.equal(process.env.STW_ASSISTANT_MODEL, "gemini-4-neon");
+		// Blank GEMINI_API_KEY kept existing stored key
+		assert.equal(process.env.GEMINI_API_KEY, "super-secret-gemini-key");
+
+		// POST stop stops the managed child cleanly
+		const stopRes = await handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/admin", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ action: "stop" })
+			}),
+			rootSession,
+			{ fetchImpl: toggleFetch }
+		);
+		assert.equal(stopRes.status, 200);
+		const stopped = await stopRes.json();
+		assert.equal(stopped.running, false);
+
+		// stwCommon.wbol AI Assistant Control Panel is present, root-only, and renders cleanly
+		const portal = STWPortal.instance;
+		await portal.readyWebbaselets();
+		const panel = portal.find(new STWSession("ai-panel-lookup", {}, portal), "c1FZgoPu6iNiYDD3wvf8OOX");
+		assert.ok(panel);
+		for (const [role, expected] of [["root", true], ["developer", false], ["administrator", false], ["guest", false]]) {
+			const s = new STWSession(`ai-panel-${role}`, {}, portal);
+			s.roles = [role];
+			assert.equal(Boolean(panel.isVisible(s) & 1), expected, `panel visibility for ${role}`);
+		}
+		const rootRenderSession = new STWSession("ai-panel-render", {}, portal);
+		rootRenderSession.roles = ["root"];
+		const panelRes = await panel.serve(new Request("http://localhost/stwc/admin/configuration"), rootRenderSession);
+		assert.equal(panelRes.status, 200);
+		const panelPayload = await panelRes.json();
+		assert.match(panelPayload.body, /data-stw-ai-status/);
+		assert.match(panelPayload.body, /name="STW_ASSISTANT_PROVIDER"/);
+		assert.match(panelPayload.body, /name="GEMINI_API_KEY"/);
+	} finally {
+		await stopManagedAssistant();
+		STWSecurity.readConfiguration = origReadCfg;
+		STWSecurity.updateConfiguration = origUpdateCfg;
+		for (const key of envKeys) {
+			if (oldEnv[key] === undefined) delete process.env[key];
+			else process.env[key] = oldEnv[key];
+		}
+	}
+});
+
 test("assistant compacts large multi-connector schemas and webbase payloads within byte budget", () => {
 	const makeCols = (count) => Array.from({ length: count }, (_, i) => ({
 		name: `column_name_${i}`,
@@ -2891,35 +3109,42 @@ test("cookie helpers parse and set session cookies", () => {
 });
 
 test("session preserves identity WBPL placeholders when request placeholders are reset", () => {
-	const session = new STWSession("session", {}, null);
-	assert.deepEqual(Object.fromEntries(session.placeholders), {
-		"@@stwlanguage": "en",
-		"@@stwdefaultlanguage": "en",
-		"@@stwlogin": "guest",
-		"@@stwloginname": "Guest",
-		"@@stwloginid": "-3",
-		"@@stwallow_ai": "false"
-	});
+	const previousAllowAi = process.env.ALLOW_AI;
+	process.env.ALLOW_AI = "false";
+	try {
+		const session = new STWSession("session", {}, null);
+		assert.deepEqual(Object.fromEntries(session.placeholders), {
+			"@@stwlanguage": "en",
+			"@@stwdefaultlanguage": "en",
+			"@@stwlogin": "guest",
+			"@@stwloginname": "Guest",
+			"@@stwloginid": "-3",
+			"@@stwallow_ai": "false"
+		});
 
-	session.user = "alice";
-	session.name = "Alice";
-	session.loginId = "123";
-	session.setLanguage("it");
-	assert.equal(session.placeholders.get("@@stwlanguage"), "it");
-	assert.equal("lang" in session, false);
-	session.setPlaceholders(new Request("http://localhost/?page=home", { headers: { stwlanguage: "fr" } }));
+		session.user = "alice";
+		session.name = "Alice";
+		session.loginId = "123";
+		session.setLanguage("it");
+		assert.equal(session.placeholders.get("@@stwlanguage"), "it");
+		assert.equal("lang" in session, false);
+		session.setPlaceholders(new Request("http://localhost/?page=home", { headers: { stwlanguage: "fr" } }));
 
-	assert.equal(session.placeholders.get("@page"), "home");
-	assert.equal(session.placeholders.get("@@stwlanguage"), "it");
-	assert.equal(session.placeholders.get("@@stwdefaultlanguage"), "en");
-	assert.equal(session.placeholders.get("@@stwallow_ai"), "false");
-	assert.deepEqual(Object.fromEntries(
-		["@@stwlogin", "@@stwloginname", "@@stwloginid"].map((key) => [key, session.placeholders.get(key)])
-	), {
-		"@@stwlogin": "alice",
-		"@@stwloginname": "Alice",
-		"@@stwloginid": "123"
-	});
+		assert.equal(session.placeholders.get("@page"), "home");
+		assert.equal(session.placeholders.get("@@stwlanguage"), "it");
+		assert.equal(session.placeholders.get("@@stwdefaultlanguage"), "en");
+		assert.equal(session.placeholders.get("@@stwallow_ai"), "false");
+		assert.deepEqual(Object.fromEntries(
+			["@@stwlogin", "@@stwloginname", "@@stwloginid"].map((key) => [key, session.placeholders.get(key)])
+		), {
+			"@@stwlogin": "alice",
+			"@@stwloginname": "Alice",
+			"@@stwloginid": "123"
+		});
+	} finally {
+		if (previousAllowAi === undefined) delete process.env.ALLOW_AI;
+		else process.env.ALLOW_AI = previousAllowAi;
+	}
 });
 
 test("@@stwallow_ai placeholder reflects ALLOW_AI environment setting", () => {
@@ -3003,43 +3228,263 @@ test("content record placeholders use lowercase names", async () => {
 	assert.match(rendered, />Ada<\/article>/);
 });
 
-test("table sort placeholder names preserve case-sensitive content identities", async () => {
-	const cookies = [];
-	for (const id of ["table-A", "table-a"]) {
-		const table = new STWTable({ uuid: id, subtype: "Table" });
-		let order;
-		table.getLayout = () => ({
-			render: async (_fields, placeholders) => {
-				order = placeholders.get("@stworderby");
-				return { settings: new Map(), HTML: "" };
+test("table column ordering marks active icon and reloads only the table content over WebSocket", async () => {
+	const table = new STWTable({
+		uuid: "cTableOrder00000000001",
+		subtype: "Table",
+		layout: { en: "l('Name;1')fl('LastName;')fl('Plain')f" }
+	});
+	const records = {
+		fields: ["Name", "LastName", "Plain"],
+		rows: [{ Name: "Ada", LastName: "Lovelace", Plain: "1" }]
+	};
+
+	const initialSession = new STWSession("session-order-1", {}, null);
+	initialSession.setPlaceholders(new Request("http://localhost/customers?txt=Ada"));
+	const initialHtml = await table.render(
+		new Request("http://localhost/customers?txt=Ada"),
+		initialSession,
+		records
+	);
+	assert.match(initialHtml, /<th[^>]*>Name<span class="stwOrderBy" data-orderby="1"><i class="fa-light fa-fw fa-angle-up"><\/i><i class="fa-light fa-fw fa-angle-down"><\/i><\/span><\/th>/);
+	assert.match(initialHtml, /<th[^>]*>LastName<span class="stwOrderBy" data-orderby="LastName"><i class="fa-light fa-fw fa-angle-up"><\/i><i class="fa-light fa-fw fa-angle-down"><\/i><\/span><\/th>/);
+	assert.match(initialHtml, /<th[^>]*>Plain<\/th>/);
+	assert.match(initialHtml, /<table data-stw-search="\?txt=Ada">/);
+	assert.doesNotMatch(initialHtml, /document\.cookie/);
+
+	const makeIcon = (dir, orderby, initiallyActive = false) => {
+		const classes = new Set(["fa-light", "fa-fw", `fa-angle-${dir}`, ...(initiallyActive ? ["stwOrdered"] : [])]);
+		const icon = {
+			classList: {
+				contains: name => classes.has(name),
+				add: name => classes.add(name),
+				remove: name => classes.delete(name)
+			},
+			closest: selector => {
+				if (selector.includes("i.fa-angle-up")) return icon;
+				if (selector === ".stwOrderBy") return { dataset: { orderby } };
+				return null;
 			}
-		});
-		const records = { fields: ["Name"], rows: [{ Name: "Ada" }] };
-		const html = await table.render(null, { placeholders: new Map() }, records);
-		let sort;
+		};
+		return icon;
+	};
+
+	const runClick = (html, icon, locationSearch = "") => {
+		let onClick;
+		const sent = [];
+		const tableDataset = {};
+		const searchMatch = /<table[^>]*data-stw-search="([^"]*)"/.exec(html);
+		if (searchMatch) tableDataset.stwSearch = searchMatch[1].replaceAll("&amp;", "&");
+		const resourceMatch = /<table[^>]*data-stw-resource="([^"]*)"/.exec(html);
+		if (resourceMatch) tableDataset.stwResource = resourceMatch[1];
 		const element = {
-			addEventListener() {},
-			querySelector: () => ({ closest: () => ({ addEventListener: (_event, handler) => { sort = handler; } }) })
+			addEventListener(eventName, handler) {
+				if (eventName === "click") onClick = handler;
+			},
+			querySelector: selector => (selector === "table" ? { dataset: tableDataset } : null),
+			querySelectorAll: () => [icon]
 		};
 		const document = { getElementById: () => element, cookie: "" };
 		const script = /<script[^>]*>([\s\S]*?)<\/script>/.exec(html)[1];
-		const context = { self: { document }, document, TextEncoder };
+		const context = {
+			self: { document, location: { search: locationSearch } },
+			document,
+			URLSearchParams,
+			stwWS: { readyState: 1, send: payload => sent.push(JSON.parse(payload)) }
+		};
 		runInNewContext(script, context);
-		context.fnSTWTable(id);
-		sort({
-			target: {
-				classList: { contains: name => name === "fa-angle-down", add() {} },
-				closest: () => ({ dataset: { orderby: "Name" } })
+		context.fnSTWTable(table.uuid);
+		onClick({ target: icon });
+		assert.equal(document.cookie, "");
+		return sent;
+	};
+
+	// Click angle-up on Name (data-orderby="1"): preserves ?txt=Ada and adds orderby=1 asc
+	const upIcon = makeIcon("up", "1");
+	const upMessages = runClick(initialHtml, upIcon);
+	assert.deepEqual(upMessages, [{
+		method: "PATCH",
+		resource: table.uuid,
+		options: { placeholder: table.uuid },
+		search: "?txt=Ada&orderby=1+asc"
+	}]);
+	assert.equal(upIcon.classList.contains("stwOrdered"), true);
+
+	// Re-render with ?txt=Ada&orderby=1+asc marks angle-up as stwOrdered
+	const ascRequest = new Request(`http://localhost/${table.uuid}${upMessages[0].search}`);
+	const ascSession = new STWSession("session-order-2", {}, null);
+	ascSession.setPlaceholders(ascRequest);
+	const ascHtml = await table.render(ascRequest, ascSession, records);
+	assert.match(ascHtml, /data-orderby="1"><i class="fa-light fa-fw fa-angle-up stwOrdered"><\/i><i class="fa-light fa-fw fa-angle-down"><\/i>/);
+
+	// Click angle-down on Name: switches to orderby=1 desc
+	const downIcon = makeIcon("down", "1");
+	const downMessages = runClick(ascHtml, downIcon);
+	assert.deepEqual(downMessages, [{
+		method: "PATCH",
+		resource: table.uuid,
+		options: { placeholder: table.uuid },
+		search: "?txt=Ada&orderby=1+desc"
+	}]);
+
+	// Re-render with ?txt=Ada&orderby=1+desc marks angle-down as stwOrdered
+	const descRequest = new Request(`http://localhost/${table.uuid}${downMessages[0].search}`);
+	const descSession = new STWSession("session-order-3", {}, null);
+	descSession.setPlaceholders(descRequest);
+	const descHtml = await table.render(descRequest, descSession, records);
+	assert.match(descHtml, /data-orderby="1"><i class="fa-light fa-fw fa-angle-up"><\/i><i class="fa-light fa-fw fa-angle-down stwOrdered"><\/i>/);
+
+	// Click already-active angle-down: toggles off orderby while preserving ?txt=Ada
+	const activeDownIcon = makeIcon("down", "1", true);
+	const clearedMessages = runClick(descHtml, activeDownIcon);
+	assert.deepEqual(clearedMessages, [{
+		method: "PATCH",
+		resource: table.uuid,
+		options: { placeholder: table.uuid },
+		search: "?txt=Ada"
+	}]);
+	assert.equal(activeDownIcon.classList.contains("stwOrdered"), false);
+
+	// Shortcut-mounted table reloads via shortcut uuid while replacing table placeholder
+	const shortcutHtml = await table.render(
+		new Request("http://localhost/customers"),
+		initialSession,
+		records,
+		null,
+		{ uuid: "cShortcutOrder00000001" }
+	);
+	const shortcutMessages = runClick(shortcutHtml, makeIcon("up", "LastName"));
+	assert.deepEqual(shortcutMessages, [{
+		method: "PATCH",
+		resource: "cShortcutOrder00000001",
+		options: { placeholder: table.uuid },
+		search: "?orderby=LastName+asc"
+	}]);
+});
+
+test("table search and filter buttons reload only the table content over WebSocket", async () => {
+	const table = new STWTable({
+		uuid: "cTableSearch0000000001",
+		subtype: "Table",
+		layout: { en: "l('Name;1')e l('City')e b(';stwsearch') b(';stwfilter')" }
+	});
+	const records = {
+		fields: ["Name", "City"],
+		rows: [{ Name: "Ada", City: "London" }]
+	};
+
+	const session = new STWSession("session-table-search", {}, null);
+	const request = new Request("http://localhost/customers?orderby=1+asc&City=Paris");
+	session.setPlaceholders(request);
+	const html = await table.render(request, session, records);
+
+	const runSubmit = (renderedHtml, { action, entries, params = "[]", wsReady = 1 }) => {
+		let onSubmit;
+		const sent = [];
+		const tableDataset = {};
+		const searchMatch = /<table[^>]*data-stw-search="([^"]*)"/.exec(renderedHtml);
+		if (searchMatch) tableDataset.stwSearch = searchMatch[1].replaceAll("&amp;", "&");
+		const resourceMatch = /<table[^>]*data-stw-resource="([^"]*)"/.exec(renderedHtml);
+		if (resourceMatch) tableDataset.stwResource = resourceMatch[1];
+		const searchForm = {
+			addEventListener(eventName, handler) {
+				if (eventName === "submit") onSubmit = handler;
+			}
+		};
+		const element = {
+			addEventListener() {},
+			querySelector(selector) {
+				if (selector === "table") return { dataset: tableDataset };
+				if (selector === 'form[id^="stwFS"]') return searchForm;
+				return null;
 			},
-			currentTarget: { querySelectorAll: () => [] }
+			querySelectorAll: () => []
+		};
+		const document = { getElementById: () => element };
+		const script = /<script[^>]*>([\s\S]*?)<\/script>/.exec(renderedHtml)[1];
+		class MockFormData {
+			constructor(form, submitter) {
+				this.form = form;
+				this.submitter = submitter;
+			}
+			entries() { return entries[Symbol.iterator](); }
+		}
+		const context = {
+			self: { document, location: { search: "" } },
+			document,
+			FormData: MockFormData,
+			URLSearchParams,
+			stwWS: { readyState: wsReady, send: payload => sent.push(JSON.parse(payload)) }
+		};
+		runInNewContext(script, context);
+		context.fnSTWTable(table.uuid);
+		let prevented = false;
+		let stopped = false;
+		onSubmit({
+			submitter: { value: action, dataset: { stwParams: params } },
+			preventDefault() { prevented = true; },
+			stopPropagation() { stopped = true; }
 		});
-		cookies.push(document.cookie.split(";")[0]);
-		const session = new STWSession(`session-${id}`, {}, null);
-		session.setPlaceholders(new Request("http://localhost/", { headers: { cookie: cookies.at(-1) } }));
-		await table.render(null, session, records);
-		assert.equal(order, "Name desc");
-	}
-	assert.notEqual(cookies[0], cookies[1]);
+		return { sent, prevented, stopped };
+	};
+
+	// stwsearch replaces existing query params with non-empty submitted fields
+	const searchResult = runSubmit(html, {
+		action: "stwsearch",
+		entries: [["stwOrigin", table.uuid], ["Name", "Ada"], ["City", "   "]]
+	});
+	assert.equal(searchResult.prevented, true);
+	assert.equal(searchResult.stopped, true);
+	assert.deepEqual(searchResult.sent, [{
+		method: "PATCH",
+		resource: table.uuid,
+		options: { placeholder: table.uuid },
+		search: "?Name=Ada"
+	}]);
+
+	// stwfilter merges into current table search, preserves orderby, and deletes blank fields
+	const filterResult = runSubmit(html, {
+		action: "stwfilter",
+		entries: [["stwOrigin", table.uuid], ["Name", "Ada"], ["City", ""]],
+		params: JSON.stringify([["active", "1"]])
+	});
+	assert.equal(filterResult.prevented, true);
+	assert.equal(filterResult.stopped, true);
+	assert.deepEqual(filterResult.sent, [{
+		method: "PATCH",
+		resource: table.uuid,
+		options: { placeholder: table.uuid },
+		search: "?orderby=1+asc&active=1&Name=Ada"
+	}]);
+
+	// Shortcut-mounted table reloads via shortcut uuid while replacing table placeholder
+	const shortcutHtml = await table.render(
+		request,
+		session,
+		records,
+		null,
+		{ uuid: "cShortcutSearch0000001" }
+	);
+	const shortcutResult = runSubmit(shortcutHtml, {
+		action: "stwfilter",
+		entries: [["Name", "Grace"]]
+	});
+	assert.deepEqual(shortcutResult.sent, [{
+		method: "PATCH",
+		resource: "cShortcutSearch0000001",
+		options: { placeholder: table.uuid },
+		search: "?orderby=1+asc&City=Paris&Name=Grace"
+	}]);
+
+	// Without an open WebSocket, submission falls through to the standard handler
+	const offlineResult = runSubmit(html, {
+		action: "stwsearch",
+		entries: [["Name", "Ada"]],
+		wsReady: 3
+	});
+	assert.equal(offlineResult.prevented, false);
+	assert.equal(offlineResult.stopped, false);
+	assert.deepEqual(offlineResult.sent, []);
 });
 
 test("SQL action placeholders bind using lowercase names", async () => {
@@ -3121,6 +3566,77 @@ test("missing language layouts use the default language placeholder", async () =
 		layout: { en: "l('Default')" }
 	});
 	assert.equal(table.getLayout(session).wbll, "l('Default')");
+});
+
+test("empty non-default language layouts fall back to the default language while empty default layouts use content defaults", async () => {
+	const portal = { langs: ["en", "it", "fr"] };
+	const session = new STWSession("empty-layout-fallback", {}, portal);
+
+	// Non-default language with empty or whitespace-only WBLL falls back to default language (en)
+	session.setLanguage("it");
+	const table = new STWTable({
+		uuid: "empty-layout-table-1",
+		subtype: "Table",
+		layout: { en: "l('Name')f", it: "", fr: "   \n\t " }
+	});
+	assert.equal(table.getLayout(session, "lf").wbll, "l('Name')f");
+	session.setLanguage("fr");
+	assert.equal(table.getLayout(session, "lf").wbll, "l('Name')f");
+
+	// Settings-only non-default layout is non-empty and combines with content defaultLayout
+	const settingsOnly = new STWTable({
+		uuid: "empty-layout-table-settings",
+		subtype: "Table",
+		layout: { en: "l('Name')f", it: "\\s('caption=\"Clienti\"')" }
+	});
+	session.setLanguage("it");
+	assert.equal(settingsOnly.getLayout(session, "lf").wbll, "\\s('caption=\"Clienti\"')lf");
+
+	// Empty default language stays empty (uses content defaultLayout) instead of falling through to another locale
+	const defaultEmpty = new STWTable({
+		uuid: "empty-layout-table-default-empty",
+		subtype: "Table",
+		layout: { en: "", it: "l('Nome')f", fr: "" }
+	});
+	session.setLanguage("en");
+	assert.equal(defaultEmpty.getLayout(session, "lf").wbll, "lf");
+	session.setLanguage("fr");
+	assert.equal(defaultEmpty.getLayout(session, "lf").wbll, "lf");
+	session.setLanguage("it");
+	assert.equal(defaultEmpty.getLayout(session, "lf").wbll, "l('Nome')f");
+
+	// Clearing a non-default layout via update() deletes the locale entry and falls back to default;
+	// clearing the default layout keeps the empty entry so content defaults apply.
+	const editable = new STWTable({
+		uuid: "empty-layout-table-update",
+		subtype: "Table",
+		layout: { en: "l('Name')f", it: "l('Nome')f" }
+	});
+	session.setLanguage("it");
+	editable.update(session, { layout: "" });
+	assert.equal(editable.layout.has("it"), false);
+	assert.equal(editable.getLayout(session, "lf").wbll, "l('Name')f");
+
+	editable.update(session, { layout: "l('Nome')f" });
+	session.setLanguage("en");
+	editable.update(session, { layout: "" });
+	assert.equal(editable.layout.has("en"), true);
+	assert.equal(editable.getLayout(session, "lf").wbll, "lf");
+
+	// String-based Text content follows the same rule for empty non-default vs empty default layouts
+	const text = new STWText({
+		uuid: "empty-layout-text",
+		subtype: "Text",
+		layout: { en: "<p>English</p>", it: "" }
+	});
+	session.setLanguage("it");
+	assert.match(await text.render(null, session), /<p>English<\/p>/);
+	session.setLanguage("en");
+	text.update(session, { layout: "" });
+	session.setLanguage("it");
+	text.update(session, { layout: "<p>Italiano</p>" });
+	session.setLanguage("en");
+	assert.equal(await text.render(null, session), "");
 });
 
 test("localized WBOL properties prefer the session, default, then first available language", async () => {
@@ -4254,6 +4770,56 @@ test("table search and filter add two thead rows with only editable fields and s
 	assert.doesNotMatch(tbodyHTML, /value="stwsearch"/);
 });
 
+test("table search/filter fields initialize from @fieldname querystring and cookie placeholders", async () => {
+	const session = new STWSession("session-table-search-init", {}, null);
+	const request = new Request("http://localhost/customers?customerName=Grace&role=User&tags=a,b&count=0", {
+		headers: { cookie: "notes=FromCookie; status=open" }
+	});
+	session.setPlaceholders(request);
+	const placeholders = new Map(session.placeholders);
+	placeholders.set("@@id", "1");
+	placeholders.set("@@customername", "RowValue");
+	placeholders.set("@@role", "Admin");
+	placeholders.set("@@tags", "b");
+	placeholders.set("@@notes", "RowNotes");
+	placeholders.set("@@status", "closed");
+	placeholders.set("@@count", "99");
+
+	const fields = ["customerName", "role", "tags", "notes", "status", "count"];
+	const layout = new STWLayout([
+		"\\s('key=\"id\"')",
+		"l('Name')e('text;;DefaultName')",
+		"l('Role')d(';Admin;1;Admin;User')",
+		"l('Tags')c(';;2;a;Alpha;b;Beta')",
+		"l('Notes')m",
+		"l('Status')r(';;2;open;Open;closed;Closed')",
+		"l('Count')e('number;;10')",
+		"b('.;stwfilter')",
+		"b('/;stwinsert')"
+	].join(" "));
+
+	const theadResult = await layout.render(fields, placeholders, session, "thead", "tbl-init");
+	const rows = [...theadResult.HTML.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((match) => match[0]);
+	const filterCells = [...rows[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
+
+	// Leading empty key cell + 6 fields populated from @fieldname (querystring & cookies), ignoring @@row and args[2] defaults.
+	assert.equal(filterCells.length, 7);
+	assert.match(filterCells[1], /name="customerName"[^>]*value="Grace"/);
+	assert.match(filterCells[2], /<option value="User" selected>User<\/option>/);
+	assert.doesNotMatch(filterCells[2], /<option value="Admin" selected>/);
+	assert.match(filterCells[3], /<input type="hidden"[^>]*name="tags"[^>]*value="a,b"/);
+	assert.match(filterCells[3], /value="a" checked/);
+	assert.match(filterCells[3], /value="b" checked/);
+	assert.match(filterCells[4], /<textarea\b[^>]*name="notes"[^>]*>FromCookie<\/textarea>/);
+	assert.match(filterCells[5], /<input type="hidden"[^>]*name="status"[^>]*value="open"/);
+	assert.match(filterCells[5], /type="radio" value="open" checked/);
+	assert.match(filterCells[6], /name="count"[^>]*value="0"/);
+
+	// Insert row still uses args[2] defaults (not @fieldname).
+	assert.match(theadResult.insertRow, /name="customerName"[^>]*form="stwFEtbl-init"[^>]*value="DefaultName"/);
+	assert.match(theadResult.insertRow, /name="count"[^>]*form="stwFEtbl-init"[^>]*value="10"/);
+});
+
 test("table search/filter coexists cleanly with insert, update, delete, and preceding buttons", async () => {
 	const placeholders = new Map([
 		["@@id", "9"],
@@ -5095,13 +5661,13 @@ test("Studio search result records retain order and exclude inaccessible element
 	try {
 		const response = await call(encode([visible.uuid, hidden.uuid, area.uuid, "missing"]));
 		assert.deepEqual(await response.json(), [
-			{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text", icon: "align-left", pathname: "/newtext" },
-			{ name: "Zone", uuid: area.uuid, type: "Area", subtype: "Area", icon: "folder", pathname: "/newarea" }
+			{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text", icon: "align-left", pathname: "/nom" },
+			{ name: "Zone", uuid: area.uuid, type: "Area", subtype: "Area", icon: "folder", pathname: "/zone" }
 		]);
 		const records = await STWConnectors.query(session, "wbol",
 			`/search-results?ids=${encode([visible.uuid, hidden.uuid])}&locale=fr`, { throwOnError: true });
 		assert.deepEqual(records.fields, ["name", "uuid", "type", "subtype", "icon", "pathname"]);
-		assert.deepEqual(records.rows, [{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text", icon: "align-left", pathname: "/newtext" }]);
+		assert.deepEqual(records.rows, [{ name: "Nom", uuid: visible.uuid, type: "Content", subtype: "Text", icon: "align-left", pathname: "/nom" }]);
 		assert.equal((await call(encode([visible.uuid]), { roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]), portal })).status, 403);
 		assert.equal((await call("not-valid!")).status, 400);
 	} finally {
@@ -5716,6 +6282,94 @@ test("the reserved wbol slug is rejected when elements are created or updated", 
 	element.updateLocalizedField({}, "slug", { en: "news-item.v2" });
 	assert.equal(element.slug.get("en"), "news-item.v2");
 	assert.equal(validateChanges(content, "en", { slug: "news-item.v2" }).slug.get("en"), "news-item.v2");
+});
+
+test("undefined or empty slugs default to normalized element names except on portals", async () => {
+	const pageWithoutSlug = new STWPage({
+		uuid: "pSlugDefaultNone0000001",
+		name: { en: "My Page!", it: "La Mia Pagina" }
+	});
+	assert.equal(pageWithoutSlug.slug.get("en"), "mypage");
+	assert.equal(pageWithoutSlug.slug.get("it"), "lamiapagina");
+
+	const areaWithEmptySlug = new STWArea({
+		uuid: "aSlugDefaultEmpty000001",
+		name: { en: "Customer Zone", fr: "Espace Client" },
+		slug: { en: "", fr: undefined }
+	});
+	assert.equal(areaWithEmptySlug.slug.get("en"), "customerzone");
+	assert.equal(areaWithEmptySlug.slug.get("fr"), "espaceclient");
+
+	const contentEmptyMap = new STWContent({
+		uuid: "cSlugDefaultMap00000001",
+		subtype: "Text",
+		name: { en: "Hero Banner v2.1" },
+		slug: {}
+	});
+	assert.equal(contentEmptyMap.slug.get("en"), "herobannerv2.1");
+
+	const parsedPortal = new STWPortal(WBOL(`<?xml version="1.0" encoding="UTF-8"?>
+<webbase xmlns="https://spintheweb.org/wbol" uuid="wSlugDefaultPortal00001" langs="en it" mainpage="pSlugDefaultXml00000001" version="1.0">
+	<name><text xml:lang="en" slug="ignored">My Portal</text></name>
+	<children>
+		<page uuid="pSlugDefaultXml00000001">
+			<name>
+				<text xml:lang="en">Products &amp; Services</text>
+				<text xml:lang="it" slug="">Prodotti e Servizi</text>
+			</name>
+		</page>
+	</children>
+</webbase>`));
+	const parsedPage = parsedPortal.children[0];
+	try {
+		assert.equal(parsedPortal.slug.get("en"), "");
+		assert.equal(parsedPage.slug.get("en"), "productsservices");
+		assert.equal(parsedPage.slug.get("it"), "prodottieservizi");
+
+		const enSession = {
+			roles: ["developer"],
+			portal: parsedPortal,
+			placeholders: new Map([["@@stwlanguage", "en"], ["@@stwdefaultlanguage", "en"]])
+		};
+		parsedPage.update(enSession, { name: "About Us", slug: "" });
+		assert.equal(parsedPage.slug.get("en"), "aboutus");
+
+		parsedPage.updateLocalizedField(enSession, "slug", { en: "" });
+		assert.equal(parsedPage.slug.get("en"), "aboutus");
+
+		parsedPage.slug.set("en", "");
+		assert.equal(parsedPage.localize(enSession, "slug"), "aboutus");
+		parsedPage.slug.clear();
+		assert.equal(parsedPage.localize(enSession, "slug"), "aboutus");
+
+		parsedPage.visibility.set("developer", true);
+		const patchRes = await handleWbolApi(
+			new Request(`http://localhost/wbol/${parsedPage.uuid}`, {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ name: "Contact Us", slug: "" })
+			}),
+			enSession
+		);
+		assert.equal(patchRes.status, 200);
+		assert.equal((await patchRes.json()).slug, "contactus");
+		assert.equal(parsedPage.slug.get("en"), "contactus");
+
+		const reservedRes = await handleWbolApi(
+			new Request(`http://localhost/wbol/${parsedPage.uuid}`, {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ name: "WBOL", slug: "" })
+			}),
+			enSession
+		);
+		assert.equal(reservedRes.status, 400);
+		assert.equal(parsedPage.name.get("en"), "Contact Us");
+		assert.equal(parsedPage.slug.get("en"), "contactus");
+	} finally {
+		STWIndex.delete(parsedPortal.uuid);
+		STWIndex.delete(parsedPage.uuid);
+	}
 });
 
 test("WBOL element API requires the developer role", async () => {
@@ -6464,15 +7118,17 @@ test("breadcrumbs include panel controls by default and omit them in none mode",
 });
 
 test("breadcrumb controls toggle only their own portal panels, including in the Studio preview", async () => {
-	const source = await readFile("./public/scripts/client.js", "utf8");
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
 	const portalPanels = { leftPanel: { style: {} }, rightPanel: { style: {} } };
 	const studioPanels = { leftPanel: { style: {} }, rightPanel: { style: {} } };
 	const window = {
+		addEventListener() {},
 		location: { href: "http://localhost/quality" },
 		parent: { document: { getElementById: id => studioPanels[id] } }
 	};
 	const context = {
 		window, URL, console,
+		sessionStorage: { getItem: () => "x1" }, history: { replaceState() {} },
 		document: { addEventListener() {}, getElementById: id => portalPanels[id] }
 	};
 	runInNewContext(source, context);
@@ -6495,7 +7151,11 @@ test("breadcrumb controls toggle only their own portal panels, including in the 
 
 test("denied form submissions and role updates do not alert or report success", async () => {
 	const formSource = await readFile("./public/scripts/stwClient.js", "utf8");
-	const roleSource = await readFile("./public/scripts/client.js", "utf8");
+	const commonXml = await readFile("./webbaselets/stwCommon.wbol", "utf8");
+	const roleStart = commonXml.indexOf("window.stwUpdateManagedRoles = async function");
+	const roleEnd = commonXml.indexOf("')]]>", roleStart);
+	assert.ok(roleStart > 0 && roleEnd > roleStart, "stwCommon.wbol defines stwUpdateManagedRoles");
+	const roleSource = commonXml.slice(roleStart, roleEnd);
 	const listeners = {}, alerts = [], warnings = [];
 	let status = 403, navigations = 0;
 	const window = {
@@ -6520,14 +7180,14 @@ test("denied form submissions and role updates do not alert or report success", 
 	};
 	const button = { dataset: { user: "test" }, closest: () => ({ querySelector: () => ({ value: "user" }) }) };
 	await submit(event);
-	await context.stwUpdateManagedRoles(button);
+	await context.window.stwUpdateManagedRoles(button);
 	assert.deepEqual(alerts, []);
 	assert.equal(warnings.length, 2);
 	assert.equal(button.disabled, false);
 	assert.equal(navigations, 0);
 	status = 500;
 	await submit(event);
-	await context.stwUpdateManagedRoles(button);
+	await context.window.stwUpdateManagedRoles(button);
 	assert.deepEqual(alerts, ["Form failure", "Role failure"]);
 	assert.equal(button.disabled, false);
 	assert.equal(navigations, 0);
@@ -6813,6 +7473,88 @@ test("modeless Studio editors with the same content id open independently", asyn
 	assert.deepEqual(releaseErrors, ["Release denied"]);
 	assert.deepEqual(alerts, ["Could not open the Studio editor."]);
 	assert.equal(dialogs.length, 2);
+});
+
+test("stwMessage uses stwCommon Message modal over WebSocket and falls back to alert", async () => {
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
+	const sent = [], alerts = [];
+	let socket;
+	class FakeWebSocket {
+		static OPEN = 1;
+		static CONNECTING = 0;
+		readyState = 1;
+		constructor() { socket = this; }
+		send(payload) { sent.push(JSON.parse(payload)); }
+	}
+	const document = {
+		body: { querySelectorAll: () => [], insertAdjacentHTML() {} },
+		location: { pathname: "/home" },
+		addEventListener() {},
+		querySelectorAll: () => [],
+		querySelector: () => null,
+		getElementById: () => null
+	};
+	const window = {
+		addEventListener() {},
+		alert: message => alerts.push(message),
+		location: { protocol: "http:", host: "localhost", search: "" }
+	};
+	window.self = window.top = window;
+	const context = {
+		window, document, WebSocket: FakeWebSocket, URLSearchParams,
+		sessionStorage: { getItem: () => "xMsg1" },
+		console: { warn() {}, error() {} },
+		MutationObserver: class { observe() {} }
+	};
+	runInNewContext(source, context);
+
+	// Offline / before socket connects: falls back to window.alert
+	assert.equal(context.stwMessage("Offline error", "error"), false);
+	assert.deepEqual(alerts, ["Offline error"]);
+	assert.equal(sent.length, 0);
+
+	// Connected socket: dispatches PATCH to stwCommon Message widget
+	context.stwStartWebsocket();
+	assert.equal(context.stwMessage("Webbase saved.", "success"), true);
+	assert.deepEqual(sent[0], {
+		method: "PATCH",
+		resource: "c8HsLk3VqP0aWm2NyR6DfZ",
+		options: { placeholder: "" },
+		search: "?severity=success&message=Webbase+saved."
+	});
+	assert.equal(alerts.length, 1);
+
+	// Successful PUT clears pending fallback
+	await socket.onmessage({ data: JSON.stringify({ method: "PUT", id: "c8HsLk3VqP0aWm2NyR6DfZ", section: "modal", body: "<article></article>" }) });
+	assert.equal(alerts.length, 1);
+
+	// DELETE response for Message widget falls back to window.alert
+	assert.equal(context.stwMessage("Missing widget notice", "warning"), true);
+	await socket.onmessage({ data: JSON.stringify({ method: "DELETE", id: "c8HsLk3VqP0aWm2NyR6DfZ" }) });
+	assert.deepEqual(alerts, ["Offline error", "Missing widget notice"]);
+
+	// Server-side stwCommon Message widget renders for all standard roles and escapes quotes/HTML/newlines
+	const portal = STWPortal.instance;
+	await portal.readyWebbaselets();
+	const widget = portal.find(new STWSession("msg-lookup", {}, portal), "c8HsLk3VqP0aWm2NyR6DfZ");
+	assert.ok(widget);
+	for (const role of ["guest", "user", "administrator", "developer", "leaddeveloper", "seo", "root"]) {
+		const session = new STWSession(`msg-${role}`, {}, portal);
+		session.roles = [role];
+		assert.ok(widget.isVisible(session) & 1, `Message widget should be visible to ${role}`);
+	}
+	const renderSession = new STWSession("msg-render", {}, portal);
+	renderSession.roles = ["leaddeveloper"];
+	const unsafe = 'Bad "quote" & <script>alert(1)</script>\nLine 2';
+	const req = new Request(`http://localhost/stwc/widgets/message?severity=error&message=${encodeURIComponent(unsafe)}`);
+	renderSession.setPlaceholders(req);
+	const res = await widget.serve(req, renderSession);
+	assert.equal(res.status, 200);
+	const payload = await res.json();
+	assert.equal(payload.section, "modal");
+	assert.match(payload.body, /fa-circle-xmark/);
+	assert.match(payload.body, /Bad "quote" &amp; &lt;script&gt;alert\(1\)&lt;\/script&gt;\nLine 2/);
+	assert.doesNotMatch(payload.body, /<script>alert\(1\)<\/script>/);
 });
 
 test("Studio broadcasts lock transitions only to authorized connections", async () => {
@@ -7101,14 +7843,13 @@ test("project webbaselets save to their source files when not deployed", async (
 	}
 });
 
-test("linked webbaselets preserve unavailable links and save edited HTTPS sources locally", async () => {	const directory = await mkdtemp(join(tmpdir(), "stw-linked-remote-"));
+test("linked webbaselets preserve unavailable links, reject nested links, and save edited HTTPS sources locally", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-linked-remote-"));
 	const main = join(directory, "webbase.wbol");
 	const source = `<webbase uuid="w-link-remote" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
-<webbaselet uuid="a-missing" src="missing.wbol"/><webbaselet uuid="a-remote" src="https://example.invalid/module.wbol"/>
+<webbaselet uuid="a-missing" src="https://example.invalid/missing.wbol"/><webbaselet uuid="a-remote" src="https://example.invalid/module.wbol"/>
 </children></webbase>`;
-	const module = `<webbaselet uuid="a-remote" langs="en" version="1.0"><name><text xml:lang="en" slug="module">Remote</text></name>
-<children><webbaselet uuid="a-nested" src="/modules/nested.wbol"/></children></webbaselet>`;
-	const nested = `<webbaselet uuid="a-nested" langs="en" version="1.0"><name><text xml:lang="en" slug="nested">Nested</text></name></webbaselet>`;
+	const module = `<webbaselet uuid="a-remote" langs="en" version="1.0"><name><text xml:lang="en" slug="module">Remote</text></name></webbaselet>`;
 	await writeFile(main, source);
 	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL;
 	const previousFetch = globalThis.fetch, previousError = console.error;
@@ -7118,7 +7859,9 @@ test("linked webbaselets preserve unavailable links and save edited HTTPS source
 	globalThis.fetch = async url => {
 		url = String(url);
 		fetched.push(url);
-		return { ok: true, url, text: async () => url.endsWith("nested.wbol") ? nested : module };
+		return url.endsWith("missing.wbol")
+			? { ok: false, status: 404, body: { cancel: async () => {} } }
+			: { ok: true, url, headers: new Headers(), text: async () => module };
 	};
 	console.error = (...args) => errors.push(args.join(" "));
 	const definition = WBOL(source);
@@ -7127,23 +7870,19 @@ test("linked webbaselets preserve unavailable links and save edited HTTPS source
 		initializeWebbaseSave(portal, main, source);
 		await loadLinkedWebbaselets(portal, definition, main);
 		assert.equal(errors.length, 1);
-		assert.deepEqual(fetched, ["https://example.invalid/module.wbol", "https://example.invalid/modules/nested.wbol"]);
-		assert.equal(portal.children[0].children[0].uuid, "a-nested");
+		assert.deepEqual(fetched, ["https://example.invalid/missing.wbol", "https://example.invalid/module.wbol"]);
+		assert.equal(portal.children[0].uuid, "a-remote");
 		portal.children[0].name.set("en", "Edited remote");
-		portal.children[0].children[0].name.set("en", "Edited nested");
 		saveWebbase(portal);
 		assert.equal(WBOL(await readFile(join(directory, "a-remote.wbol"), "utf8")).name.en, "Edited remote");
-		assert.equal(WBOL(await readFile(join(directory, "a-nested.wbol"), "utf8")).name.en, "Edited nested");
-		assert.match(await readFile(main, "utf8"), /uuid="a-missing" src="missing.wbol"/);
-		assert.match(await readFile(join(directory, "a-remote.wbol"), "utf8"), /uuid="a-nested" src="\/modules\/nested.wbol"/);
-		for (const id of ["w-link-remote", "a-remote", "a-nested"]) STWIndex.delete(id);
+		assert.match(await readFile(main, "utf8"), /uuid="a-missing" src="https:\/\/example\.invalid\/missing\.wbol"/);
+		for (const id of ["w-link-remote", "a-remote"]) STWIndex.delete(id);
 		const reloadedDefinition = WBOL(await readFile(main, "utf8"));
 		const reloaded = new STWPortal(reloadedDefinition);
 		fetched.length = 0;
 		await loadLinkedWebbaselets(reloaded, reloadedDefinition, main);
-		assert.deepEqual(fetched, []);
+		assert.deepEqual(fetched, ["https://example.invalid/missing.wbol"]);
 		assert.equal(reloaded.children[0].name.get("en"), "Edited remote");
-		assert.equal(reloaded.children[0].children[0].name.get("en"), "Edited nested");
 	} finally {
 		globalThis.fetch = previousFetch;
 		console.error = previousError;
@@ -7151,7 +7890,7 @@ test("linked webbaselets preserve unavailable links and save edited HTTPS source
 		else process.env.WEBBASE = previousWebbase;
 		if (previousUrl === undefined) delete process.env.PORTAL_URL;
 		else process.env.PORTAL_URL = previousUrl;
-		for (const id of ["w-link-remote", "a-remote", "a-nested"]) STWIndex.delete(id);
+		for (const id of ["w-link-remote", "a-remote"]) STWIndex.delete(id);
 		await rm(directory, { recursive: true, force: true });
 	}
 });
@@ -7190,19 +7929,24 @@ test("linked webbaselet development requires persistent independent approval", a
 	const directory = await mkdtemp(join(tmpdir(), "stw-linked-approval-"));
 	const main = join(directory, "webbase.wbol");
 	const source = `<webbase uuid="w-approval" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
-<webbaselet uuid="a-approval" src="outer.wbol"/></children></webbase>`;
-	const outer = `<webbaselet uuid="a-approval" langs="en" version="1"><name><text xml:lang="en" slug="outer">Outer</text></name>
+<webbaselet uuid="a-approval" src="https://example.invalid/outer.wbol"/>
+<webbaselet uuid="a-second" src="https://example.invalid/second.wbol"/>
+</children></webbase>`;
+	const outer = `<webbaselet uuid="a-approval" langs="en" version="1.0"><name><text xml:lang="en" slug="outer">Outer</text></name>
 <visibility><role id="developer" visibility="true"/></visibility><children>
 <page uuid="p-approval"><name><text xml:lang="en" slug="page">Page</text></name></page>
 <page uuid="p-hidden"><name><text xml:lang="en" slug="hidden">Hidden</text></name><visibility><role id="developer" visibility="false"/></visibility></page>
-<webbaselet uuid="a-inner" src="inner.wbol"/></children></webbaselet>`;
-	const inner = `<webbaselet uuid="a-inner" langs="en" version="1"><name><text xml:lang="en" slug="inner">Inner</text></name></webbaselet>`;
+</children></webbaselet>`;
+	const second = `<webbaselet uuid="a-second" langs="en" version="1.0"><name><text xml:lang="en" slug="second">Second</text></name><visibility><role id="developer" visibility="true"/></visibility></webbaselet>`;
 	await writeFile(main, source);
 	await writeFile(join(directory, "outer.wbol"), outer);
-	await writeFile(join(directory, "inner.wbol"), inner);
-	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL;
+	await writeFile(join(directory, "second.wbol"), second);
+	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL, previousFetch = globalThis.fetch;
 	process.env.WEBBASE = main;
 	delete process.env.PORTAL_URL;
+	globalThis.fetch = async url => ({
+		ok: true, url: String(url), headers: new Headers(), text: async () => String(url).endsWith("second.wbol") ? second : outer
+	});
 	let portal = new STWPortal(WBOL(source));
 	const developer = new STWSession("approval-developer", {}, portal);
 	developer.user = "developer";
@@ -7213,12 +7957,12 @@ test("linked webbaselet development requires persistent independent approval", a
 	const call = (session, path, method = "GET", body) => handleWbolApi(new Request(`http://localhost/wbol/${path}`, {
 		method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {})
 	}), session);
-	const ids = ["w-approval", "a-approval", "p-approval", "p-hidden", "a-inner"];
+	const ids = ["w-approval", "a-approval", "p-approval", "p-hidden", "a-second"];
 	try {
 		await loadLinkedWebbaselets(portal, WBOL(source), main);
 		const tree = await (await call(developer, "")).json();
 		assert.equal(tree.children[0].readonly, true);
-		assert.deepEqual(tree.children[0].children.map(child => child.uuid), ["p-approval", "a-inner"]);
+		assert.deepEqual(tree.children[0].children.map(child => child.uuid), ["p-approval"]);
 		assert.equal((await call(developer, "a-approval/approve-development", "POST")).status, 403);
 		assert.equal((await handleWbolApi(new Request("http://localhost/wbol/a-approval/approve-development", {
 			method: "POST", headers: { "Content-Type": "application/json", Origin: "http://other.example" }
@@ -7231,29 +7975,30 @@ test("linked webbaselet development requires persistent independent approval", a
 		assert.equal((await call(developer, `p-approval/block?token=${block.token}`, "DELETE")).status, 204);
 		assert.equal((await call(lead, "a-approval/approve-development", "POST")).status, 204);
 		assert.equal((await call(developer, "p-approval", "PATCH", { name: "Changed" })).status, 200);
-		assert.equal((await call(developer, "a-inner", "PATCH", { name: "Denied" })).status, 403);
+		assert.equal((await call(developer, "a-second", "PATCH", { name: "Denied" })).status, 403);
 		assert.equal((await readFile(join(directory, "outer.wbol"), "utf8")), outer);
 		for (const id of ids) STWIndex.delete(id);
 		portal = new STWPortal(WBOL(source));
 		await loadLinkedWebbaselets(portal, WBOL(source), main);
 		assert.equal(isProtectedWebbaselet(STWIndex.get("p-approval")), false);
-		assert.equal(isProtectedWebbaselet(STWIndex.get("a-inner")), true);
+		assert.equal(isProtectedWebbaselet(STWIndex.get("a-second")), true);
 		lead.portal = portal;
-		assert.equal((await call(lead, "a-inner/approve-development", "POST")).status, 204);
-		assert.equal(isProtectedWebbaselet(STWIndex.get("a-inner")), false);
+		assert.equal((await call(lead, "a-second/approve-development", "POST")).status, 204);
+		assert.equal(isProtectedWebbaselet(STWIndex.get("a-second")), false);
 		const approvalsPath = `${main}.forks.json`;
 		const savedApprovals = await readFile(approvalsPath, "utf8");
 		await writeFile(approvalsPath, "{}");
 		assert.equal((await call(lead, "a-approval/approve-development", "POST")).status, 409);
 		assert.equal(await readFile(approvalsPath, "utf8"), "{}");
 		await writeFile(approvalsPath, savedApprovals);
-		await writeFile(join(directory, "other.wbol"), outer);
+		await rm(join(directory, "outer.wbol"));
 		for (const id of ids) STWIndex.delete(id);
 		const changedSource = source.replace("outer.wbol", "other.wbol");
 		portal = new STWPortal(WBOL(changedSource));
 		await loadLinkedWebbaselets(portal, WBOL(changedSource), main);
 		assert.equal(isProtectedWebbaselet(STWIndex.get("a-approval")), true);
 	} finally {
+		globalThis.fetch = previousFetch;
 		releaseSessionBlocks(developer);
 		releaseSessionBlocks(lead);
 		if (previousWebbase === undefined) delete process.env.WEBBASE;
@@ -7265,20 +8010,22 @@ test("linked webbaselet development requires persistent independent approval", a
 	}
 });
 
-test("links nested in project webbaselets retain independent editing and save state", async () => {
+test("linked webbaselets are rejected when nested inside areas or project webbaselets", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "stw-linked-project-"));
 	const main = join(directory, "webbase.wbol"), projectPath = join(directory, "project.wbol");
-	const source = `<webbase uuid="w-link-project" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children/></webbase>`;
+	const source = `<webbase uuid="w-link-project" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
+<area uuid="a-nested-host"><name><text xml:lang="en" slug="host">Host</text></name><children><webbaselet uuid="a-nested-area" src="https://example.invalid/nested-area.wbol"/></children></area>
+</children></webbase>`;
 	const projectSource = `<webbaselet uuid="a-project" langs="en" version="1.0"><name><text xml:lang="en" slug="project">Project</text></name>
-<children><webbaselet uuid="a-project-child" src="child.wbol"/></children></webbaselet>`;
-	const childSource = `<webbaselet uuid="a-project-child" langs="en" version="1.0"><name><text xml:lang="en" slug="child">Child</text></name></webbaselet>`;
+<children><webbaselet uuid="a-project-child" src="https://example.invalid/child.wbol"/></children></webbaselet>`;
 	await writeFile(main, source);
 	await writeFile(projectPath, projectSource);
-	await writeFile(join(directory, "child.wbol"), childSource);
-	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL, previousDeployed = process.env.DEPLOYED;
+	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL, previousDeployed = process.env.DEPLOYED, previousError = console.error;
+	const errors = [];
 	process.env.WEBBASE = main;
 	process.env.DEPLOYED = "true";
 	delete process.env.PORTAL_URL;
+	console.error = (...args) => errors.push(args.join(" "));
 	const definition = WBOL(source), portal = new STWPortal(definition);
 	const projectDefinition = WBOL(projectSource), project = new STWArea(projectDefinition);
 	project.parent = portal;
@@ -7289,41 +8036,36 @@ test("links nested in project webbaselets retain independent editing and save st
 	try {
 		initializeWebbaseSave(portal, main, source);
 		await loadLinkedWebbaselets(portal, definition, main, getWBOLExportSources(portal).external);
-		assert.equal(project.children[0].uuid, "a-project-child");
-		assert.equal(isProtectedWebbaselet(project), true);
-		assert.equal(isProtectedWebbaselet(project.children[0]), true);
-		approveLinkedWebbaselet(portal, linkedRoot(project.children[0]));
-		assert.equal(isProtectedWebbaselet(project.children[0]), false);
-		project.children[0].name.set("en", "Edited child");
-		assert.deepEqual(changedWebbaselets(portal), []);
-		saveWebbase(portal);
-		assert.equal(WBOL(await readFile(join(directory, "child.wbol"), "utf8")).name.en, "Edited child");
-		assert.equal(await readFile(projectPath, "utf8"), projectSource);
+		assert.equal(portal.children[0].children.length, 0);
+		assert.equal(project.children.length, 0);
+		assert.equal(errors.length, 1);
+		assert.match(errors[0], /portal root/i);
 	} finally {
+		console.error = previousError;
 		if (previousWebbase === undefined) delete process.env.WEBBASE;
 		else process.env.WEBBASE = previousWebbase;
 		if (previousUrl === undefined) delete process.env.PORTAL_URL;
 		else process.env.PORTAL_URL = previousUrl;
 		if (previousDeployed === undefined) delete process.env.DEPLOYED;
 		else process.env.DEPLOYED = previousDeployed;
-		for (const id of ["w-link-project", "a-project", "a-project-child"]) STWIndex.delete(id);
+		for (const id of ["w-link-project", "a-nested-host", "a-project"]) STWIndex.delete(id);
 		await rm(directory, { recursive: true, force: true });
 	}
 });
 
-test("linked source boundaries block content moves but allow moving and removing links", async () => {
+test("linked webbaselets enforce root-only placement and support root reordering and unlinking", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "stw-linked-moves-"));
-	const main = join(directory, "webbase.wbol"), linked = join(directory, "module.wbol");
+	const main = join(directory, "webbase.wbol");
 	const source = `<webbase uuid="w-link-moves" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
 <area uuid="a-destination"><name><text xml:lang="en" slug="destination">Destination</text></name><visibility><role id="developer" visibility="true"/></visibility></area>
-<webbaselet uuid="a-link-moves" src="module.wbol"/></children></webbase>`;
+<webbaselet uuid="a-link-moves" src="https://example.invalid/module.wbol"/></children></webbase>`;
 	const module = `<webbaselet uuid="a-link-moves" langs="en" version="1.0"><name><text xml:lang="en" slug="module">Module</text></name>
 <visibility><role id="developer" visibility="true"/></visibility><children><content uuid="c-link-moves" type="text"><name><text xml:lang="en" slug="content">Content</text></name></content></children></webbaselet>`;
 	await writeFile(main, source);
-	await writeFile(linked, module);
-	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL;
+	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL, previousFetch = globalThis.fetch;
 	process.env.WEBBASE = main;
 	delete process.env.PORTAL_URL;
+	globalThis.fetch = async url => ({ ok: true, url: String(url), headers: new Headers(), text: async () => module });
 	const definition = WBOL(source), portal = new STWPortal(definition);
 	const session = new STWSession("linked-moves", {}, portal);
 	session.roles = ["developer", "leaddeveloper"];
@@ -7336,15 +8078,18 @@ test("linked source boundaries block content moves but allow moving and removing
 		approveLinkedWebbaselet(portal, linkedRoot(STWIndex.get("a-link-moves")));
 		assert.equal((await call("c-link-moves/move", "POST", { parentId: "a-destination" })).status, 409);
 		assert.equal((await call("c-link-moves", "PATCH", { parentId: "a-destination" })).status, 409);
-		assert.equal((await call("a-link-moves/move", "POST", { parentId: "a-destination" })).status, 200);
+		assert.equal((await call("a-link-moves/move", "POST", { parentId: "a-destination" })).status, 409);
+		assert.equal((await call("a-link-moves", "PATCH", { parentId: "a-destination" })).status, 409);
+		assert.equal((await call("a-link-moves/move", "POST", { parentId: "w-link-moves", position: 0 })).status, 200);
+		assert.equal(portal.children[0].uuid, "a-link-moves");
 		saveWebbase(portal);
-		assert.match(await readFile(main, "utf8"), /<area uuid="a-destination"[\s\S]*<webbaselet uuid="a-link-moves" src="module\.wbol"/);
-		assert.equal(await readFile(linked, "utf8"), module);
+		assert.match(await readFile(main, "utf8"), /<webbaselet uuid="a-link-moves" src="https:\/\/example\.invalid\/module\.wbol"/);
 		assert.equal((await call("a-link-moves", "DELETE")).status, 204);
+		assert.equal(linkedEntries(portal).length, 0);
 		saveWebbase(portal);
 		assert.doesNotMatch(await readFile(main, "utf8"), /a-link-moves/);
-		assert.equal(await readFile(linked, "utf8"), module);
 	} finally {
+		globalThis.fetch = previousFetch;
 		if (previousWebbase === undefined) delete process.env.WEBBASE;
 		else process.env.WEBBASE = previousWebbase;
 		if (previousUrl === undefined) delete process.env.PORTAL_URL;
@@ -7354,60 +8099,146 @@ test("linked source boundaries block content moves but allow moving and removing
 	}
 });
 
-test("moving an HTTPS link preserves its local override beside its new containing file", async () => {
-	const directory = await mkdtemp(join(tmpdir(), "stw-linked-relocate-"));
-	const nestedDir = join(directory, "nested"), main = join(directory, "webbase.wbol");
-	await mkdir(nestedDir);
-	const source = `<webbase uuid="w-link-relocate" langs="en"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
-<webbaselet uuid="a-owner" src="nested/owner.wbol"/><webbaselet uuid="a-remote-move" src="https://example.invalid/module.wbol"/>
-<webbaselet uuid="a-file-move" src="local.wbol"/>
+test("leaddevelopers can link HTTPS webbaselets at portal root via POST /wbol/:portalUuid/link", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "stw-live-link-"));
+	const main = join(directory, "webbase.wbol");
+	const source = `<webbase uuid="wLiveLinkPortal00001" langs="en it" mainpage="pLiveLinkHome0000001"><name><text xml:lang="en" slug="portal">Portal</text></name><children>
+<area uuid="aLiveLinkArea0000001"><name><text xml:lang="en" slug="local">Local</text></name><visibility><role id="developer" visibility="true"/></visibility></area>
+<page uuid="pLiveLinkHome0000001"><name><text xml:lang="en" slug="home">Home</text></name></page>
 </children></webbase>`;
-	const owner = `<webbaselet uuid="a-owner" langs="en" version="1.0"><name><text xml:lang="en" slug="owner">Owner</text></name>
-<visibility><role id="developer" visibility="true"/></visibility></webbaselet>`;
-	const remote = `<webbaselet uuid="a-remote-move" langs="en" version="1.0"><name><text xml:lang="en" slug="remote">Edited</text></name>
-<visibility><role id="developer" visibility="true"/></visibility></webbaselet>`;
-	const local = `<webbaselet uuid="a-file-move" langs="en" version="1.0"><name><text xml:lang="en" slug="local">Local</text></name>
-<visibility><role id="developer" visibility="true"/></visibility></webbaselet>`;
+	const calSrc = "https://modules.example.org/Calibration.wbol";
+	const remoteModule = `<webbaselet xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="aLiveLinkCal00000001" langs="en" mainpage="pLiveLinkCalPage0001" version="1.0">
+<name><text xml:lang="en" slug="calibration">Calibration</text></name>
+<metadata><text xml:lang="en"><![CDATA[{"purpose":"Calibration module","database":{"connector":"calibration"}}]]></text></metadata>
+<visibility><role id="developer" visibility="true"/><role id="user" visibility="true"/></visibility>
+<children><page uuid="pLiveLinkCalPage0001" origin="aLiveLinkCal00000001"><name><text xml:lang="en" slug="instruments">Instruments</text></name></page></children>
+</webbaselet>`;
+	const nestedModule = `<webbaselet uuid="aLiveLinkNestedBad01" langs="en" version="1.0"><name><text xml:lang="en" slug="bad">Bad</text></name>
+<children><webbaselet uuid="aLiveLinkNestedSub01" src="https://modules.example.org/sub.wbol"/></children></webbaselet>`;
 	await writeFile(main, source);
-	await writeFile(join(nestedDir, "owner.wbol"), owner);
-	await writeFile(join(directory, "override.wbol"), remote);
-	await writeFile(join(directory, "local.wbol"), local);
-	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL;
+	const previousWebbase = process.env.WEBBASE, previousUrl = process.env.PORTAL_URL, previousFetch = globalThis.fetch;
 	process.env.WEBBASE = main;
 	delete process.env.PORTAL_URL;
+	globalThis.fetch = async url => {
+		url = String(url);
+		if (url.endsWith("nested.wbol")) return { ok: true, url, headers: new Headers(), text: async () => nestedModule };
+		if (url.endsWith("oversized.wbol")) return { ok: true, url, headers: new Headers({ "content-length": String(3 * 1024 * 1024) }), text: async () => "" };
+		return { ok: true, url, headers: new Headers(), text: async () => remoteModule };
+	};
 	const definition = WBOL(source), portal = new STWPortal(definition);
-	const session = new STWSession("linked-relocate", {}, portal);
-	session.roles = ["developer", "leaddeveloper"];
+	const lead = new STWSession("live-link-lead", {}, portal);
+	lead.roles = ["developer", "leaddeveloper"];
+	const dev = new STWSession("live-link-dev", {}, portal);
+	dev.roles = ["developer"];
+	const call = (session, path, body, extraHeaders = {}) => handleWbolApi(new Request(`http://localhost/wbol/${path}`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", ...extraHeaders },
+		body: JSON.stringify(body)
+	}), session);
+	const ids = ["wLiveLinkPortal00001", "aLiveLinkArea0000001", "pLiveLinkHome0000001", "aLiveLinkCal00000001", "pLiveLinkCalPage0001"];
 	try {
 		initializeWebbaseSave(portal, main, source);
 		await loadLinkedWebbaselets(portal, definition, main);
-		approveLinkedWebbaselet(portal, linkedRoot(STWIndex.get("a-owner")));
-		approveLinkedWebbaselet(portal, linkedRoot(STWIndex.get("a-remote-move")));
-		const response = await handleWbolApi(new Request("http://localhost/wbol/a-remote-move/move", {
-			method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parentId: "a-owner" })
-		}), session);
-		assert.equal(response.status, 200);
-		const localMove = await handleWbolApi(new Request("http://localhost/wbol/a-file-move/move", {
-			method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parentId: "a-remote-move" })
-		}), session);
-		assert.equal(localMove.status, 200);
+		assert.equal((await call(dev, "wLiveLinkPortal00001/link", { src: calSrc })).status, 403);
+		assert.equal((await call(lead, "wLiveLinkPortal00001/link", { src: calSrc }, { Origin: "http://evil.example" })).status, 403);
+		assert.equal((await call(lead, "aLiveLinkArea0000001/link", { src: calSrc })).status, 400);
+
+		for (const badSrc of [
+			"http://modules.example.org/Calibration.wbol",
+			"./Calibration.wbol",
+			"https://localhost/Calibration.wbol",
+			"https://127.0.0.1/Calibration.wbol",
+			"https://169.254.169.254/latest/meta-data",
+			"https://10.0.0.5/Calibration.wbol",
+			"https://[::1]/Calibration.wbol",
+			"https://modules.example.org/nested.wbol",
+			"https://modules.example.org/oversized.wbol"
+		]) {
+			const rejected = await call(lead, "wLiveLinkPortal00001/link", { src: badSrc });
+			assert.equal(rejected.status, 400, `Expected 400 for ${badSrc}`);
+		}
+
+		const created = await call(lead, "wLiveLinkPortal00001/link", { src: calSrc });
+		assert.equal(created.status, 201);
+		const payload = await created.json();
+		assert.equal(payload.uuid, "aLiveLinkCal00000001");
+		assert.equal(payload.connector, "calibration");
+		assert.equal(payload.src, calSrc);
+		assert.equal(isProtectedWebbaselet(STWIndex.get("aLiveLinkCal00000001")), true);
+		assert.equal(portal.resolve(lead, "/calibration/instruments").element.uuid, "pLiveLinkCalPage0001");
+
+		assert.equal((await call(lead, "wLiveLinkPortal00001/link", { src: calSrc })).status, 409);
+
 		saveWebbase(portal);
-		assert.equal(await readFile(join(directory, "override.wbol"), "utf8"), remote);
-		assert.equal(WBOL(await readFile(join(nestedDir, "override.wbol"), "utf8")).name.en, "Edited");
-		assert.match(await readFile(join(nestedDir, "owner.wbol"), "utf8"), /uuid="a-remote-move" src="https:\/\/example\.invalid\/module\.wbol"/);
-		assert.ok((await readFile(join(nestedDir, "override.wbol"), "utf8")).includes(`src="${pathToFileURL(join(directory, "local.wbol")).href}"`));
-		for (const id of ["w-link-relocate", "a-owner", "a-remote-move", "a-file-move"]) STWIndex.delete(id);
-		const reloadedDefinition = WBOL(await readFile(main, "utf8")), reloaded = new STWPortal(reloadedDefinition);
-		await loadLinkedWebbaselets(reloaded, reloadedDefinition, main);
-		assert.equal(reloaded.children[0].children[0].name.get("en"), "Edited");
-		assert.equal(reloaded.children[0].children[0].children[0].name.get("en"), "Local");
+		const savedMain = await readFile(main, "utf8");
+		assert.match(savedMain, /<webbaselet\b[^>]*\buuid="aLiveLinkCal00000001"[^>]*\bsrc="https:\/\/modules\.example\.org\/Calibration\.wbol"\/>/);
+		assert.equal(existsSync(join(directory, "aLiveLinkCal00000001.wbol")), false);
+
+		assert.equal((await handleWbolApi(new Request("http://localhost/wbol/aLiveLinkCal00000001", { method: "DELETE" }), lead)).status, 204);
+		assert.equal(STWIndex.get("aLiveLinkCal00000001"), undefined);
+		assert.equal((await call(lead, "wLiveLinkPortal00001/link", { src: calSrc })).status, 201);
 	} finally {
+		globalThis.fetch = previousFetch;
 		if (previousWebbase === undefined) delete process.env.WEBBASE;
 		else process.env.WEBBASE = previousWebbase;
 		if (previousUrl === undefined) delete process.env.PORTAL_URL;
 		else process.env.PORTAL_URL = previousUrl;
-		for (const id of ["w-link-relocate", "a-owner", "a-remote-move", "a-file-move"]) STWIndex.delete(id);
+		for (const id of ids) STWIndex.delete(id);
 		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("Studio tree shows shortcut overlay icons and offers link webbaselet WBOL modal form", async () => {
+	const studioText = await readFile(new URL("../webbaselets/stwStudio.wbol", import.meta.url), "utf8");
+	const studio = WBOL(studioText);
+	assert.doesNotMatch(studioText, /stwStudioLinkDialog/);
+	assert.match(studioText, /<option ref="#stw-tree-link">/);
+	assert.match(studioText, /_stwStudioSend\("\/stws\/edit\/webbaselet-link"\)/);
+	assert.match(studioText, /stwStudioShortcutIcon[\s\S]*fa-arrow-up-right stwStudioShortcutArrow/);
+
+	const findContent = (node, uuid) => node?.uuid === uuid ? node : (node?.children || []).map(c => findContent(c, uuid)).find(Boolean);
+	const modalContent = findContent(studio, "c6iNTo65Z8mDZrQOED3O4tf");
+	assert.ok(modalContent);
+	assert.equal(modalContent.subtype, "Form");
+	assert.equal(modalContent.section, "modal");
+	assert.equal(modalContent.slug.en, "webbaselet-link");
+	const formLayout = new STWLayout(modalContent.layout.en);
+	const rendered = await formLayout.render(["uuid", "footer"], new Map([
+		["@@uuid", "wLiveModalLink000001"],
+		["@@footer", "<button type='button'>Link</button>"],
+		["@@stwlanguage", "en"]
+	]), { sessionId: "studio-modal-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "localhost", tz: "UTC" }, "", modalContent.uuid);
+	assert.match(rendered.HTML, /name="src"/);
+	assert.match(rendered.HTML, /value="stwsubmit"/);
+
+	const previousFetch = globalThis.fetch;
+	globalThis.fetch = async url => ({
+		ok: true,
+		url: String(url),
+		headers: new Headers(),
+		text: async () => `<webbaselet xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="aLiveModalLink000001" langs="en" version="1.0"><name><text xml:lang="en" slug="remote-mod">Remote Mod</text></name><visibility><role id="developer" visibility="true"/></visibility></webbaselet>`
+	});
+	const portal = new STWPortal(WBOL(`<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="wLiveModalLink000001" langs="en" mainpage="pLiveModalHome000001"><name><text xml:lang="en" slug="portal">Portal</text></name><children><page uuid="pLiveModalHome000001"><name><text xml:lang="en" slug="home">Home</text></name></page></children></webbase>`));
+	try {
+		const session = new STWSession("studio-modal-session", {}, portal);
+		session.roles = ["developer", "leaddeveloper"];
+		const formData = new FormData();
+		formData.set("uuid", portal.uuid);
+		formData.set("src", "https://modules.example.org/RemoteMod.wbol");
+		const result = await new STWActionRouter().execute({
+			action: "stwsubmit",
+			args: ["wbol", "/@@uuid/link"],
+			formData,
+			session,
+			url: "http://localhost/stws"
+		});
+		assert.equal(result.ok, true);
+		assert.equal(portal.children[1].uuid, "aLiveModalLink000001");
+	} finally {
+		globalThis.fetch = previousFetch;
+		STWIndex.delete("wLiveModalLink000001");
+		STWIndex.delete("pLiveModalHome000001");
+		STWIndex.delete("aLiveModalLink000001");
 	}
 });
 
@@ -9577,13 +10408,17 @@ test("metadata validates CIA governance indices and policies, rolls them up in s
 		]);
 		const renderedEditable = (await metaLayout.render([], formPlaceholders, devSession)).HTML;
 		assert.match(renderedEditable, /name="metadata"/);
+		assert.match(renderedEditable, /data-stw-manifest-field="purpose"/);
+		assert.match(renderedEditable, /data-stw-manifest-field="privacy"/);
+		assert.match(renderedEditable, /data-stw-manifest-field="domain"/);
 		assert.match(renderedEditable, /data-stw-metadata-manifest/);
 		assert.match(renderedEditable, /_stwStudioMetadataInit\(\)/);
-		// Locked/readonly mode omits hidden input and flags data-stw-readonly="true".
+		// Locked/readonly mode disables metadata inputs, omits submit button, and flags data-stw-readonly="true".
 		const lockedPlaceholders = new Map(formPlaceholders);
 		lockedPlaceholders.set("@@metadatalocked", "true");
 		const renderedReadonly = (await metaLayout.render([], lockedPlaceholders, devSession)).HTML;
-		assert.doesNotMatch(renderedReadonly, /name="metadata"/);
+		assert.match(renderedReadonly, /name="metadata"[^>]*disabled/);
+		assert.doesNotMatch(renderedReadonly, /<button\b/);
 		assert.match(renderedReadonly, /data-stw-readonly="true"/);
 
 		// Execute _stwStudioMetadataInit in a lightweight DOM harness to verify manifest serialization.
@@ -9602,11 +10437,17 @@ test("metadata validates CIA governance indices and policies, rolls them up in s
 				disabled: false,
 				selected: false,
 				dataset: {},
+				attributes: new Map(),
 				children: [],
 				listeners: new Map(),
 				append(...nodes) { this.children.push(...nodes); },
 				addEventListener(ev, fn) { this.listeners.set(ev, fn); },
-				querySelector(sel) { return sel === 'input[name="metadata"]' ? hiddenInput : null; },
+				removeAttribute(k) { this.attributes.delete(k); },
+				querySelector(sel) {
+					if (sel === 'input[name="metadata"]') return hiddenInput;
+					const m = /^\[data-stw-manifest-field="([^"]+)"\]$/.exec(sel);
+					return m ? scalarEls[m[1]] ?? null : null;
+				},
 				closest(sel) { return sel === "form" ? formEl : null; },
 				set innerHTML(v) { if (v === "") this.children = []; }
 			};
@@ -9614,6 +10455,14 @@ test("metadata validates CIA governance indices and policies, rolls them up in s
 		};
 		const hiddenInput = makeEl("input");
 		const formEl = makeEl("form");
+		const scalarEls = {
+			purpose: makeEl("input"),
+			privacy: makeEl("select"),
+			security: makeEl("select"),
+			availability: makeEl("select"),
+			domain: makeEl("input"),
+			owner: makeEl("input")
+		};
 		const hostEl = makeEl("span");
 		hostEl.dataset = { stwReadonly: "false", stwMetadata: encodedInitial };
 		const ctx = {
@@ -9623,6 +10472,8 @@ test("metadata validates CIA governance indices and policies, rolls them up in s
 			}
 		};
 		runInNewContext(manifestScript + "\n_stwStudioMetadataInit();", ctx);
+		assert.equal(scalarEls.purpose.value, "Old purpose");
+		assert.equal(scalarEls.privacy.value, "2");
 		const synced = JSON.parse(hiddenInput.value);
 		assert.equal(synced.author, "alice");
 		assert.equal(synced.purpose, "Old purpose");
@@ -9635,9 +10486,8 @@ test("metadata validates CIA governance indices and policies, rolls them up in s
 		// Mutate project-defined key=value (privacy) and key=array (policies, tags) entries; no custom key adder exists.
 		const grid = hostEl.children[0];
 		assert.equal(hostEl.children.some((c) => c.className === "stwManifestAdder"), false);
-		const privacySelect = grid.children[1].children[1];
-		privacySelect.value = "4";
-		privacySelect.listeners.get("change")();
+		scalarEls.privacy.value = "4";
+		scalarEls.privacy.listeners.get("change")();
 		const policiesRow = grid.children.find((r) => r.children[0].textContent === "policies");
 		const addPolicyBtn = policiesRow.children[1].children.at(-1);
 		addPolicyBtn.listeners.get("click")({ preventDefault() {} });
@@ -9840,7 +10690,8 @@ test("Graph renders Markov process SVG with nodes, curved opposing edges, self-l
 	const disData = JSON.parse(Buffer.from(disHtml.match(/data-stw-graph="([^"]+)"/)[1], "base64").toString("utf8"));
 	assert.equal(disData.editable.update, false);
 	assert.equal(disData.editable.insert, false);
-	assert.doesNotMatch(disData.nodes[0].HTML, /<input\b|<button\b/);
+	assert.doesNotMatch(disData.nodes[0].HTML, /<button\b/);
+	assert.match(disData.nodes[0].HTML, /<input\b[^>]*disabled/);
 
 	// Auto-layout when coordinates are omitted and validation errors for invalid configs/descriptors.
 	const autoGraph = new STWGraph({ uuid: "graph-auto", subtype: "Graph", layout: { en: "\\s('field=\"spec\"')" } });
@@ -10222,6 +11073,27 @@ test("Area and Page shortcuts resolve mounted routes, inheritance, breadcrumbs, 
 		assert.match((await profileLink.render([], enSession.placeholders, enSession, "", ids.portalHeader)).HTML, /href="\/profile"/);
 		assert.match((await profileLink.render([], itSession.placeholders, itSession, "", ids.portalHeader)).HTML, /href="\/profilo"/);
 
+		// Canonical slug links in WBLL resolve identically via active mount, host shortcut, or explicit shortcut
+		const slugLayout = new STWLayout(`a('/stwc/tickets/detail?tab=1')t('Detail')a('/stwc/tickets/new')t('New')b('/stwc/tickets/list;stwinsert')t('Save')`);
+		const opsSlugRendered = await slugLayout.render([], opsSession.placeholders, opsSession, "", ids.ticketsListBody);
+		assert.match(opsSlugRendered.HTML, /href="\/ops-tickets\/detail\?tab=1"/);
+		assert.match(opsSlugRendered.HTML, /href="\/ops-tickets\/new"/);
+		assert.match(opsSlugRendered.HTML, /formaction="\/ops-tickets\/list"/);
+
+		const homeSlugRendered = await slugLayout.render([], enSession.placeholders, enSession, "", ids.portalHeader);
+		assert.match(homeSlugRendered.HTML, /href="\/support\/tickets\/detail\?tab=1"/);
+		assert.match(homeSlugRendered.HTML, /href="\/support\/tickets\/new"/);
+		assert.match(homeSlugRendered.HTML, /formaction="\/support\/tickets\/list"/);
+
+		const profileSlugLink = new STWLayout(`a('/stwc/account/profile')t('Me')`);
+		assert.match((await profileSlugLink.render([], enSession.placeholders, enSession, "", ids.portalHeader)).HTML, /href="\/profile"/);
+
+		const explicitShortcutLayout = new STWLayout(`a('/ops-tickets/detail')t('Ops')a('/media/logo.png')t('Logo')a('/')t('Root')`);
+		const explicitShortcutHtml = (await explicitShortcutLayout.render([], enSession.placeholders, enSession, "", ids.portalHeader)).HTML;
+		assert.match(explicitShortcutHtml, /href="\/ops-tickets\/detail"/);
+		assert.match(explicitShortcutHtml, /href="\/media\/logo\.png"/);
+		assert.match(explicitShortcutHtml, /href="\/"/);
+
 		// 7. STWMenus resolves mounted paths for Area/Page shortcuts and target UUIDs
 		const ticketsMenu = STWIndex.get(ids.ticketsMenu);
 		const menuHtml = await ticketsMenu.render(new Request("http://localhost/ops-tickets/list"), opsSession);
@@ -10309,6 +11181,995 @@ test("Area and Page shortcuts resolve mounted routes, inheritance, breadcrumbs, 
 	}
 });
 
+test("STWImagemap parses descriptors, renders view/edit modes, scales coordinates, and draws shapes", async () => {
+	// 1. Descriptor parsing & formatting
+	assert.deepEqual(parseAreaDescriptor("rect:200,100,10,20"), {
+		shape: "rect",
+		coords: [10, 20, 200, 100],
+		descriptor: "rect:10,20,200,100"
+	});
+	assert.deepEqual(parseAreaDescriptor("circle: 128, 128, 40"), {
+		shape: "circle",
+		coords: [128, 128, 40],
+		descriptor: "circle:128,128,40"
+	});
+	assert.deepEqual(parseAreaDescriptor("poly:0,0,100,0,50,100"), {
+		shape: "poly",
+		coords: [0, 0, 100, 0, 50, 100],
+		descriptor: "poly:0,0,100,0,50,100"
+	});
+	assert.deepEqual(parseAreaDescriptor("default"), {
+		shape: "default",
+		coords: [],
+		descriptor: "default"
+	});
+	assert.equal(parseAreaDescriptor({ shape: "rect", coords: [10, 20, 30, 40] }).descriptor, "rect:10,20,30,40");
+	assert.equal(parseAreaDescriptor('{"shape":"circle","coords":[20,30,15]}').descriptor, "circle:20,30,15");
+	assert.equal(parseAreaDescriptor('<area shape="circle" coords="50,60,25">').descriptor, "circle:50,60,25");
+	assert.equal(formatAreaDescriptor("rect", [90, 80, 10, 20]), "rect:10,20,90,80");
+	assert.equal(formatAreaDescriptor("default"), "default");
+
+	assert.throws(() => parseAreaDescriptor("star:1,2,3"), /unsupported shape/i);
+	assert.throws(() => parseAreaDescriptor("rect:10,20,30"), /4 coordinates/i);
+	assert.throws(() => parseAreaDescriptor("rect:10,20,10,50"), /non-zero width/i);
+	assert.throws(() => parseAreaDescriptor("circle:10,20,0"), /greater than 0/i);
+	assert.throws(() => parseAreaDescriptor("poly:0,0,10,10,20"), /at least 6 coordinates/i);
+	assert.throws(() => parseAreaDescriptor("rect:10,abc,30,40"), /non-numeric/i);
+
+	const session = {
+		sessionId: "imagemap-session",
+		placeholders: new Map([["@@stwlanguage", "en"]]),
+		langs: ["en"],
+		baseurl: "localhost",
+		tz: "UTC"
+	};
+	const records = {
+		fields: ["id", "area", "label", "target"],
+		rows: [
+			{ id: "1", area: "rect:20,40,120,80", label: "North", target: "/contents/text" },
+			{ id: "2", area: "circle:150,100,30", label: "Hub", target: "/contents/graph" },
+			{ id: "3", area: "poly:10,120,90,120,50,190", label: "South", target: "/contents/chart" }
+		]
+	};
+
+	// 2. Settings validation
+	await assert.rejects(
+		new STWImagemap({ uuid: "im-nosrc", subtype: "Imagemap", layout: { en: '\\s(\'field="area"\')' } }).render(null, session, records),
+		/src setting/i
+	);
+	await assert.rejects(
+		new STWImagemap({ uuid: "im-badsrc", subtype: "Imagemap", layout: { en: '\\s(\'src="javascript:alert(1)" field="area"\')' } }).render(null, session, records),
+		/Unsafe Imagemap image URL/i
+	);
+	await assert.rejects(
+		new STWImagemap({ uuid: "im-nofield", subtype: "Imagemap", layout: { en: '\\s(\'src="/media/Logo_256x256.png"\')' } }).render(null, session, records),
+		/field setting/i
+	);
+	await assert.rejects(
+		new STWImagemap({ uuid: "im-missing", subtype: "Imagemap", layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="missing"\')' } }).render(null, session, records),
+		/not found/i
+	);
+	await assert.rejects(
+		new STWImagemap({ uuid: "im-stw", subtype: "Imagemap", layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="stwArea"\')' } }).render(null, session, records),
+		/reserved stw prefix/i
+	);
+
+	// 3. View mode rendering with WBLL a('')p('')t('')
+	const viewMap = new STWImagemap({
+		uuid: "im-view",
+		subtype: "Imagemap",
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area"\') a(\'/details\')p(\'id;@@id\')t(\'@@label\')' }
+	});
+	const viewHtml = await viewMap.render(null, session, records);
+	assert.match(viewHtml, /<img[^>]+src="\/media\/Logo_256x256\.png"[^>]+usemap="#stwMapim-view"/);
+	assert.match(viewHtml, /<map name="stwMapim-view">/);
+	assert.match(viewHtml, /<area[^>]+shape="rect"[^>]+coords="20,40,120,80"[^>]+href="\/details\?id=1"/);
+	assert.match(viewHtml, /<area[^>]+shape="circle"[^>]+coords="150,100,30"[^>]+href="\/details\?id=2"/);
+	assert.match(viewHtml, /<area[^>]+shape="poly"[^>]+coords="10,120,90,120,50,190"[^>]+href="\/details\?id=3"/);
+	assert.doesNotMatch(viewHtml, /class="stwImagemapToolbar"/);
+	const viewData = JSON.parse(Buffer.from(viewHtml.match(/data-stw-imagemap="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(viewData.editMode, false);
+
+	// View mode stays active if key is set without CUD buttons, or CUD buttons without key, or disabled
+	const keyOnlyHtml = await new STWImagemap({
+		uuid: "im-keyonly",
+		subtype: "Imagemap",
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" key="id"\') a(\'@@target\')t(\'@@label\')' }
+	}).render(null, session, records);
+	assert.equal(JSON.parse(Buffer.from(keyOnlyHtml.match(/data-stw-imagemap="([^"]+)"/)[1], "base64").toString("utf8")).editMode, false);
+
+	const cudNoKeyHtml = await new STWImagemap({
+		uuid: "im-cudnokey",
+		subtype: "Imagemap",
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area"\') l(\'Label\')e(\';label;@@label\') b(\';stwinsert\') b(\';stwupdate\')' }
+	}).render(null, session, records);
+	assert.equal(JSON.parse(Buffer.from(cudNoKeyHtml.match(/data-stw-imagemap="([^"]+)"/)[1], "base64").toString("utf8")).editMode, false);
+
+	const disabledEditHtml = await new STWImagemap({
+		uuid: "im-disabled",
+		subtype: "Imagemap",
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" key="id" disabled\') l(\'Label\')e(\';label;@@label\') b(\';stwinsert\') b(\';stwupdate\')' }
+	}).render(null, session, records);
+	assert.equal(JSON.parse(Buffer.from(disabledEditHtml.match(/data-stw-imagemap="([^"]+)"/)[1], "base64").toString("utf8")).editMode, false);
+	assert.doesNotMatch(disabledEditHtml, /class="stwImagemapToolbar"/);
+
+	// 4. Edit mode activation: key + CUD buttons
+	const editMap = new STWImagemap({
+		uuid: "im-edit",
+		subtype: "Imagemap",
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" key="id"\') h(\'id;@@id\') l(\'Area\')e(\';area;@@area\') l(\'Label\')e(\';label;@@label\') b(\';stwinsert\') b(\';stwupdate\') b(\';stwdelete\')' }
+	});
+	const editHtml = await editMap.render(null, session, records);
+	assert.match(editHtml, /class="stwImagemapToolbar"/);
+	const editData = JSON.parse(Buffer.from(editHtml.match(/data-stw-imagemap="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(editData.editMode, true);
+	assert.deepEqual(editData.editable, { insert: true, update: true, delete: true });
+	assert.match(editData.insertHTML, /<form id="stwFAim-edit">/);
+	assert.match(editData.insertHTML, /value="stwinsert"/);
+	assert.match(editData.areas[0].HTML, /value="stwupdate"/);
+
+	// 5. Client runtime harness: view-mode scaling & modal embed + edit-mode drawing (rect, circle, poly)
+	const runImagemapHarness = (html, { wsSent = [] } = {}) => {
+		const encoded = html.match(/data-stw-imagemap="([^"]+)"/)[1];
+		const decoded = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
+		const windowListeners = new Map();
+		const makeNode = (tag) => {
+			const attrs = new Map();
+			const listeners = new Map();
+			return {
+				tagName: tag.toUpperCase(),
+				textContent: "",
+				title: "",
+				value: "",
+				name: "",
+				hidden: false,
+				open: false,
+				complete: true,
+				naturalWidth: 200,
+				naturalHeight: 100,
+				clientWidth: 100,
+				clientHeight: 50,
+				style: {},
+				dataset: {},
+				children: [],
+				attrs,
+				listeners,
+				setAttribute(k, v) { attrs.set(k, String(v)); },
+				getAttribute(k) { return attrs.get(k); },
+				removeAttribute(k) { attrs.delete(k); },
+				append(...items) { this.children.push(...items); },
+				addEventListener(ev, fn) { listeners.set(ev, fn); },
+				getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 50 }; },
+				showModal() { this.open = true; },
+				close() { this.open = false; this.listeners.get("close")?.(); },
+				querySelectorAll(sel) {
+					if (sel === "area") return this.children;
+					if (sel === "[data-stw-area-index]") return this.children.filter((c) => c.attrs.has("data-stw-area-index"));
+					if (sel === "[name]") return areaInput ? [areaInput] : [];
+					return [];
+				},
+				set innerHTML(val) { this._html = val; if (val === "") this.children = []; },
+				get innerHTML() { return this._html || ""; }
+			};
+		};
+		const areaInput = makeNode("input");
+		areaInput.name = "area";
+		areaInput.setAttribute("name", "area");
+		const imgEl = makeNode("img");
+		const svgEl = makeNode("svg");
+		const mapEl = makeNode("map");
+		for (const area of decoded.areas) {
+			const aEl = makeNode("area");
+			aEl.setAttribute("shape", area.shape);
+			if (area.coords.length) aEl.setAttribute("coords", area.coords.join(","));
+			aEl.setAttribute("data-stw-area-index", String(area.index));
+			mapEl.append(aEl);
+		}
+		const toolbarEl = makeNode("div");
+		const dialogEl = makeNode("dialog");
+		const dialogTitleEl = makeNode("strong");
+		const dialogBodyEl = makeNode("div");
+		dialogBodyEl.querySelector = (sel) => (sel === '[name="area"]' ? areaInput : null);
+		const dialogCloseEl = makeNode("button");
+		dialogEl.querySelector = (sel) => {
+			if (sel === ".stwImagemapDialogTitle") return dialogTitleEl;
+			if (sel === ".stwImagemapDialogBody") return dialogBodyEl;
+			if (sel === ".stwImagemapDialogClose") return dialogCloseEl;
+			return null;
+		};
+		const rootEl = makeNode("div");
+		rootEl.dataset.stwImagemap = encoded;
+		rootEl.querySelector = (sel) => {
+			if (sel === "img.stwImagemapImg") return imgEl;
+			if (sel === "svg.stwImagemapOverlay") return svgEl;
+			if (sel === "map") return mapEl;
+			if (sel === ".stwImagemapToolbar") return decoded.editMode ? toolbarEl : null;
+			if (sel === "dialog.stwImagemapDialog") return dialogEl;
+			return null;
+		};
+		const scriptMatch = html.match(/<script name="STWImagemap" onload="([^"]+)">([\s\S]*?)<\/script>/);
+		const ctx = {
+			atob,
+			TextDecoder,
+			Uint8Array,
+			CSS: { escape: (s) => s },
+			stwWS: { readyState: 1, send(msg) { wsSent.push(JSON.parse(msg)); } },
+			window: {
+				location: { search: "?lang=en" },
+				addEventListener(ev, fn) { windowListeners.set(ev, fn); },
+				removeEventListener(ev) { windowListeners.delete(ev); }
+			},
+			document: {
+				createElement: makeNode,
+				createElementNS: (_ns, tag) => makeNode(tag)
+			}
+		};
+		runInNewContext(scriptMatch[2], ctx);
+		ctx.fnSTWImagemap({ parentElement: rootEl });
+		return { imgEl, svgEl, mapEl, toolbarEl, dialogEl, areaInput, windowListeners };
+	};
+
+	// Coordinate scaling (200x100 natural rendered at 100x50 -> 0.5x) & modal o() click
+	const embedMap = new STWImagemap({
+		uuid: "im-embed",
+		subtype: "Imagemap",
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area"\') o(\'@@target\')p(\'id;@@id\')' }
+	});
+	const embedHtml = await embedMap.render(null, session, records);
+	const wsSent = [];
+	const viewHarness = runImagemapHarness(embedHtml, { wsSent });
+	assert.equal(viewHarness.svgEl.getAttribute("viewBox"), "0 0 200 100");
+	assert.equal(viewHarness.mapEl.children[0].getAttribute("coords"), "10,20,60,40");
+	assert.equal(viewHarness.mapEl.children[1].getAttribute("coords"), "75,50,15");
+	assert.equal(viewHarness.mapEl.children[2].getAttribute("coords"), "5,60,45,60,25,95");
+	viewHarness.mapEl.children[0].listeners.get("click")({ preventDefault() {} });
+	assert.deepEqual(wsSent, [{
+		method: "PATCH",
+		resource: "/contents/text?id=1",
+		options: { placeholder: "", section: "modal" },
+		search: "?lang=en"
+	}]);
+
+	// Edit mode: draw rect, circle, and poly and verify compact descriptor prefill in insert dialog
+	const editHarness = runImagemapHarness(editHtml);
+	assert.deepEqual(editHarness.toolbarEl.children.slice(0, 4).map((b) => b.textContent), ["Select", "Rect", "Circle", "Poly"]);
+
+	// Draw rect: (10,10) -> (60,30) in rendered 100x50 => (20,20) -> (120,60) in natural 200x100
+	editHarness.toolbarEl.children[1].listeners.get("click")();
+	editHarness.svgEl.listeners.get("pointerdown")({ button: 0, clientX: 10, clientY: 10 });
+	editHarness.windowListeners.get("pointermove")({ clientX: 60, clientY: 30 });
+	editHarness.windowListeners.get("pointerup")({ clientX: 60, clientY: 30 });
+	assert.equal(editHarness.dialogEl.open, true);
+	assert.equal(editHarness.areaInput.value, "rect:20,20,120,60");
+	editHarness.dialogEl.close();
+
+	// Draw circle: center (50,25) in 100x50 -> (100,50) natural, edge (65,25) -> r=30
+	editHarness.toolbarEl.children[2].listeners.get("click")();
+	editHarness.svgEl.listeners.get("pointerdown")({ button: 0, clientX: 50, clientY: 25 });
+	editHarness.windowListeners.get("pointerup")({ clientX: 65, clientY: 25 });
+	assert.equal(editHarness.dialogEl.open, true);
+	assert.equal(editHarness.areaInput.value, "circle:100,50,30");
+	editHarness.dialogEl.close();
+
+	// Draw 3-point polygon: (10,10), (50,10), (30,40) -> (20,20,100,20,60,80), finish with Enter
+	editHarness.toolbarEl.children[3].listeners.get("click")();
+	editHarness.svgEl.listeners.get("pointerdown")({ button: 0, clientX: 10, clientY: 10 });
+	editHarness.svgEl.listeners.get("pointerdown")({ button: 0, clientX: 50, clientY: 10 });
+	editHarness.svgEl.listeners.get("pointerdown")({ button: 0, clientX: 30, clientY: 40 });
+	assert.ok(editHarness.toolbarEl.children.some((b) => b.textContent === "Finish"));
+	editHarness.windowListeners.get("keydown")({ key: "Enter", preventDefault() {} });
+	assert.equal(editHarness.dialogEl.open, true);
+	assert.equal(editHarness.areaInput.value, "poly:20,20,100,20,60,80");
+
+	// Edit: select first shape and drag bottom-right handle, then cancel to verify rollback
+	editHarness.dialogEl.close();
+	editHarness.toolbarEl.children[0].listeners.get("click")();
+	editHarness.svgEl.children[0].listeners.get("click")({ stopPropagation() {} });
+	const handles = editHarness.svgEl.children.filter((c) => c.getAttribute("class") === "stwImagemapHandle");
+	assert.equal(handles.length, 4);
+	handles[2].listeners.get("pointerdown")({ button: 0, stopPropagation() {}, preventDefault() {} });
+	editHarness.windowListeners.get("pointermove")({ clientX: 75, clientY: 45 });
+	editHarness.windowListeners.get("pointerup")({ clientX: 75, clientY: 45 });
+	assert.equal(editHarness.dialogEl.open, true);
+	assert.equal(editHarness.areaInput.value, "rect:20,40,150,90");
+	editHarness.dialogEl.close();
+
+	// Verify updated showcase content in .data/webbase.wbol parses cleanly
+	const webbaseXml = await readFile("./.data/webbase.wbol", "utf8");
+	assert.equal(WBOL(webbaseXml).type, "Portal");
+});
+
+test("WBLL compiler safely escapes backslashes in string arguments", async () => {
+	const layout = new STWLayout("t('hello \\\" world')");
+	const { HTML } = await layout.render([], new Map());
+	assert.equal(HTML, 'hello \\" world');
+});
+
+test("disabled user accounts cannot authenticate via interactive or AI agent login", async () => {
+	const previousUsers = process.env.USERS;
+	const dir = await mkdtemp(join(tmpdir(), "stw-disabled-auth-"));
+	try {
+		process.env.USERS = join(dir, "users.json");
+		await STWSecurity.createUser("alice", "Alice", "secret-pass", ["user"], "");
+		await STWSecurity.createUser("agent1", "Agent", "secret-pass", ["ai_agent"], "");
+		const users = JSON.parse(await readFile(process.env.USERS, "utf8"));
+		for (const entry of users) entry.disabled = true;
+		await writeFile(process.env.USERS, JSON.stringify(users, null, 2));
+
+		const session = { placeholders: new Map() };
+		assert.equal(await STWSecurity.authenticate(session, "alice", "secret-pass"), false);
+		assert.equal(session.user, "guest");
+		assert.deepEqual(session.roles, ["guest"]);
+		assert.equal(await STWSecurity.authenticateAiAgent("agent1", "secret-pass"), null);
+	} finally {
+		if (previousUsers === undefined) delete process.env.USERS;
+		else process.env.USERS = previousUsers;
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("administrator cannot modify or delete a leaddeveloper account via /wbol/users", async () => {
+	const previousUsers = process.env.USERS;
+	const dir = await mkdtemp(join(tmpdir(), "stw-admin-priv-"));
+	try {
+		process.env.USERS = join(dir, "users.json");
+		await STWSecurity.createUser("admin1", "Admin", "secret-pass", ["administrator"], "");
+		await STWSecurity.createUser("lead1", "Lead", "secret-pass", ["leaddeveloper"], "");
+		const adminSession = { user: "admin1", roles: ["administrator", "user"], portal: STWPortal.instance };
+
+		const patchRes = await handleWbolApi(
+			new Request("http://localhost/wbol/users/lead1", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ password: "new-password" })
+			}),
+			adminSession
+		);
+		assert.equal(patchRes.status, 403);
+
+		const delRes = await handleWbolApi(
+			new Request("http://localhost/wbol/users/lead1", { method: "DELETE" }),
+			adminSession
+		);
+		assert.equal(delRes.status, 403);
+	} finally {
+		if (previousUsers === undefined) delete process.env.USERS;
+		else process.env.USERS = previousUsers;
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("non-root developer cannot execute node connector via Query Builder", async () => {
+	const devSession = { user: "dev1", roles: ["developer", "user"], placeholders: new Map() };
+	const rows = await executeQueryBuilderCommand(devSession, { connector: "node", command: "console.log(1)" });
+	assert.deepEqual(rows, [{ Error: "Only root can execute Node connector commands." }]);
+});
+
+test("STWConnectors.executeDdl rejects multi-statement smuggling and destructive IF clauses", async () => {
+	const previousInit = STWConnectors.initialize;
+	const hadConn = STWConnectors.connectors.has("ddl_test");
+	const previousConn = STWConnectors.connectors.get("ddl_test");
+	STWConnectors.initialize = async () => {};
+	STWConnectors.connectors.set("ddl_test", {
+		type: "mysql",
+		client: { query: async () => [[], []] }
+	});
+	try {
+		await assert.rejects(
+			STWConnectors.executeDdl("ddl_test", "CREATE TABLE t(id INT); DROP TABLE users"),
+			/embedded semicolons/
+		);
+		await assert.rejects(
+			STWConnectors.executeDdl("ddl_test", "IF EXISTS (SELECT 1) DROP TABLE users"),
+			/Unsupported conditional DDL statement/
+		);
+	} finally {
+		STWConnectors.initialize = previousInit;
+		if (hadConn) STWConnectors.connectors.set("ddl_test", previousConn);
+		else STWConnectors.connectors.delete("ddl_test");
+	}
+});
+
+test("WebSocket ignores malformed JSON frames without throwing unhandled errors", async () => {
+	const socket = new EventEmitter();
+	socket.readyState = 1;
+	socket.sent = [];
+	socket.send = (msg) => { socket.sent.push(msg); };
+	socket.close = () => {};
+	const session = new STWSession("ws-malformed", { hostname: "127.0.0.1", port: 0 }, STWPortal.instance);
+	const stwSessions = new Map([[session.sessionId, session]]);
+	handleWebSocket(new Request("http://localhost/?tab=t1"), socket, session, stwSessions);
+	socket.emit("message", Buffer.from("{bad json"));
+	socket.emit("message", Buffer.from("{}"));
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	session.sockets.delete("t1");
+	socket.emit("close");
+	assert.equal(socket.sent.length, 0);
+});
+
+test("POST /wbol/:uuid/block?reclaim=<focusId> reclaims orphaned same-session reservation", async () => {
+	const portal = new STWPortal({ uuid: "reclaim-portal", langs: ["en"] });
+	const area = new STWArea({ uuid: "reclaim-area", visibility: { developer: true } });
+	const page = new STWPage({ uuid: "reclaim-page" });
+	area.parent = portal;
+	page.parent = area;
+	portal.children.push(area);
+	area.children.push(page);
+	STWIndex.set(area.uuid, area);
+	STWIndex.set(page.uuid, page);
+	const alice = { sessionId: "reclaim-alice", user: "alice", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const bob = { sessionId: "reclaim-bob", user: "bob", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	try {
+		const first = await (await handleWbolApi(new Request(`http://localhost/wbol/${page.uuid}/block`, { method: "POST" }), alice)).json();
+		assert.equal(first.readonly, false);
+
+		// Wrong focusId or another session cannot reclaim.
+		const wrongFocus = await handleWbolApi(
+			new Request(`http://localhost/wbol/${page.uuid}/block?reclaim=wrong-id`, { method: "POST" }),
+			alice
+		);
+		assert.equal(wrongFocus.status, 409);
+
+		const bobBlock = await (await handleWbolApi(new Request(`http://localhost/wbol/${page.uuid}/block`, { method: "POST" }), bob)).json();
+		assert.equal(bobBlock.readonly, true);
+		const bobWrongReclaim = await handleWbolApi(
+			new Request(`http://localhost/wbol/${page.uuid}/block?reclaim=${first.focusId}`, { method: "POST" }),
+			bob
+		);
+		assert.equal(bobWrongReclaim.status, 409);
+
+		// Matching same-session focusId reclaims with a fresh token and invalidates the old token.
+		const reclaimedRes = await handleWbolApi(
+			new Request(`http://localhost/wbol/${page.uuid}/block?reclaim=${encodeURIComponent(first.focusId)}`, { method: "POST" }),
+			alice
+		);
+		assert.equal(reclaimedRes.status, 200);
+		const reclaimed = await reclaimedRes.json();
+		assert.equal(reclaimed.readonly, false);
+		assert.equal(reclaimed.blocked, "alice");
+		assert.notEqual(reclaimed.token, first.token);
+
+		assert.equal((await handleWbolApi(
+			new Request(`http://localhost/wbol/${page.uuid}/block?token=${first.token}`, { method: "DELETE" }),
+			alice
+		)).status, 404);
+		assert.equal((await handleWbolApi(
+			new Request(`http://localhost/wbol/${page.uuid}/block?token=${reclaimed.token}`, { method: "DELETE" }),
+			alice
+		)).status, 204);
+		assert.equal(page.blocked, "");
+
+		const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+		assert.equal(WBOL(studioXml).type, "Area");
+	} finally {
+		releaseSessionBlocks(alice);
+		releaseSessionBlocks(bob);
+		STWIndex.delete(area.uuid);
+		STWIndex.delete(page.uuid);
+	}
+});
+
+test("WebSocket ping/pong heartbeat terminates unresponsive sockets", async () => {
+	const socket = new EventEmitter();
+	socket.readyState = 1;
+	let pings = 0;
+	let terminated = false;
+	socket.ping = () => { pings++; };
+	socket.terminate = () => {
+		terminated = true;
+		session.sockets.delete("hb");
+		socket.emit("close");
+	};
+	socket.close = () => {};
+	const session = new STWSession("ws-hb", { hostname: "127.0.0.1", port: 0 }, STWPortal.instance);
+	handleWebSocket(new Request("http://localhost/?tab=hb"), socket, session, new Map([[session.sessionId, session]]), 15);
+	await new Promise((resolve) => setTimeout(resolve, 55));
+	assert.ok(pings >= 1);
+	assert.equal(terminated, true);
+});
+
+test("Studio AI Assistant activity toggle renders for developers without Explorer and persists collapsed state", async () => {
+	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+	const start = studioXml.indexOf("const stwStudioAssistantHiddenKey");
+	const end = studioXml.indexOf("function _stwSetupSplitters()");
+	assert.ok(start > 0 && end > start);
+	const snippet = studioXml.slice(start, end);
+
+	const storage = new Map();
+	const createHarness = () => {
+		const makeClassList = () => {
+			const set = new Set();
+			return {
+				add: (name) => set.add(name),
+				remove: (name) => set.delete(name),
+				contains: (name) => set.has(name),
+				toggle(name, force) {
+					if (force === true) { set.add(name); return true; }
+					if (force === false) { set.delete(name); return false; }
+					if (set.has(name)) { set.delete(name); return false; }
+					set.add(name);
+					return true;
+				}
+			};
+		};
+		const makeEl = (tag) => ({
+			tagName: tag.toUpperCase(),
+			className: "",
+			classList: makeClassList(),
+			attributes: new Map(),
+			listeners: new Map(),
+			children: [],
+			setAttribute(k, v) { this.attributes.set(k, String(v)); },
+			getAttribute(k) { return this.attributes.get(k) ?? null; },
+			append(...nodes) { this.children.push(...nodes); },
+			addEventListener(type, fn) { this.listeners.set(type, fn); },
+			after(node) { this._after = node; }
+		});
+		const searchTab = makeEl("dt");
+		const rail = makeEl("div");
+		rail.append(searchTab);
+		const activities = makeEl("article");
+		activities.querySelector = (sel) => {
+			if (sel === 'dt[data-ref="c4JnzAZnRwCNpZoigzyw4Z4"]') return searchTab;
+			if (sel === "dl.stwVTabs > div") return rail;
+			if (sel === ".stwStudioAssistantToggle") return searchTab._after || null;
+			return null;
+		};
+		const rightPanel = makeEl("aside");
+		const ctx = {
+			localStorage: {
+				getItem: (k) => storage.has(k) ? storage.get(k) : null,
+				setItem: (k, v) => storage.set(k, String(v))
+			},
+			document: {
+				createElement: makeEl,
+				getElementById: (id) => id === "c0noSBwtDMLHBsBzHQTRC5W" ? activities : id === "rightPanel" ? rightPanel : null
+			}
+		};
+		runInNewContext(snippet, ctx);
+		return { ctx, searchTab, rightPanel };
+	};
+
+	const first = createHarness();
+	first.ctx._stwStudioPrepareActivities("true");
+	const toggleItem = first.searchTab._after;
+	assert.ok(toggleItem, "AI Assistant toggle should be inserted after Search when Explorer is absent");
+	const toggleBtn = toggleItem.children[0];
+	assert.equal(toggleBtn.getAttribute("aria-pressed"), "true");
+	assert.equal(first.rightPanel.classList.contains("stwStudioAssistantHidden"), false);
+
+	toggleBtn.listeners.get("click")();
+	assert.equal(toggleBtn.getAttribute("aria-pressed"), "false");
+	assert.equal(first.rightPanel.classList.contains("stwStudioAssistantHidden"), true);
+	assert.equal(storage.get("stwStudioAssistantHidden"), "true");
+
+	// Reloading Studio restores the collapsed state from localStorage.
+	const second = createHarness();
+	second.ctx._stwStudioPrepareActivities("true");
+	const secondBtn = second.searchTab._after.children[0];
+	assert.equal(secondBtn.getAttribute("aria-pressed"), "false");
+	assert.equal(second.rightPanel.classList.contains("stwStudioAssistantHidden"), true);
+
+	// Expanding again updates localStorage back to "false".
+	secondBtn.listeners.get("click")();
+	assert.equal(storage.get("stwStudioAssistantHidden"), "false");
+	assert.equal(second.rightPanel.classList.contains("stwStudioAssistantHidden"), false);
+});
+
+test("Enterprise OIDC SSO authenticates via PKCE and links/maps to local Spin the Web users and RBV roles", async () => {
+	const previousEnv = {
+		USERS: process.env.USERS,
+		OIDC_ISSUER: process.env.OIDC_ISSUER,
+		OIDC_CLIENT_ID: process.env.OIDC_CLIENT_ID,
+		OIDC_CLIENT_SECRET: process.env.OIDC_CLIENT_SECRET,
+		OIDC_LABEL: process.env.OIDC_LABEL,
+		OIDC_SUBJECT_CLAIM: process.env.OIDC_SUBJECT_CLAIM,
+		OIDC_LINK_BY_EMAIL: process.env.OIDC_LINK_BY_EMAIL,
+		AUTH_LOCAL: process.env.AUTH_LOCAL,
+		ALLOW_DEV: process.env.ALLOW_DEV
+	};
+	const dir = await mkdtemp(join(tmpdir(), "stw-oidc-"));
+	try {
+		process.env.USERS = join(dir, "users.json");
+		process.env.OIDC_ISSUER = "https://idp.example.com/v2.0";
+		process.env.OIDC_CLIENT_ID = "spintheweb-client";
+		process.env.OIDC_CLIENT_SECRET = "client-secret";
+		process.env.OIDC_LABEL = "Sign in with Enterprise";
+		process.env.OIDC_LINK_BY_EMAIL = "true";
+		process.env.ALLOW_DEV = "true";
+		resetOidcCache();
+
+		// Create local users:
+		// 1) SSO-only user with no local password and unlinked corporate email (will link on first verified login)
+		// 2) SSO-only developer user pre-linked via /wbol/users with externalId
+		// 3) Disabled user, root, and ai_agent (must all be rejected by SSO)
+		await STWSecurity.createUser("maria", "Maria Rossi", "", ["user"], "maria@acme.example", "temp-ext");
+		await STWSecurity.updateUser("maria", { externalId: "" });
+
+		const adminSession = { user: "root", roles: ["root", "administrator", "user"], portal: STWPortal.instance };
+		const createRes = await handleWbolApi(new Request("http://localhost/wbol/users", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				user: "dev.sso",
+				name: "Dev SSO",
+				roles: ["developer"],
+				email: "dev@acme.example",
+				externalId: "https://idp.example.com/v2.0|sub-dev-1"
+			})
+		}), adminSession);
+		assert.equal(createRes.status, 201);
+		assert.equal((await createRes.json()).externalId, "https://idp.example.com/v2.0|sub-dev-1");
+
+		await STWSecurity.createUser("disabled.sso", "Disabled", "", ["user"], "disabled@acme.example", "sub-disabled");
+		await STWSecurity.createUser("agent.sso", "Agent", "secret", ["ai_agent"], "agent@acme.example", "sub-agent");
+		const users = JSON.parse(await readFile(process.env.USERS, "utf8"));
+		users.find((u) => u.user === "disabled.sso").disabled = true;
+		users.push({ user: "root", name: "root", roles: "root", externalId: "sub-root" });
+		await writeFile(process.env.USERS, JSON.stringify(users, null, 2));
+
+		const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+		const publicJwk = { ...publicKey.export({ format: "jwk" }), kid: "kid-1", use: "sig", alg: "RS256" };
+		const signJwt = (payload, { key = privateKey, header = { alg: "RS256", typ: "JWT", kid: "kid-1" } } = {}) => {
+			const b64 = (obj) => Buffer.from(JSON.stringify(obj), "utf8").toString("base64url");
+			const input = `${b64(header)}.${b64(payload)}`;
+			const sig = cryptoSign("sha256", Buffer.from(input, "utf8"), key).toString("base64url");
+			return `${input}.${sig}`;
+		};
+
+		let nextClaims = null;
+		let expectedChallenge = null;
+		const mockFetch = async (url, options = {}) => {
+			if (url === "https://idp.example.com/v2.0/.well-known/openid-configuration") {
+				return new Response(JSON.stringify({
+					issuer: "https://idp.example.com/v2.0",
+					authorization_endpoint: "https://idp.example.com/v2.0/authorize",
+					token_endpoint: "https://idp.example.com/v2.0/token",
+					jwks_uri: "https://idp.example.com/v2.0/jwks"
+				}), { status: 200 });
+			}
+			if (url === "https://idp.example.com/v2.0/jwks") {
+				return new Response(JSON.stringify({ keys: [publicJwk] }), { status: 200 });
+			}
+			if (url === "https://idp.example.com/v2.0/token") {
+				const form = new URLSearchParams(options.body);
+				assert.equal(form.get("grant_type"), "authorization_code");
+				assert.equal(form.get("client_id"), "spintheweb-client");
+				assert.equal(form.get("client_secret"), "client-secret");
+				const computedChallenge = createHash("sha256").update(form.get("code_verifier")).digest("base64url");
+				assert.equal(computedChallenge, expectedChallenge);
+				return new Response(JSON.stringify({ id_token: signJwt(nextClaims()) }), { status: 200 });
+			}
+			return new Response("Not found", { status: 404 });
+		};
+
+		const rotateSession = (session, preserveIdentity) => {
+			const next = new STWSession("rotated-" + Math.random().toString(36).slice(2), {}, STWPortal.instance);
+			if (preserveIdentity) {
+				next.user = session.user;
+				next.name = session.name;
+				next.loginId = session.loginId;
+				next.roles = [...session.roles];
+				next.dev = session.dev;
+				next.setLoginPlaceholders();
+			}
+			return next;
+		};
+
+		// Session placeholders expose @@stwoidc_enabled and @@stwoidc_label when configured.
+		const guestSession = new STWSession("oidc-s1", {}, STWPortal.instance);
+		assert.equal(guestSession.placeholders.get("@@stwoidc_enabled"), "true");
+		assert.equal(guestSession.placeholders.get("@@stwoidc_label"), "Sign in with Enterprise");
+
+		// Step 1: First login for Maria (matches by verified email and binds externalId).
+		const loginRes = await handleOidcRequest(
+			new Request("https://portal.example/stw/auth/oidc/login?returnTo=/quality"),
+			guestSession, guestSession.sessionId, rotateSession, { fetchImpl: mockFetch }
+		);
+		assert.equal(loginRes.status, 302);
+		const authUrl = new URL(loginRes.headers.get("location"));
+		expectedChallenge = authUrl.searchParams.get("code_challenge");
+		assert.equal(authUrl.searchParams.get("code_challenge_method"), "S256");
+		const state1 = authUrl.searchParams.get("state");
+		const nonce1 = guestSession.oidcPending.nonce;
+		const now = Math.floor(Date.now() / 1000);
+		nextClaims = () => ({
+			iss: "https://idp.example.com/v2.0",
+			aud: "spintheweb-client",
+			sub: "sub-maria-99",
+			email: "maria@acme.example",
+			email_verified: true,
+			nonce: nonce1,
+			exp: now + 300
+		});
+		const cb1 = await handleOidcRequest(
+			new Request(`https://portal.example/stw/auth/oidc/callback?code=c1&state=${encodeURIComponent(state1)}`),
+			guestSession, guestSession.sessionId, rotateSession, { fetchImpl: mockFetch }
+		);
+		assert.equal(cb1.status, 303);
+		assert.equal(cb1.headers.get("location"), "https://portal.example/quality");
+		assert.match(cb1.headers.get("set-cookie"), /sessionId=rotated-/);
+		assert.equal(guestSession.user, "maria");
+		assert.deepEqual(guestSession.roles, ["user"]);
+		assert.equal((await STWSecurity.listUsers()).find((u) => u.user === "maria").externalId, "https://idp.example.com/v2.0|sub-maria-99");
+
+		// Step 2: Developer SSO login redirects to /stws with developer role preserved.
+		const devGuest = new STWSession("oidc-s2", {}, STWPortal.instance);
+		const loginDev = await handleOidcRequest(
+			new Request("https://portal.example/stw/auth/oidc/login"),
+			devGuest, devGuest.sessionId, rotateSession, { fetchImpl: mockFetch }
+		);
+		const authDev = new URL(loginDev.headers.get("location"));
+		expectedChallenge = authDev.searchParams.get("code_challenge");
+		const devNonce = devGuest.oidcPending.nonce;
+		nextClaims = () => ({
+			iss: "https://idp.example.com/v2.0",
+			aud: "spintheweb-client",
+			sub: "sub-dev-1",
+			nonce: devNonce,
+			exp: now + 300
+		});
+		const cbDev = await handleOidcRequest(
+			new Request(`https://portal.example/stw/auth/oidc/callback?code=c2&state=${encodeURIComponent(authDev.searchParams.get("state"))}`),
+			devGuest, devGuest.sessionId, rotateSession, { fetchImpl: mockFetch }
+		);
+		assert.equal(cbDev.status, 303);
+		assert.equal(cbDev.headers.get("location"), "https://portal.example/stws");
+		assert.equal(devGuest.user, "dev.sso");
+		assert.equal(devGuest.dev, true);
+		assert.deepEqual(devGuest.roles, ["developer", "user"]);
+
+		// Step 3: Negative security cases (bad state, wrong nonce, bad signature, unprovisioned, disabled, root, ai_agent).
+		const badState = await handleOidcRequest(
+			new Request("https://portal.example/stw/auth/oidc/callback?code=c3&state=wrong"),
+			new STWSession("oidc-bad-state", {}, STWPortal.instance), "oidc-bad-state", rotateSession, { fetchImpl: mockFetch }
+		);
+		assert.equal(badState.status, 400);
+
+		const runDeniedCallback = async (claimsFn, { badSig = false } = {}) => {
+			const s = new STWSession("oidc-neg", {}, STWPortal.instance);
+			const res = await handleOidcRequest(
+				new Request("https://portal.example/stw/auth/oidc/login"),
+				s, s.sessionId, rotateSession, { fetchImpl: mockFetch }
+			);
+			const u = new URL(res.headers.get("location"));
+			expectedChallenge = u.searchParams.get("code_challenge");
+			const nonce = s.oidcPending.nonce;
+			const { privateKey: wrongKey } = badSig ? generateKeyPairSync("rsa", { modulusLength: 2048 }) : { privateKey };
+			const negFetch = async (url, opts) => {
+				if (badSig && url === "https://idp.example.com/v2.0/token") {
+					return new Response(JSON.stringify({ id_token: signJwt(claimsFn(nonce), { key: wrongKey }) }), { status: 200 });
+				}
+				return mockFetch(url, opts);
+			};
+			nextClaims = () => claimsFn(nonce);
+			return await handleOidcRequest(
+				new Request(`https://portal.example/stw/auth/oidc/callback?code=cx&state=${encodeURIComponent(u.searchParams.get("state"))}`),
+				s, s.sessionId, rotateSession, { fetchImpl: negFetch }
+			);
+		};
+
+		assert.equal((await runDeniedCallback((nonce) => ({ iss: "https://idp.example.com/v2.0", aud: "spintheweb-client", sub: "sub-maria-99", nonce, exp: now + 300 }), { badSig: true })).status, 401);
+		assert.equal((await runDeniedCallback(() => ({ iss: "https://idp.example.com/v2.0", aud: "spintheweb-client", sub: "sub-maria-99", nonce: "wrong-nonce", exp: now + 300 }))).status, 401);
+		assert.equal((await runDeniedCallback((nonce) => ({ iss: "https://idp.example.com/v2.0", aud: "spintheweb-client", sub: "sub-maria-99", nonce, exp: now - 300 }))).status, 401);
+		assert.equal((await runDeniedCallback((nonce) => ({ iss: "https://idp.example.com/v2.0", aud: "spintheweb-client", sub: "unknown-sub", email: "stranger@acme.example", email_verified: true, nonce, exp: now + 300 }))).status, 403);
+		assert.equal((await runDeniedCallback((nonce) => ({ iss: "https://idp.example.com/v2.0", aud: "spintheweb-client", sub: "sub-disabled", nonce, exp: now + 300 }))).status, 403);
+		assert.equal((await runDeniedCallback((nonce) => ({ iss: "https://idp.example.com/v2.0", aud: "spintheweb-client", sub: "sub-root", nonce, exp: now + 300 }))).status, 403);
+		assert.equal((await runDeniedCallback((nonce) => ({ iss: "https://idp.example.com/v2.0", aud: "spintheweb-client", sub: "sub-agent", nonce, exp: now + 300 }))).status, 403);
+
+		// Step 4: AUTH_LOCAL=false blocks password login while external SSO remains available.
+		process.env.AUTH_LOCAL = "false";
+		await STWSecurity.createUser("local.user", "Local", "secret-pw", ["user"], "local@acme.example");
+		const localSession = { placeholders: new Map() };
+		assert.equal(await STWSecurity.authenticate(localSession, "local.user", "secret-pw"), false);
+
+		// Step 5: CIE/SPID broker flow via OIDC_SUBJECT_CLAIM + userinfo_endpoint fallback (Codice Fiscale).
+		resetOidcCache();
+		process.env.OIDC_SUBJECT_CLAIM = "https://attributes.eid.gov.it/fiscal_number";
+		await STWSecurity.createUser("mario.cf", "Mario Bianchi", "", ["user"], "", "RSSMRA80A01H501U");
+		const cieSession = new STWSession("oidc-cie", {}, STWPortal.instance);
+		const cieFetch = async (url, options = {}) => {
+			if (url === "https://idp.example.com/v2.0/.well-known/openid-configuration") {
+				return new Response(JSON.stringify({
+					issuer: "https://idp.example.com/v2.0",
+					authorization_endpoint: "https://idp.example.com/v2.0/authorize",
+					token_endpoint: "https://idp.example.com/v2.0/token",
+					userinfo_endpoint: "https://idp.example.com/v2.0/userinfo",
+					jwks_uri: "https://idp.example.com/v2.0/jwks"
+				}), { status: 200 });
+			}
+			if (url === "https://idp.example.com/v2.0/jwks") {
+				return new Response(JSON.stringify({ keys: [publicJwk] }), { status: 200 });
+			}
+			if (url === "https://idp.example.com/v2.0/token") {
+				return new Response(JSON.stringify({
+					id_token: signJwt(nextClaims()),
+					access_token: "cie-access-token"
+				}), { status: 200 });
+			}
+			if (url === "https://idp.example.com/v2.0/userinfo") {
+				assert.equal(options.headers?.Authorization, "Bearer cie-access-token");
+				return new Response(JSON.stringify({
+					sub: "cie-opaque-sub",
+					"https://attributes.eid.gov.it/fiscal_number": "RSSMRA80A01H501U"
+				}), { status: 200 });
+			}
+			return new Response("Not found", { status: 404 });
+		};
+		const cieLogin = await handleOidcRequest(
+			new Request("https://portal.example/stw/auth/oidc/login"),
+			cieSession, cieSession.sessionId, rotateSession, { fetchImpl: cieFetch }
+		);
+		const cieAuthUrl = new URL(cieLogin.headers.get("location"));
+		const cieNonce = cieSession.oidcPending.nonce;
+		nextClaims = () => ({
+			iss: "https://idp.example.com/v2.0",
+			aud: "spintheweb-client",
+			sub: "cie-opaque-sub",
+			nonce: cieNonce,
+			exp: now + 300
+		});
+		const cieCallback = await handleOidcRequest(
+			new Request(`https://portal.example/stw/auth/oidc/callback?code=cie1&state=${encodeURIComponent(cieAuthUrl.searchParams.get("state"))}`),
+			cieSession, cieSession.sessionId, rotateSession, { fetchImpl: cieFetch }
+		);
+		assert.equal(cieCallback.status, 303);
+		assert.equal(cieSession.user, "mario.cf");
+		assert.deepEqual(cieSession.roles, ["user"]);
+
+		// Verify stwCommon.wbol parses cleanly as XML.
+		const commonXml = await readFile("./webbaselets/stwCommon.wbol", "utf8");
+		assert.equal(WBOL(commonXml).type, "Area");
+	} finally {
+		resetOidcCache();
+		for (const [k, v] of Object.entries(previousEnv)) {
+			if (v === undefined) delete process.env[k];
+			else process.env[k] = v;
+		}
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("root /wbol/authentication admin endpoint manages SSO settings without leaking secrets and stwCommon form compiles", async () => {
+	const envKeys = [
+		"AUTH_LOCAL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET",
+		"OIDC_REDIRECT_URI", "OIDC_SCOPES", "OIDC_LABEL", "OIDC_SUBJECT_CLAIM", "OIDC_LINK_BY_EMAIL"
+	];
+	const oldEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+	const origReadCfg = STWSecurity.readConfiguration;
+	const origUpdateCfg = STWSecurity.updateConfiguration;
+	const stored = { AUTH_LOCAL: "true" };
+	STWSecurity.readConfiguration = async () => ({ ...stored });
+	STWSecurity.updateConfiguration = async (patch) => {
+		for (const [k, v] of Object.entries(patch)) {
+			if (v === "") delete stored[k];
+			else stored[k] = v;
+		}
+	};
+	try {
+		for (const k of envKeys) delete process.env[k];
+		resetOidcCache();
+
+		// Non-root users are forbidden via /wbol/authentication.
+		const adminSession = { roles: ["administrator", "user"], placeholders: new Map() };
+		const devSession = { roles: ["developer", "user"], placeholders: new Map() };
+		assert.equal((await handleWbolApi(new Request("http://localhost/wbol/authentication"), adminSession)).status, 403);
+		assert.equal((await handleWbolApi(new Request("http://localhost/wbol/authentication"), devSession)).status, 403);
+
+		const rootSession = new STWSession("root-auth-cfg", {}, STWPortal.instance);
+		rootSession.roles = ["root", "administrator", "user"];
+
+		// Lockout guard: cannot disable AUTH_LOCAL before configuring OIDC_ISSUER & OIDC_CLIENT_ID.
+		const lockoutRes = await handleWbolApi(new Request("http://localhost/wbol/authentication", {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ AUTH_LOCAL: "false" })
+		}), rootSession);
+		assert.equal(lockoutRes.status, 400);
+
+		// Save valid OIDC + CIE settings and secret.
+		const saveRes = await handleWbolApi(new Request("http://localhost/wbol/authentication", {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				AUTH_LOCAL: "false",
+				OIDC_ISSUER: "https://idp.pa.example/realms/cie",
+				OIDC_CLIENT_ID: "pa-portal",
+				OIDC_CLIENT_SECRET: "super-secret-oidc",
+				OIDC_LABEL: "Entra con CIE / SPID",
+				OIDC_SUBJECT_CLAIM: "https://attributes.eid.gov.it/fiscal_number",
+				OIDC_LINK_BY_EMAIL: "false"
+			})
+		}), rootSession);
+		assert.equal(saveRes.status, 200);
+		const saveText = await saveRes.text();
+		assert.doesNotMatch(saveText, /super-secret-oidc/);
+		const saved = JSON.parse(saveText);
+		assert.equal(saved.configured, true);
+		assert.equal(saved.config.hasClientSecret, true);
+		assert.equal(saved.config.AUTH_LOCAL, "false");
+		assert.equal(saved.config.OIDC_LABEL, "Entra con CIE / SPID");
+		assert.equal(process.env.OIDC_CLIENT_SECRET, "super-secret-oidc");
+		assert.equal(rootSession.placeholders.get("@@stwoidc_enabled"), "true");
+		assert.equal(rootSession.placeholders.get("@@stwoidc_label"), "Entra con CIE / SPID");
+
+		// Test discovery action via mock fetchImpl.
+		const testRes = await handleAuthenticationAdminApi(new Request("http://localhost/wbol/authentication", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ action: "test" })
+		}), rootSession, {
+			fetchImpl: async (url) => {
+				if (url === "https://idp.pa.example/realms/cie/.well-known/openid-configuration") {
+					return new Response(JSON.stringify({
+						issuer: "https://idp.pa.example/realms/cie",
+						authorization_endpoint: "https://idp.pa.example/realms/cie/auth",
+						token_endpoint: "https://idp.pa.example/realms/cie/token",
+						jwks_uri: "https://idp.pa.example/realms/cie/jwks"
+					}), { status: 200 });
+				}
+				if (url === "https://idp.pa.example/realms/cie/jwks") {
+					return new Response(JSON.stringify({ keys: [{ kty: "RSA", kid: "k1" }] }), { status: 200 });
+				}
+				return new Response("Not found", { status: 404 });
+			}
+		});
+		assert.equal(testRes.status, 200);
+		const testBody = await testRes.json();
+		assert.equal(testBody.ok, true);
+		assert.equal(testBody.jwksKeys, 1);
+
+		// Clear client secret.
+		const clearRes = await handleWbolApi(new Request("http://localhost/wbol/authentication", {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ clearClientSecret: true })
+		}), rootSession);
+		assert.equal(clearRes.status, 200);
+		assert.equal((await clearRes.json()).config.hasClientSecret, false);
+		assert.equal(process.env.OIDC_CLIENT_SECRET, undefined);
+
+		// Verify stwCommon.wbol wraps the three Configuration forms in a Tabs content under Configuration.
+		const commonWbol = WBOL(await readFile("./webbaselets/stwCommon.wbol", "utf8"));
+		const findById = (node, uuid) => node.uuid === uuid ? node : (node.children || []).reduce((acc, ch) => acc || findById(ch, uuid), null);
+		const configPage = findById(commonWbol, "p2QRzp9e4jh4XK8EEMPXEMH");
+		const cfgTabs = findById(configPage, "c6CfgTab3N8mQ5wS2kV9pR4");
+		assert.ok(cfgTabs, "Configuration tabs content exists");
+		assert.equal(cfgTabs.subtype, "Tabs");
+		assert.equal(cfgTabs.section, "main");
+		assert.deepEqual(cfgTabs.options.map((opt) => opt.ref), [
+			"c2mKzHtKJ9CAWaGfqxW60PS",
+			"c1FZgoPu6iNiYDD3wvf8OOX",
+			"c8AuthCfg2M9kP4vR7nX1qT"
+		]);
+		for (const formId of cfgTabs.options.map((opt) => opt.ref)) {
+			const formNode = findById(configPage, formId);
+			assert.ok(formNode, `Configuration form ${formId} exists`);
+			assert.equal(formNode.section, undefined, `Configuration form ${formId} should render inside Tabs only`);
+		}
+		const authForm = findById(configPage, "c8AuthCfg2M9kP4vR7nX1qT");
+		assert.equal(authForm.slug.en, "authentication");
+		const rendered = await new STWLayout(authForm.layout.en).render(
+			[],
+			new Map([["@@stwlanguage", "en"]]),
+			{ sessionId: "auth-form-test", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "localhost", tz: "UTC" },
+			"",
+			authForm.uuid
+		);
+		assert.match(rendered.HTML, /name="AUTH_LOCAL"/);
+		assert.match(rendered.HTML, /name="OIDC_ISSUER"/);
+		assert.match(rendered.HTML, /name="OIDC_SUBJECT_CLAIM"/);
+	} finally {
+		resetOidcCache();
+		STWSecurity.readConfiguration = origReadCfg;
+		STWSecurity.updateConfiguration = origUpdateCfg;
+		for (const k of envKeys) {
+			if (oldEnv[k] === undefined) delete process.env[k];
+			else process.env[k] = oldEnv[k];
+		}
+	}
+});
+
 function createFakeSqlClient(type, capture) {
 	if (type === "mysql") {
 		return {
@@ -10352,3 +12213,127 @@ function createFakeSqlClient(type, capture) {
 		close: async () => {}
 	};
 }
+
+test("WBLL v renders empty and whitespace strings as blank rather than zero", async () => {
+	const placeholders = new PlaceholderMap();
+	placeholders.set("@@empty", "");
+	placeholders.set("@@spaces", "   ");
+	placeholders.set("@@zero", "0");
+	assert.equal((await new STWLayout("v(';;@@empty')").render([], placeholders)).HTML, "");
+	assert.equal((await new STWLayout("v(';;@@spaces')").render([], placeholders)).HTML, "");
+	assert.equal((await new STWLayout("v(';;@@zero')").render([], placeholders)).HTML, "0");
+});
+
+test("stwCommon Log off and stwStudio Connector bindings and Element picker serve cleanly", async () => {
+	const findNode = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findNode(ch, id), null);
+	const commonWbol = WBOL(await readFile("./webbaselets/stwCommon.wbol", "utf8"));
+	const studioWbol = WBOL(await readFile("./webbaselets/stwStudio.wbol", "utf8"));
+	const portal = STWPortal.instance;
+
+	const logOff = new STWForm(findNode(commonWbol, "c3E8j7GKWTKU1z92E74cWfk"));
+	const authForm = new STWForm(findNode(commonWbol, "c8AuthCfg2M9kP4vR7nX1qT"));
+	const pickerDef = findNode(studioWbol, "c6ElemPick3N8mQ5wS2kV9p");
+	const pickerTreeDef = findNode(studioWbol, "c6ElemPickTree8K2mP4qR6");
+	const connBindDef = findNode(studioWbol, "c7ConnBind8K2mP4qR6vT9x");
+	const picker = new STWForm(pickerDef);
+	const pickerTree = new STWTree(pickerTreeDef);
+	const connBind = new STWForm(connBindDef);
+	authForm.visibility.set("root", true);
+	picker.visibility.set("developer", true);
+	pickerTree.visibility.set("developer", true);
+	connBind.visibility.set("developer", true);
+	const emptyPage = new STWPage({ uuid: "pEmptySlotTest000000001", slug: { en: "empty-slot-test" } });
+	emptyPage.visibility.set("developer", true);
+
+	const previousInit = STWConnectors.initialize;
+	const previousListSql = STWConnectors.listSqlConnectors;
+	STWConnectors.initialize = async () => {};
+	STWConnectors.listSqlConnectors = async () => [];
+	const previousIndexEntries = [
+		[pickerTree.uuid, STWIndex.get(pickerTree.uuid)],
+		[emptyPage.uuid, STWIndex.get(emptyPage.uuid)],
+		[logOff.uuid, STWIndex.get(logOff.uuid)],
+		[authForm.uuid, STWIndex.get(authForm.uuid)]
+	];
+	STWIndex.set(pickerTree.uuid, pickerTree);
+	STWIndex.set(emptyPage.uuid, emptyPage);
+	STWIndex.set(logOff.uuid, logOff);
+	STWIndex.set(authForm.uuid, authForm);
+	try {
+		for (const roles of [["developer", "user"], ["user"]]) {
+			const session = new STWSession(`logoff-test-${roles[0]}`, {}, portal);
+			session.setLanguage("en");
+			session.roles = roles;
+			session.placeholders.set("@@stwloginname", roles.includes("developer") ? "root" : "john");
+			const payload = await (await logOff.serve(new Request("http://localhost/"), session)).json();
+			assert.equal(payload.error, false);
+			assert.match(payload.body, /<i class='fa-light fa-(helmet-safety|user)'[^>]*><\/i> <a /);
+			assert.match(payload.body, /value="stwlogoff"/);
+		}
+
+		const devSession = new STWSession("studio-regression-test", {}, portal);
+		devSession.setLanguage("en");
+		devSession.roles = ["developer", "leaddeveloper", "root", "user"];
+		devSession.placeholders.set("@@stwlanguage", "en");
+		devSession.placeholders.set("@title", 'Select: "Main" Page');
+		devSession.placeholders.set("@pickerlanguage", "en");
+		devSession.placeholders.set("@uuid", emptyPage.uuid);
+
+		const authPayload = await (await authForm.serve(new Request("http://localhost/"), devSession)).json();
+		assert.equal(authPayload.error, false);
+		assert.match(authPayload.body, /· Configure OIDC_ISSUER/);
+
+		const pickerTreePayload = await (await pickerTree.serve(new Request("http://localhost/"), devSession)).json();
+		assert.equal(pickerTreePayload.error, false);
+		assert.match(pickerTreePayload.body, /stwStudioPickerNode/);
+
+		const pickerPayload = await (await picker.serve(new Request("http://localhost/"), devSession)).json();
+		assert.equal(pickerPayload.error, false);
+		assert.match(pickerPayload.body, /<i class='fa-light fa-fw fa-sitemap' aria-hidden='true'><\/i> Select: &quot;Main&quot; Page/);
+
+		const connBindPayload = await (await connBind.serve(new Request("http://localhost/"), devSession)).json();
+		assert.equal(connBindPayload.error, false);
+		assert.equal(connBindPayload.body, "");
+
+		const editorDef = findNode(studioWbol, "c2wTDvvpusYceXR3MtZdGZQ");
+		const genSelDef = findNode(studioWbol, "c2UgXF7MnH6ySMO2VMNMv27");
+		const optionRefs = (editorDef.options || []).map((opt) => opt.ref);
+		const metaIdx = optionRefs.indexOf("c3K5qDV2B2M7YXc4kUzTwll");
+		assert.ok(metaIdx >= 0);
+		assert.equal(optionRefs[metaIdx + 1], "c7ConnBind8K2mP4qR6vT9x");
+		assert.doesNotMatch(genSelDef.layout.en || "", /c7ConnBind8K2mP4qR6vT9x/);
+		assert.doesNotMatch(connBindDef.layout.en || "", /\\s\([^)]*\bheader=/i);
+
+		const slotPage = new STWPage({
+			uuid: "pSlotReqTest00000000001",
+			slug: { en: "slot-req-test" },
+			metadata: { en: JSON.stringify({ requires: { connectors: { test_slot: { kind: "sql" } } } }) }
+		});
+		slotPage.visibility.set("developer", true);
+		const prevSlotPage = STWIndex.get(slotPage.uuid);
+		STWIndex.set(slotPage.uuid, slotPage);
+		try {
+			const req1 = new Request(`http://wbol.internal/wbol/${emptyPage.uuid}`);
+			const res1 = await handleWbolApi(req1, devSession);
+			assert.equal(res1.status, 200);
+			const data1 = await res1.json();
+			assert.equal(data1.hasConnectorRequirements, false);
+
+			const req2 = new Request(`http://wbol.internal/wbol/${slotPage.uuid}`);
+			const res2 = await handleWbolApi(req2, devSession);
+			assert.equal(res2.status, 200);
+			const data2 = await res2.json();
+			assert.equal(data2.hasConnectorRequirements, true);
+		} finally {
+			if (prevSlotPage === undefined) STWIndex.delete(slotPage.uuid);
+			else STWIndex.set(slotPage.uuid, prevSlotPage);
+		}
+	} finally {
+		STWConnectors.initialize = previousInit;
+		STWConnectors.listSqlConnectors = previousListSql;
+		for (const [id, prev] of previousIndexEntries) {
+			if (prev === undefined) STWIndex.delete(id);
+			else STWIndex.set(id, prev);
+		}
+	}
+});

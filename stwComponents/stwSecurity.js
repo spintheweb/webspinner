@@ -19,7 +19,8 @@
  * @note Copilot-assisted
  * @license Apache-2.0
  */
-import { envGet, envPath } from "./stwConfig.js";
+import { envGet, envPath, readBooleanSetting } from "./stwConfig.js";
+import { timingSafeEqual } from "node:crypto";
 import { dirname } from "node:path";
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -140,6 +141,43 @@ function setLoginPlaceholders(session, login) {
 }
 
 /**
+ * Applies a verified user record's identity and gated RBV roles onto a session.
+ *
+ * @param {object} session Mutable session.
+ * @param {object} person Verified user record.
+ * @param {boolean} allowDev Whether development roles are enabled.
+ * @param {boolean} allowRoot Whether the `root` role is enabled.
+ * @returns {void}
+ */
+function applyAuthenticatedPerson(session, person, allowDev, allowRoot) {
+	session.user = person.user;
+	session.name = person.name || person.user;
+	session.roles = resolveRoles(person.roles?.split(",").map((role) => role.trim()) ?? [])
+		.filter((role) => allowDev || !developmentRoles.has(role))
+		.filter((role) => allowRoot || role !== "root");
+	session.dev = session.roles.includes("developer");
+	setLoginPlaceholders(session, {
+		user: person.user,
+		name: person.name || person.user,
+		id: person.id ?? ""
+	});
+}
+
+/**
+ * Resets a session to the unauthenticated `guest` identity.
+ *
+ * @param {object} session Mutable session.
+ * @returns {void}
+ */
+function resetGuestSession(session) {
+	session.user = "guest";
+	session.roles = ["guest"];
+	session.name = guestLogin.name;
+	session.dev = false;
+	setLoginPlaceholders(session, guestLogin);
+}
+
+/**
  * Encodes an ArrayBuffer or typed-array view as lowercase hexadecimal.
  *
  * @param {ArrayBuffer|ArrayBufferView} buffer Binary data to encode.
@@ -166,18 +204,19 @@ const fromHex = (hex) => {
 const pbkdf2Params = { name: "PBKDF2", iterations: 1e5, hash: "SHA-256" };
 
 /**
- * Reads a strictly formatted boolean environment setting.
+ * Compares derived PBKDF2 bits against a stored hex hash in constant time.
  *
- * @param {string} name Environment-setting name.
- * @returns {boolean} Whether the setting is enabled.
- * @throws {TypeError} If the setting is not `true` or `false`.
+ * @param {ArrayBuffer} derivedBits Derived key bits.
+ * @param {string} hashHex Stored hexadecimal hash.
+ * @returns {boolean} Whether both digests match.
  */
-function readBooleanSetting(name) {
-	const value = envGet(name, "false").trim().toLowerCase();
-	if (value !== "true" && value !== "false") {
-		throw new TypeError(`${name} must be "true" or "false"`);
+function hashesEqual(derivedBits, hashHex) {
+	if (typeof hashHex !== "string" || hashHex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hashHex)) {
+		return false;
 	}
-	return value === "true";
+	const expected = Buffer.from(hashHex, "hex");
+	const actual = Buffer.from(derivedBits);
+	return expected.length === actual.length && timingSafeEqual(actual, expected);
 }
 const STWSecurity = new class {
 	/**
@@ -206,31 +245,47 @@ const STWSecurity = new class {
 	/**
 	 * Lists users without their password verifiers.
 	 *
-	 * @returns {Promise<Array<{user: string, name: string, roles: string, email: string}>>}
+	 * @returns {Promise<Array<{user: string, name: string, roles: string, email: string, externalId: string}>>}
 	 * Public user records.
 	 */
 	async listUsers() {
 		return (await this.readUsers())
 			.filter(({ user }) => user !== "guest" && user !== "root")
-			.map(({ user, name, roles, email }) => ({ user, name, roles, email }));
+			.map(({ user, name, roles, email, externalId }) => ({ user, name, roles, email, externalId: externalId || "" }));
 	}
 
 	/**
-	 * Creates a user and stores a salted password verifier.
+	 * Creates a user and stores a salted password verifier (optional when
+	 * `externalId` is provided for SSO-only accounts).
 	 *
 	 * @param {string} user Login name.
 	 * @param {string} name Display name.
-	 * @param {string} password Initial plaintext password.
+	 * @param {string} password Initial plaintext password, or empty for SSO-only users.
 	 * @param {string[]} roles Assigned role names.
 	 * @param {string} email Email address.
+	 * @param {string} [externalId] External enterprise identity identifier (`iss|sub` or `sub`).
 	 * @returns {Promise<void>}
-	 * @throws {Error} If the login name already exists.
+	 * @throws {Error} If the login name or external ID already exists.
 	 */
-	async createUser(user, name, password, roles, email) {
+	async createUser(user, name, password, roles, email, externalId = "") {
 		const normalizedRoles = assertRoleCombinationAllowed(roles);
+		const normalizedExternalId = typeof externalId === "string" ? externalId.trim() : "";
+		if (!normalizedExternalId && (typeof password !== "string" || !password.trim())) {
+			throw new Error("Password is required unless externalId is specified");
+		}
 		const users = await this.readUsers();
 		if (users.some((person) => person.user === user)) throw new Error("User already exists");
-		users.push({ user, name, password: await this.hashPassword(password), roles: normalizedRoles.join(","), email });
+		if (normalizedExternalId && users.some((person) => person.externalId === normalizedExternalId)) {
+			throw new Error("External ID is already assigned");
+		}
+		users.push({
+			user,
+			name,
+			...(typeof password === "string" && password.trim() ? { password: await this.hashPassword(password) } : {}),
+			roles: normalizedRoles.join(","),
+			email,
+			...(normalizedExternalId ? { externalId: normalizedExternalId } : {})
+		});
 		await this.writeUsers(users);
 	}
 
@@ -239,16 +294,24 @@ const STWSecurity = new class {
 	 * replaced with a newly salted PBKDF2 verifier.
 	 *
 	 * @param {string} user Login name.
-	 * @param {{name?: string, email?: string, password?: string, roles?: string[]}} patch
+	 * @param {{name?: string, email?: string, password?: string, roles?: string[], externalId?: string}} patch
 	 * User fields to update.
 	 * @returns {Promise<void>}
-	 * @throws {Error} If the user does not exist.
+	 * @throws {Error} If the user does not exist or `externalId` conflicts.
 	 */
 	async updateUser(user, patch) {
 		const normalizedRoles = patch.roles !== void 0 ? assertRoleCombinationAllowed(patch.roles) : void 0;
 		const users = await this.readUsers();
 		const person = users.find((entry) => entry.user === user);
 		if (!person) throw new Error("User not found");
+		if (patch.externalId !== void 0) {
+			const nextExternalId = String(patch.externalId).trim();
+			if (nextExternalId && users.some((entry) => entry.user !== user && entry.externalId === nextExternalId)) {
+				throw new Error("External ID is already assigned");
+			}
+			if (nextExternalId) person.externalId = nextExternalId;
+			else delete person.externalId;
+		}
 		if (patch.name !== void 0) person.name = patch.name;
 		if (patch.email !== void 0) person.email = patch.email;
 		if (patch.password !== void 0) person.password = await this.hashPassword(patch.password);
@@ -286,7 +349,7 @@ const STWSecurity = new class {
 			keyMaterial,
 			256
 		);
-		if (toHex(derivedBits) !== hashHex) throw new Error("Current password is incorrect");
+		if (!hashesEqual(derivedBits, hashHex)) throw new Error("Current password is incorrect");
 		person.password = await this.hashPassword(newPassword);
 		await this.writeUsers(users);
 	}
@@ -427,7 +490,7 @@ const STWSecurity = new class {
 	async writeUsers(users) {
 		const path = envGet("USERS") || "./.data/users.json";
 		await mkdir(dirname(path), { recursive: true });
-		await writeFile(path, JSON.stringify(users, null, 2));
+		await writeFile(path, JSON.stringify(users, null, 2), { mode: 0o600 });
 	}
 
 	async readOptionalFile(path) {
@@ -487,18 +550,19 @@ const STWSecurity = new class {
 	async authenticate(session, user, password) {
 		const allowDev = readBooleanSetting("ALLOW_DEV");
 		const allowRoot = readBooleanSetting("ALLOW_ROOT");
+		const authLocal = envGet("AUTH_LOCAL", "true").trim().toLowerCase() !== "false";
 		if (user === "guest") {
-			session.user = "guest";
-			session.roles = ["guest"];
-			session.name = guestLogin.name;
-			session.dev = false;
-			setLoginPlaceholders(session, guestLogin);
+			resetGuestSession(session);
 			return true;
+		}
+		if (!authLocal && !(user === "root" && allowRoot)) {
+			resetGuestSession(session);
+			return false;
 		}
 		const usersDB = envGet("USERS") || "./.data/users.json";
 		const users = JSON.parse(readFileSync(usersDB, "utf8"));
 		const person = users.find((person2) => person2.user === user);
-		if (person?.password) {
+		if (person?.password && !person.disabled) {
 			const [saltHex, hashHex] = person.password.split(":");
 			if (saltHex && hashHex) {
 				const salt = fromHex(saltHex);
@@ -514,28 +578,62 @@ const STWSecurity = new class {
 					keyMaterial,
 					256
 				);
-				if (toHex(derivedBits) === hashHex) {
-					session.user = person.user;
-					session.name = person.name || person.user;
-					session.roles = resolveRoles(person.roles?.split(",").map((role) => role.trim()) ?? [])
-						.filter((role) => allowDev || !developmentRoles.has(role))
-						.filter((role) => allowRoot || role !== "root");
-					session.dev = session.roles.includes("developer");
-					setLoginPlaceholders(session, {
-						user: person.user,
-						name: person.name || person.user,
-						id: person.id ?? ""
-					});
+				if (hashesEqual(derivedBits, hashHex)) {
+					applyAuthenticatedPerson(session, person, allowDev, allowRoot);
 					return true;
 				}
 			}
 		}
-		session.user = "guest";
-		session.roles = ["guest"];
-		session.name = guestLogin.name;
-		session.dev = false;
-		setLoginPlaceholders(session, guestLogin);
+		resetGuestSession(session);
 		return false;
+	}
+
+	/**
+	 * Authenticates an enterprise SSO user by verified external identity (`iss|sub`
+	 * or `sub`), optionally linking on first login by verified email when a single
+	 * unlinked local user matches. Authorization and RBV roles always come from the
+	 * local Spin the Web user record (`root` and `ai_agent` are never accepted via SSO).
+	 *
+	 * @param {object} session Mutable session.
+	 * @param {{issuer: string, sub: string, email?: string, emailVerified?: boolean}} identity
+	 * Verified OIDC claims.
+	 * @returns {Promise<boolean>} Whether a matching, enabled local user was authenticated.
+	 */
+	async authenticateExternal(session, { issuer, sub, email = "", emailVerified = false } = {}) {
+		if (!issuer || typeof issuer !== "string" || !sub || typeof sub !== "string") return false;
+		const allowDev = readBooleanSetting("ALLOW_DEV");
+		const allowRoot = readBooleanSetting("ALLOW_ROOT");
+		const canonicalId = `${issuer}|${sub}`;
+		const users = await this.readUsers();
+		let person = users.find((entry) => entry.externalId === canonicalId || entry.externalId === sub);
+
+		if (!person && envGet("OIDC_LINK_BY_EMAIL", "true").trim().toLowerCase() !== "false" &&
+			emailVerified === true && typeof email === "string" && email.trim()) {
+			const normalizedEmail = email.trim().toLowerCase();
+			const matches = users.filter((entry) =>
+				typeof entry.email === "string" &&
+				entry.email.trim().toLowerCase() === normalizedEmail &&
+				!entry.externalId &&
+				entry.user !== "root" &&
+				entry.user !== "guest"
+			);
+			if (matches.length === 1) {
+				const candidate = matches[0];
+				const candidateRoles = (candidate.roles ?? "").split(",").map((role) => role.trim()).filter(Boolean);
+				if (!candidate.disabled && !candidateRoles.includes("root") && !candidateRoles.includes("ai_agent")) {
+					candidate.externalId = canonicalId;
+					await this.writeUsers(users);
+					person = candidate;
+				}
+			}
+		}
+
+		if (!person || person.disabled || person.user === "root" || person.user === "guest") return false;
+		const assigned = (person.roles ?? "").split(",").map((role) => role.trim()).filter(Boolean);
+		if (assigned.includes("root") || assigned.includes("ai_agent")) return false;
+
+		applyAuthenticatedPerson(session, person, allowDev, allowRoot);
+		return true;
 	}
 
 	/**
@@ -551,7 +649,7 @@ const STWSecurity = new class {
 		if (!user || user === "guest" || !password) return null;
 		const users = await this.readUsers();
 		const person = users.find((entry) => entry.user === user);
-		if (!person?.password) return null;
+		if (!person?.password || person.disabled) return null;
 		const assigned = (person.roles ?? "").split(",").map((role) => role.trim()).filter(Boolean);
 		if (assigned.length !== 1 || assigned[0] !== "ai_agent") return null;
 		const [saltHex, hashHex] = person.password.split(":");
@@ -569,7 +667,7 @@ const STWSecurity = new class {
 			keyMaterial,
 			256
 		);
-		if (toHex(derivedBits) !== hashHex) return null;
+		if (!hashesEqual(derivedBits, hashHex)) return null;
 		return {
 			user: person.user,
 			name: person.name || person.user,

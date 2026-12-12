@@ -47,7 +47,7 @@
 .stwTable button {
 	padding: var(--padding);
 	min-width: 7rem;
-	margin: var(--padding) 0;
+	margin: var(--padding);
 }
 
 .stwTable .stwTableEditRow,

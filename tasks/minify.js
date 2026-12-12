@@ -12,7 +12,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { transform } from "esbuild";
 
-for (const name of ["stwClient", "client"]) {
+for (const name of ["stwClient"]) {
 	const inputJs = await readFile(`./public/scripts/${name}.js`, "utf8");
 	const result = await transform(inputJs, { minify: true, loader: "js" });
 	await writeFile(`./public/scripts/${name}.min.js`, result.code);
