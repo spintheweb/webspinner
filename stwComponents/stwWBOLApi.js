@@ -2229,6 +2229,13 @@ function validateConnector(value, { explicitPassword = false } = {}) {
 		throw new AdminApiError(400, "node connector requires an absolute launcher path in connection");
 	}
 	const result = { id, name, language, connection: parsed.connection };
+	const oauth = validateConnectorOAuth(value, parsed.type, parsed.host);
+	if (oauth) result.oauth = oauth;
+	const etagField = value.etagField === void 0 ? "" : requireString(value.etagField, "etagField").trim();
+	if (etagField && parsed.type !== "api") {
+		throw new AdminApiError(400, "etagField is only supported for API connectors");
+	}
+	if (etagField) result.etagField = etagField;
 	const password = value.password === void 0 ? "" : requireString(value.password, "password");
 	const passwordEnv = value.passwordEnv === void 0 ? "" : requireString(value.passwordEnv, "passwordEnv").trim();
 	if (passwordEnv && !/^[A-Z_][A-Z0-9_]*$/.test(passwordEnv)) {
@@ -2249,18 +2256,126 @@ function validateConnector(value, { explicitPassword = false } = {}) {
 	}
 	return result;
 }
+function validateConnectorOAuth(value, connectorType, connectorHost) {
+	const oauthFields = new Map([
+		["oauthTokenUrl", "tokenUrl"],
+		["oauthClientId", "clientId"],
+		["oauthClientSecretEnv", "clientSecretEnv"],
+		["oauthClientAuthMethod", "clientAuthMethod"],
+		["oauthScope", "scope"],
+		["oauthResource", "resource"],
+		["oauthCsrfTokenUrl", "csrfTokenUrl"]
+	]);
+	const hasFormFields = [...oauthFields.keys()].some((field) => field in value);
+	if (value.oauth !== void 0 && !isRecord(value.oauth)) {
+		throw new AdminApiError(400, "OAuth configuration must be an object");
+	}
+	const input = { ...(value.oauth || {}) };
+	if (value.oauth) {
+		const allowed = new Set(["type", ...oauthFields.values()]);
+		for (const key of Object.keys(value.oauth)) {
+			if (!allowed.has(key)) throw new AdminApiError(400, `Unsupported OAuth field: ${key}`);
+			if (typeof value.oauth[key] !== "string") {
+				throw new AdminApiError(400, `OAuth ${key} must be a string`);
+			}
+		}
+	}
+	if (hasFormFields) {
+		for (const [field, property] of oauthFields) {
+			if (field in value) {
+				input[property] = requireString(value[field], field).trim();
+			}
+		}
+		input.type = [...oauthFields.values()].some((property) => input[property])
+			? "client_credentials"
+			: "";
+		const hasOAuthValues = ["tokenUrl", "clientId", "clientSecretEnv", "scope", "resource", "csrfTokenUrl"]
+			.some((property) => input[property]);
+		if (!hasOAuthValues) return undefined;
+	}
+	const configured = Object.values(input).some((item) => typeof item === "string" && item.trim());
+	if (!configured) return undefined;
+	if (connectorType !== "api") {
+		throw new AdminApiError(400, "OAuth is only supported for API connectors");
+	}
+	if (input.type !== "client_credentials") {
+		throw new AdminApiError(400, "OAuth type must be client_credentials");
+	}
+	const tokenUrl = requireNonEmptyString(input.tokenUrl, "OAuth tokenUrl");
+	let parsedTokenUrl;
+	try {
+		parsedTokenUrl = new URL(tokenUrl);
+	} catch {
+		throw new AdminApiError(400, "OAuth tokenUrl must be a valid HTTPS URL");
+	}
+	if (parsedTokenUrl.protocol !== "https:" || parsedTokenUrl.username || parsedTokenUrl.password || parsedTokenUrl.hash) {
+		throw new AdminApiError(400, "OAuth tokenUrl must be an HTTPS URL without credentials or a fragment");
+	}
+	const clientId = requireNonEmptyString(input.clientId, "OAuth clientId");
+	const clientSecretEnv = requireNonEmptyString(input.clientSecretEnv, "OAuth clientSecretEnv");
+	if (!/^[A-Z_][A-Z0-9_]*$/.test(clientSecretEnv)) {
+		throw new AdminApiError(400, "OAuth clientSecretEnv must be an environment variable name");
+	}
+	const scope = typeof input.scope === "string" ? input.scope.trim() : "";
+	const resource = typeof input.resource === "string" ? input.resource.trim() : "";
+	if (scope && resource) {
+		throw new AdminApiError(400, "OAuth scope and resource cannot both be configured");
+	}
+	const clientAuthMethod = input.clientAuthMethod || "client_secret_post";
+	if (!["client_secret_post", "client_secret_basic"].includes(clientAuthMethod)) {
+		throw new AdminApiError(400, "OAuth clientAuthMethod must be client_secret_post or client_secret_basic");
+	}
+	const csrfTokenUrl = typeof input.csrfTokenUrl === "string" ? input.csrfTokenUrl.trim() : "";
+	let parsedCsrfTokenUrl;
+	if (csrfTokenUrl) {
+		try {
+			parsedCsrfTokenUrl = new URL(csrfTokenUrl);
+		} catch {
+			throw new AdminApiError(400, "OAuth csrfTokenUrl must be a valid HTTPS URL");
+		}
+		if (parsedCsrfTokenUrl.protocol !== "https:" || parsedCsrfTokenUrl.origin !== new URL(connectorHost).origin ||
+			parsedCsrfTokenUrl.username || parsedCsrfTokenUrl.password || parsedCsrfTokenUrl.hash) {
+			throw new AdminApiError(400, "OAuth csrfTokenUrl must be an HTTPS URL on the configured API origin");
+		}
+	}
+	return {
+		type: "client_credentials",
+		tokenUrl: parsedTokenUrl.href,
+		clientId,
+		clientSecretEnv,
+		clientAuthMethod,
+		...(scope ? { scope } : {}),
+		...(resource ? { resource } : {}),
+		...(csrfTokenUrl ? { csrfTokenUrl: parsedCsrfTokenUrl.href } : {})
+	};
+}
 function validateConnectorFields(value) {
-	const allowed = new Set(["id", "name", "language", "connection", "password", "passwordEnv"]);
+	const allowed = new Set([
+		"id", "name", "language", "connection", "password", "passwordEnv", "oauth",
+		"oauthTokenUrl", "oauthClientId", "oauthClientSecretEnv", "oauthClientAuthMethod",
+		"oauthScope", "oauthResource", "oauthCsrfTokenUrl", "etagField"
+	]);
 	for (const key of Object.keys(value)) {
 		if (!allowed.has(key)) throw new AdminApiError(400, `Unsupported connector field: ${key}`);
 	}
 }
 function redactConnector(configuration) {
-	const { password, ...safe } = configuration;
+	const { password, oauth: rawOAuth, ...safe } = configuration;
+	const safeOAuthFields = [
+		"type", "tokenUrl", "clientId", "clientSecretEnv", "clientAuthMethod",
+		"scope", "resource", "csrfTokenUrl"
+	];
+	const oauth = isRecord(rawOAuth)
+		? Object.fromEntries(safeOAuthFields.filter((field) => typeof rawOAuth[field] === "string")
+			.map((field) => [field, rawOAuth[field]]))
+		: undefined;
+	const hasOAuthConfiguration = Boolean(oauth && Object.keys(oauth).length);
 	return {
 		...safe,
+		...(hasOAuthConfiguration ? { oauth } : {}),
 		language: configuration.language ?? "text",
-		hasPassword: (typeof password === "string" && password.length > 0) || (typeof configuration.passwordEnv === "string" && configuration.passwordEnv.length > 0)
+		hasPassword: (typeof password === "string" && password.length > 0) || (typeof configuration.passwordEnv === "string" && configuration.passwordEnv.length > 0),
+		...(hasOAuthConfiguration ? { hasOAuthClientSecret: Boolean(oauth.clientSecretEnv) } : {})
 	};
 }
 async function readAdminJson(request) {

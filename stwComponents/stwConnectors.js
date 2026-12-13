@@ -62,6 +62,10 @@ const ALLOWED_CONNECTION_OPTIONS = {
 	smtp: new Set(["port", "secure", "user", "from"]),
 	node: new Set()
 };
+const MAX_API_PAGES = 100;
+const oauthTokens = new Map();
+const oauthTokenRequests = new Map();
+let oauthGeneration = 0;
 
 function parseConnectionBoolean(value, name) {
 	const normalized = String(value).trim().toLowerCase();
@@ -342,6 +346,188 @@ function resolveApiUrl(baseHost, rawParams) {
 	return `${baseHost}${baseHost.includes("?") ? "&" : "?"}${cleaned}`;
 }
 
+function oauthConfiguration(configuration) {
+	const oauth = configuration.oauth;
+	if (!oauth) return null;
+	if (typeof oauth !== "object" || Array.isArray(oauth)) {
+		throw new TypeError("API connector OAuth configuration must be an object");
+	}
+	const allowed = new Set([
+		"type", "tokenUrl", "clientId", "clientSecretEnv", "clientAuthMethod",
+		"scope", "resource", "csrfTokenUrl"
+	]);
+	for (const key of Object.keys(oauth)) {
+		if (!allowed.has(key)) throw new TypeError(`Unsupported API connector OAuth field: ${key}`);
+	}
+	if (oauth.type !== "client_credentials") {
+		throw new TypeError("API connector OAuth type must be client_credentials");
+	}
+	let tokenUrl;
+	try {
+		tokenUrl = new URL(oauth.tokenUrl);
+	} catch {
+		throw new TypeError("OAuth tokenUrl must be a valid HTTPS URL");
+	}
+	if (tokenUrl.protocol !== "https:" || tokenUrl.username || tokenUrl.password || tokenUrl.hash) {
+		throw new TypeError("OAuth tokenUrl must be an HTTPS URL without credentials or a fragment");
+	}
+	if (typeof oauth.clientId !== "string" || !oauth.clientId.trim()) {
+		throw new TypeError("OAuth clientId is required");
+	}
+	if (typeof oauth.clientSecretEnv !== "string" || !/^[A-Z_][A-Z0-9_]*$/.test(oauth.clientSecretEnv)) {
+		throw new TypeError("OAuth clientSecretEnv must be an environment variable name");
+	}
+	const clientAuthMethod = oauth.clientAuthMethod || "client_secret_post";
+	if (!["client_secret_post", "client_secret_basic"].includes(clientAuthMethod)) {
+		throw new TypeError("OAuth clientAuthMethod must be client_secret_post or client_secret_basic");
+	}
+	for (const field of ["scope", "resource"]) {
+		if (oauth[field] !== undefined && typeof oauth[field] !== "string") {
+			throw new TypeError(`OAuth ${field} must be a string`);
+		}
+	}
+	if (oauth.scope && oauth.resource) {
+		throw new TypeError("OAuth scope and resource cannot both be configured");
+	}
+	let csrfTokenUrl;
+	if (oauth.csrfTokenUrl !== undefined && typeof oauth.csrfTokenUrl !== "string") {
+		throw new TypeError("OAuth csrfTokenUrl must be a string");
+	}
+	if (oauth.csrfTokenUrl) {
+		try {
+			csrfTokenUrl = new URL(oauth.csrfTokenUrl);
+		} catch {
+			throw new TypeError("OAuth csrfTokenUrl must be a valid HTTPS URL");
+		}
+		if (csrfTokenUrl.protocol !== "https:" || csrfTokenUrl.origin !== new URL(configuration.host).origin ||
+			csrfTokenUrl.username || csrfTokenUrl.password || csrfTokenUrl.hash) {
+			throw new TypeError("OAuth csrfTokenUrl must be an HTTPS URL on the configured API origin");
+		}
+	}
+	return {
+		...oauth,
+		tokenUrl: tokenUrl.href,
+		clientId: oauth.clientId.trim(),
+		clientAuthMethod,
+		...(csrfTokenUrl ? { csrfTokenUrl: csrfTokenUrl.href } : {})
+	};
+}
+
+async function getOAuthToken(configuration) {
+	const oauth = oauthConfiguration(configuration);
+	if (!oauth) return null;
+	const secret = envGet(oauth.clientSecretEnv);
+	if (typeof secret !== "string" || !secret) {
+		throw new TypeError(`Environment variable ${oauth.clientSecretEnv} is not set`);
+	}
+	const key = JSON.stringify([
+		configuration.id, oauth.tokenUrl, oauth.clientId, oauth.clientSecretEnv,
+		oauth.clientAuthMethod, oauth.scope || "", oauth.resource || ""
+	]);
+	const cached = oauthTokens.get(key);
+	if (cached && cached.expiresAt > Date.now()) return cached.accessToken;
+	const pending = oauthTokenRequests.get(key);
+	if (pending) return await pending;
+
+	const generation = oauthGeneration;
+	const form = new URLSearchParams({ grant_type: "client_credentials" });
+	const headers = {
+		"Accept": "application/json",
+		"Content-Type": "application/x-www-form-urlencoded"
+	};
+	if (oauth.clientAuthMethod === "client_secret_basic") {
+		const encodeCredential = (value) => new URLSearchParams({ value }).toString().slice(6);
+		const credentials = `${encodeCredential(oauth.clientId)}:${encodeCredential(secret)}`;
+		headers.Authorization = `Basic ${Buffer.from(credentials).toString("base64")}`;
+	} else {
+		form.set("client_id", oauth.clientId);
+		form.set("client_secret", secret);
+	}
+	if (oauth.scope) form.set("scope", oauth.scope);
+	if (oauth.resource) form.set("resource", oauth.resource);
+	const request = (async () => {
+		let response;
+		try {
+			response = await fetch(oauth.tokenUrl, {
+				method: "POST",
+				headers,
+				body: form.toString(),
+				redirect: "error"
+			});
+		} catch (error) {
+			throw new Error("OAuth token request failed", { cause: error });
+		}
+		if (!response.ok) {
+			throw new Error(`OAuth token request failed with status ${response.status}`);
+		}
+		let token;
+		try {
+			token = await response.json();
+		} catch (error) {
+			throw new Error("OAuth token response was not valid JSON", { cause: error });
+		}
+		if (!token || typeof token.access_token !== "string" || !token.access_token) {
+			throw new TypeError("OAuth token response did not contain an access_token");
+		}
+		if (token.token_type && String(token.token_type).toLowerCase() !== "bearer") {
+			throw new TypeError("OAuth token response must use the Bearer token type");
+		}
+		const lifetime = Number(token.expires_in);
+		const expiresAt = Number.isFinite(lifetime) && lifetime > 0
+			? Date.now() + Math.max(0, lifetime - Math.min(60, lifetime * 0.1)) * 1000
+			: 0;
+		if (expiresAt > Date.now() && generation === oauthGeneration) {
+			oauthTokens.set(key, { accessToken: token.access_token, expiresAt });
+		}
+		return token.access_token;
+	})();
+	oauthTokenRequests.set(key, request);
+	try {
+		return await request;
+	} finally {
+		if (oauthTokenRequests.get(key) === request) {
+			oauthTokenRequests.delete(key);
+		}
+	}
+}
+
+async function apiRequestHeaders(configuration) {
+	const headers = new Headers({
+		"Accept": "application/json",
+		"Content-Type": configuration.contentType || "application/json"
+	});
+	const token = await getOAuthToken(configuration);
+	if (token) headers.set("Authorization", `Bearer ${token}`);
+	return headers;
+}
+
+async function apiActionHeaders(configuration, method) {
+	const headers = await apiRequestHeaders(configuration);
+	const oauth = oauthConfiguration(configuration);
+	if (!oauth?.csrfTokenUrl || ["GET", "HEAD", "OPTIONS"].includes(String(method).toUpperCase())) {
+		return headers;
+	}
+	const csrfResponse = await fetch(oauth.csrfTokenUrl, {
+		method: "GET",
+		headers: new Headers([...headers, ["X-CSRF-Token", "Fetch"]]),
+		redirect: "error"
+	});
+	if (!csrfResponse.ok) {
+		throw new Error(`API CSRF token request failed with status ${csrfResponse.status}`);
+	}
+	const csrfToken = csrfResponse.headers.get("x-csrf-token");
+	if (!csrfToken || csrfToken.toLowerCase() === "required") {
+		throw new Error("API CSRF token response did not contain a token");
+	}
+	headers.set("X-CSRF-Token", csrfToken);
+	const setCookies = typeof csrfResponse.headers.getSetCookie === "function"
+		? csrfResponse.headers.getSetCookie()
+		: [csrfResponse.headers.get("set-cookie")].filter(Boolean);
+	const cookies = setCookies.map((cookie) => cookie.split(";", 1)[0]).filter(Boolean);
+	if (cookies.length) headers.set("Cookie", cookies.join("; "));
+	return headers;
+}
+
 function connectorErrorMessage(error) {
 	if (error instanceof AggregateError && !error.message && error.errors.length)
 		return error.errors.map(connectorErrorMessage).join("; ");
@@ -451,6 +637,9 @@ class STWConnectors {
 			}
 		}
 		this.connectors.clear();
+		oauthTokens.clear();
+		oauthTokenRequests.clear();
+		oauthGeneration++;
 		this.connectorConfigs.clear();
 		this.#connectorErrors.clear();
 		this.#initializationError = null;
@@ -728,10 +917,24 @@ class STWConnectors {
 			if (endpoint.origin !== base.origin) {
 				throw new TypeError("API action URL must use the configured connector origin");
 			}
+			const headers = await apiActionHeaders(configuration, method);
+			const actionFields = { ...fields };
+			const etagField = configuration.etagField;
+			if (etagField !== undefined && (typeof etagField !== "string" || !etagField.trim())) {
+				throw new TypeError("API etagField must be a non-empty string");
+			}
+			if (etagField && Object.hasOwn(actionFields, etagField)) {
+				const etag = actionFields[etagField];
+				if (typeof etag !== "string" || !etag.trim()) {
+					throw new TypeError(`API ETag field "${etagField}" must contain a non-empty string`);
+				}
+				headers.set("If-Match", etag);
+				delete actionFields[etagField];
+			}
 			const response = await fetch(endpoint, {
 				method,
-				headers: { "Content-Type": configuration.contentType || "application/json" },
-				...(method === "GET" ? {} : { body: JSON.stringify(fields) })
+				headers,
+				...(method === "GET" ? {} : { body: JSON.stringify(actionFields) })
 			});
 			if (!response.ok) {
 				throw new Error(`API action failed with status ${response.status}`);
@@ -1149,11 +1352,39 @@ async function fetchAPIData(session, content, connector) {
 	const query = WBPL(content.query, session.placeholders);
 	const expr = jsonata(query);
 	const url = resolveApiUrl(connector.host, WBPL(content.params, session.placeholders));
-	const response = await fetch(url, {
-		headers: { "Content-Type": connector.contentType || "application/json" }
-	});
+	const baseOrigin = new URL(connector.host).origin;
+	const visited = new Set([new URL(url).href]);
+	const response = await fetch(url, { headers: await apiRequestHeaders(connector) });
 	if (!response.ok) throw new Error(`API query failed with status ${response.status}`);
 	let json = await response.json();
+	const page = getODataPage(json);
+	if (page?.nextLink) {
+		const rows = [...page.rows];
+		let nextLink = page.nextLink;
+		let pageCount = 1;
+		while (nextLink) {
+			if (pageCount >= MAX_API_PAGES) {
+				throw new Error(`OData response exceeded the ${MAX_API_PAGES}-page limit`);
+			}
+			const nextUrl = new URL(nextLink, url);
+			if (nextUrl.origin !== baseOrigin) {
+				throw new TypeError("OData nextLink must use the configured connector origin");
+			}
+			if (visited.has(nextUrl.href)) {
+				throw new TypeError("OData pagination returned a repeated nextLink");
+			}
+			visited.add(nextUrl.href);
+			const nextResponse = await fetch(nextUrl, { headers: await apiRequestHeaders(connector) });
+			if (!nextResponse.ok) throw new Error(`API query failed with status ${nextResponse.status}`);
+			const nextJson = await nextResponse.json();
+			const nextPage = getODataPage(nextJson);
+			if (!nextPage) throw new TypeError("OData page did not contain a result collection");
+			rows.push(...nextPage.rows);
+			nextLink = nextPage.nextLink;
+			pageCount++;
+		}
+		json = mergeODataPages(json, rows);
+	}
 	json = expr.evaluate(json);
 	if (json instanceof Promise) {
 		json = await json;
@@ -1166,6 +1397,27 @@ async function fetchAPIData(session, content, connector) {
 				rows: Array.isArray(json) ? json : [json]
 			})
 		);
+	}
+
+	function getODataPage(json) {
+		if (json && Array.isArray(json.value)) {
+			return { rows: json.value, nextLink: json["@odata.nextLink"] || "" };
+		}
+		if (json?.d && Array.isArray(json.d.results)) {
+			return { rows: json.d.results, nextLink: json.d.__next || "" };
+		}
+		return null;
+	}
+
+	function mergeODataPages(firstPage, rows) {
+		if (Array.isArray(firstPage.value)) {
+			const result = { ...firstPage, value: rows };
+			delete result["@odata.nextLink"];
+			return result;
+		}
+		const result = { ...firstPage, d: { ...firstPage.d, results: rows } };
+		delete result.d.__next;
+		return result;
 	}
 	return new Promise(
 		(resolve) => resolve({

@@ -9692,12 +9692,245 @@ test("connector connection strings infer type from scheme, strip embedded passwo
 		assert.equal((await call("PATCH", "/shopdb", {
 			password: "inline", passwordEnv: "SHOP_DB_PASSWORD"
 		})).status, 400);
+
+		const oauthCreated = await call("POST", "", {
+			id: "erp-api", name: "ERP API", connection: "https://erp.example.test/odata",
+			oauthTokenUrl: "https://identity.example.test/token",
+			oauthClientId: "erp-client",
+			oauthClientSecretEnv: "ERP_CLIENT_SECRET",
+			oauthScope: "api://erp/.default",
+			oauthCsrfTokenUrl: "https://erp.example.test/odata/",
+			etagField: "_etag"
+		});
+		assert.equal(oauthCreated.status, 201);
+		const oauthRedacted = await oauthCreated.json();
+		assert.equal(oauthRedacted.oauth.clientSecretEnv, "ERP_CLIENT_SECRET");
+		assert.equal(oauthRedacted.hasOAuthClientSecret, true);
+		assert.equal("clientSecret" in oauthRedacted.oauth, false);
+		const storedOAuth = JSON.parse(await readFile(connectorsPath, "utf8")).find((item) => item.id === "erp-api");
+		assert.deepEqual(storedOAuth.oauth, {
+			type: "client_credentials",
+			tokenUrl: "https://identity.example.test/token",
+			clientId: "erp-client",
+			clientSecretEnv: "ERP_CLIENT_SECRET",
+			clientAuthMethod: "client_secret_post",
+			scope: "api://erp/.default",
+			csrfTokenUrl: "https://erp.example.test/odata/"
+		});
+		assert.equal(storedOAuth.etagField, "_etag");
+		storedOAuth.oauth.clientSecret = "must-not-be-returned";
+		const connectorsWithMalformedSecret = JSON.parse(await readFile(connectorsPath, "utf8"));
+		connectorsWithMalformedSecret[connectorsWithMalformedSecret.findIndex((item) => item.id === "erp-api")] = storedOAuth;
+		await writeFile(connectorsPath, JSON.stringify(connectorsWithMalformedSecret));
+		const listedOAuth = await call("GET", "");
+		assert.doesNotMatch(await listedOAuth.text(), /must-not-be-returned/);
+		delete storedOAuth.oauth.clientSecret;
+		await writeFile(connectorsPath, JSON.stringify(connectorsWithMalformedSecret));
+		const oauthCleared = await call("PATCH", "/erp-api", {
+			oauthTokenUrl: "", oauthClientId: "", oauthClientSecretEnv: "", oauthScope: "",
+			oauthResource: "", oauthCsrfTokenUrl: ""
+		});
+		assert.equal(oauthCleared.status, 200);
+		assert.equal("oauth" in JSON.parse(await readFile(connectorsPath, "utf8")).find((item) => item.id === "erp-api"), false);
+		assert.equal((await call("POST", "", {
+			id: "unsafe-api", connection: "https://erp.example.test",
+			oauth: {
+				type: "client_credentials",
+				tokenUrl: "https://identity.example.test/token",
+				clientId: "erp-client",
+				clientSecret: "must-not-be-persisted"
+			}
+		})).status, 400);
+		assert.equal((await call("POST", "", {
+			id: "off-origin-csrf-api", connection: "https://erp.example.test",
+			oauth: {
+				type: "client_credentials",
+				tokenUrl: "https://identity.example.test/token",
+				clientId: "erp-client",
+				clientSecretEnv: "ERP_CLIENT_SECRET",
+				csrfTokenUrl: "https://attacker.example.test/token"
+			}
+		})).status, 400);
 	} finally {
 		STWConnectors.saveConfigurations = saveConfigurations;
 		await STWConnectors.resetRuntime();
 		if (previousConnectorsPath === undefined) delete process.env.CONNECTORS;
 		else process.env.CONNECTORS = previousConnectorsPath;
 		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("OAuth API connector authenticates requests and follows same-origin OData pages", async () => {
+	const id = "oauth-odata-test";
+	const unsafeId = `${id}-off-origin`;
+	const basicId = `${id}-basic`;
+	const envName = "WEBSPINNER_TEST_OAUTH_SECRET";
+	const previousSecret = process.env[envName];
+	const previousFetch = globalThis.fetch;
+	const previousConnector = STWConnectors.connectors.get(id);
+	const calls = [];
+	process.env[envName] = "test-client-secret";
+	STWConnectors.connectors.set(id, {
+		id,
+		type: "api",
+		host: "https://erp.example.test/odata/items",
+		etagField: "_etag",
+		oauth: {
+			type: "client_credentials",
+			tokenUrl: "https://identity.example.test/token",
+			clientId: "erp-client",
+			clientSecretEnv: envName,
+			resource: "https://erp.example.test/",
+			csrfTokenUrl: "https://erp.example.test/odata/"
+		}
+	});
+	globalThis.fetch = async (url, options = {}) => {
+		const target = new URL(String(url));
+		calls.push({ url: target.href, options });
+		if (target.hostname === "identity.example.test") {
+			const body = new URLSearchParams(options.body);
+			assert.equal(options.method, "POST");
+			assert.equal(options.redirect, "error");
+			assert.equal(body.get("grant_type"), "client_credentials");
+			assert.equal(body.get("client_id"), "erp-client");
+			assert.equal(body.get("client_secret"), "test-client-secret");
+			assert.equal(body.get("resource"), "https://erp.example.test/");
+			return new Response(JSON.stringify({
+				access_token: "test-access-token", token_type: "Bearer", expires_in: 3600
+			}), { status: 200, headers: { "Content-Type": "application/json" } });
+		}
+		assert.equal(options.headers.get("Authorization"), "Bearer test-access-token");
+		if (options.headers.get("X-CSRF-Token") === "Fetch") {
+			return new Response("{}", {
+				status: 200,
+				headers: {
+					"Content-Type": "application/json",
+					"X-CSRF-Token": "test-csrf-token",
+					"Set-Cookie": "SAP_SESSION=abc; Path=/; HttpOnly"
+				}
+			});
+		}
+		if (target.searchParams.has("$skiptoken")) {
+			return new Response(JSON.stringify({ value: [{ id: "2" }] }), {
+				status: 200, headers: { "Content-Type": "application/json" }
+			});
+		}
+		if (options.method === "PATCH") {
+			assert.equal(options.headers.get("X-CSRF-Token"), "test-csrf-token");
+			assert.equal(options.headers.get("Cookie"), "SAP_SESSION=abc");
+			assert.equal(options.headers.get("If-Match"), 'W/"3"');
+			assert.deepEqual(JSON.parse(options.body), { id: "3", name: "Changed" });
+			return new Response(JSON.stringify({ id: "3" }), {
+				status: 200, headers: { "Content-Type": "application/json" }
+			});
+		}
+		return new Response(JSON.stringify({
+			value: [{ id: "1" }],
+			"@odata.nextLink": "/odata/items?$skiptoken=page2"
+		}), { status: 200, headers: { "Content-Type": "application/json" } });
+	};
+	try {
+		const session = { placeholders: new Map() };
+		const result = await STWConnectors.execute(session, {
+			connector: id, query: "value", params: ""
+		}, { throwOnError: true });
+		assert.deepEqual(result.rows, [{ id: "1" }, { id: "2" }]);
+		const action = await STWConnectors.executeAction(session, id, "/odata/items/3", "PATCH", {
+			id: "3", name: "Changed", _etag: 'W/"3"'
+		});
+		assert.deepEqual(action.rows, [{ id: "3" }]);
+		assert.equal(calls.filter((call) => new URL(call.url).hostname === "identity.example.test").length, 1);
+		assert.equal(calls.filter((call) => new URL(call.url).hostname === "erp.example.test").length, 4);
+
+		globalThis.fetch = async (url, options = {}) => {
+			const target = new URL(String(url));
+			assert.equal(options.headers.get("Authorization"), "Bearer test-access-token");
+			if (target.searchParams.has("$v2page")) {
+				return new Response(JSON.stringify({ d: { results: [{ id: "v2-2" }] } }), {
+					status: 200, headers: { "Content-Type": "application/json" }
+				});
+			}
+			return new Response(JSON.stringify({
+				d: { results: [{ id: "v2-1" }], __next: "/odata/items?$v2page=2" }
+			}), { status: 200, headers: { "Content-Type": "application/json" } });
+		};
+		const v2Result = await STWConnectors.execute(session, {
+			connector: id, query: "d.results", params: "format=v2"
+		}, { throwOnError: true });
+		assert.deepEqual(v2Result.rows, [{ id: "v2-1" }, { id: "v2-2" }]);
+
+		STWConnectors.connectors.set(basicId, {
+			id: basicId,
+			type: "api",
+			host: "https://erp.example.test/odata/items",
+			oauth: {
+				type: "client_credentials",
+				tokenUrl: "https://identity.example.test/token",
+				clientId: "erp-client",
+				clientSecretEnv: envName,
+				clientAuthMethod: "client_secret_basic"
+			}
+		});
+		globalThis.fetch = async (url, options = {}) => {
+			const target = new URL(String(url));
+			if (target.hostname === "identity.example.test") {
+				assert.equal(options.headers.Authorization, `Basic ${Buffer.from("erp-client:test-client-secret").toString("base64")}`);
+				const body = new URLSearchParams(options.body);
+				assert.equal(body.get("grant_type"), "client_credentials");
+				assert.equal(body.has("client_id"), false);
+				assert.equal(body.has("client_secret"), false);
+				return new Response(JSON.stringify({ access_token: "basic-access-token", expires_in: 3600 }), {
+					status: 200, headers: { "Content-Type": "application/json" }
+				});
+			}
+			assert.equal(options.headers.get("Authorization"), "Bearer basic-access-token");
+			return new Response(JSON.stringify({ id: "basic" }), {
+				status: 200, headers: { "Content-Type": "application/json" }
+			});
+		};
+		const basicResult = await STWConnectors.execute(session, {
+			connector: basicId, query: "$", params: ""
+		}, { throwOnError: true });
+		assert.deepEqual(basicResult.rows, [{ id: "basic" }]);
+
+		STWConnectors.connectors.set(unsafeId, {
+			id: unsafeId,
+			type: "api",
+			host: "https://erp.example.test/odata/items",
+			oauth: {
+				type: "client_credentials",
+				tokenUrl: "https://identity.example.test/token",
+				clientId: "erp-client",
+				clientSecretEnv: envName,
+				resource: "https://erp.example.test/"
+			}
+		});
+		const beforeUnsafeFetches = calls.length;
+		globalThis.fetch = async (url, options = {}) => {
+			const target = new URL(String(url));
+			calls.push({ url: target.href, options });
+			if (target.hostname === "identity.example.test") {
+				return new Response(JSON.stringify({ access_token: "unsafe-test-token", expires_in: 3600 }), {
+					status: 200, headers: { "Content-Type": "application/json" }
+				});
+			}
+			return new Response(JSON.stringify({
+				value: [], "@odata.nextLink": "https://attacker.example.test/collect"
+			}), { status: 200, headers: { "Content-Type": "application/json" } });
+		};
+		await assert.rejects(STWConnectors.execute(session, {
+			connector: unsafeId, query: "value", params: ""
+		}, { throwOnError: true }), /configured connector origin/);
+		assert.equal(calls.slice(beforeUnsafeFetches).some((call) =>
+			new URL(call.url).hostname === "attacker.example.test"), false);
+	} finally {
+		globalThis.fetch = previousFetch;
+		if (previousSecret === undefined) delete process.env[envName];
+		else process.env[envName] = previousSecret;
+		if (previousConnector) STWConnectors.connectors.set(id, previousConnector);
+		else STWConnectors.connectors.delete(id);
+		STWConnectors.connectors.delete(basicId);
+		STWConnectors.connectors.delete(unsafeId);
 	}
 });
 

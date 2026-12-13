@@ -17,14 +17,14 @@
     "name": "imapApi",
     "language": "json",
     "connection": "imap://info%40spintheweb.org@pop.securemail.pro:993",
-    "password": "MAIL_PASSWORD"
+    "password": "@@MAIL_PASSWORD"
   },
   {
     "id": "smtpApi",
     "name": "smtpApi",
     "language": "json",
     "connection": "smtp://info%40spintheweb.org@authsmtp.securemail.pro:465;from=info@spintheweb.org",
-    "password": "MAIL_PASSWORD"
+    "password": "@@MAIL_PASSWORD"
   },
   {
     "id": "adventureworks2025",

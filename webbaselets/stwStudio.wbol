@@ -7307,12 +7307,20 @@ fa('/stws/edit/connector')p('connector;@@id')f\a('onclick="_stwStudioOpenSetting
 							"id": id, "name": name, "language": language ? language : "text",
 							"connection": connection ? connection : "",
 							"passwordEnv": passwordEnv ? passwordEnv : "",
+							"oauthTokenUrl": oauth.tokenUrl ? oauth.tokenUrl : "",
+							"oauthClientId": oauth.clientId ? oauth.clientId : "",
+							"oauthClientSecretEnv": oauth.clientSecretEnv ? oauth.clientSecretEnv : "",
+							"oauthClientAuthMethod": oauth.clientAuthMethod ? oauth.clientAuthMethod : "client_secret_post",
+							"oauthScope": oauth.scope ? oauth.scope : "",
+							"oauthResource": oauth.resource ? oauth.resource : "",
+							"oauthCsrfTokenUrl": oauth.csrfTokenUrl ? oauth.csrfTokenUrl : "",
+							"etagField": etagField ? etagField : "",
 							"passwordHint": hasPassword ? "Leave blank to keep current" : "",
 							"footer": "<button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwdelete][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>Delete</button><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"
 						}
 					)]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Edit connector" footer="@@footer"')h('id;@@id')l('Name')e(';name;@@name')\rl('Language')D('language;@@language;1;text;html;css;javascript;json;wbll;sql')\rl('Connection')e(';connection;@@connection')\a('placeholder="scheme://user\\@host/db;option=value"')\rl('Password env')e(';passwordEnv;@@passwordenv')\a('placeholder="ENV_VAR_NAME"')\rl('Password')w('password')\a('placeholder="@@passwordhint"')b('.;stwupdate;wbol;/connectors/@@id')\a('hidden')t('OK')b('.;stwdelete;wbol;/connectors/@@id')\a('hidden')t('Delete')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="Edit connector" footer="@@footer"')h('id;@@id')l('Name')e(';name;@@name')\rl('Language')D('language;@@language;1;text;html;css;javascript;json;wbll;sql')\rl('Connection')e(';connection;@@connection')\a('placeholder="scheme://user\\@host/db;option=value"')\rl('Password env')e(';passwordEnv;@@passwordenv')\a('placeholder="ENV_VAR_NAME"')\rl('Password')w('password')\a('placeholder="@@passwordhint"')\rl('OAuth token URL')e(';oauthTokenUrl;@@oauthtokenurl')\rl('OAuth client ID')e(';oauthClientId;@@oauthclientid')\rl('OAuth client secret env')e(';oauthClientSecretEnv;@@oauthclientsecretenv')\a('placeholder="ENV_VAR_NAME"')\rl('OAuth client authentication')D('oauthClientAuthMethod;@@oauthclientauthmethod;2;Form body;client_secret_post;HTTP Basic;client_secret_basic')\rl('OAuth scope')e(';oauthScope;@@oauthscope')\rl('OAuth resource')e(';oauthResource;@@oauthresource')\rl('OAuth CSRF token URL')e(';oauthCsrfTokenUrl;@@oauthcsrftokenurl')\rl('ETag field')e(';etagField;@@etagfield')b('.;stwupdate;wbol;/connectors/@@id')\a('hidden')t('OK')b('.;stwdelete;wbol;/connectors/@@id')\a('hidden')t('Delete')]]></text>
 					</layout>
 				</content><content uuid="c71NWK9R5GFesJODcw6kjls" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioSettingsDialog">
 					<name>
@@ -7322,7 +7330,7 @@ fa('/stws/edit/connector')p('connector;@@id')f\a('onclick="_stwStudioOpenSetting
 						"footer": "<button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwsubmit][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"
 					}]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="New connector" footer="@@footer"')l('ID')e(';id;')\a('required')\rl('Name')e(';name;')\rl('Language')D('language;text;1;text;html;css;javascript;json;wbll;sql')\rl('Connection')e(';connection;')\a('placeholder="scheme://user\\@host/db;option=value"')\rl('Password env')e(';passwordEnv;')\a('placeholder="ENV_VAR_NAME"')\rl('Password')w('password')b('.;stwsubmit;wbol;/connectors')\a('hidden')t('OK')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="New connector" footer="@@footer"')l('ID')e(';id;')\a('required')\rl('Name')e(';name;')\rl('Language')D('language;text;1;text;html;css;javascript;json;wbll;sql')\rl('Connection')e(';connection;')\a('placeholder="scheme://user\\@host/db;option=value"')\rl('Password env')e(';passwordEnv;')\a('placeholder="ENV_VAR_NAME"')\rl('Password')w('password')\rl('OAuth token URL')e(';oauthTokenUrl;')\rl('OAuth client ID')e(';oauthClientId;')\rl('OAuth client secret env')e(';oauthClientSecretEnv;')\a('placeholder="ENV_VAR_NAME"')\rl('OAuth client authentication')D('oauthClientAuthMethod;client_secret_post;2;Form body;client_secret_post;HTTP Basic;client_secret_basic')\rl('OAuth scope')e(';oauthScope;')\rl('OAuth resource')e(';oauthResource;')\rl('OAuth CSRF token URL')e(';oauthCsrfTokenUrl;')\rl('ETag field')e(';etagField;')b('.;stwsubmit;wbol;/connectors')\a('hidden')t('OK')]]></text>
 					</layout>
 				</content><content uuid="c3pl7PUEW2xK77bnaqpjzfn" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
 					<name>

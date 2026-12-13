@@ -693,7 +693,7 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
-				</content><content uuid="c6LiTD27dGS77UhsHoIsoLQ" origin="w4xSP56cYx8n53DB5oxNXXH" type="keypad" section="leftPanel" sequence="2">
+				</content><content uuid="c6LiTD27dGS77UhsHoIsoLQ" origin="w4xSP56cYx8n53DB5oxNXXH" type="keypad" sequence="2">
 					<name>
 						<text xml:lang="en" slug="keypad"><![CDATA[Keypad]]></text>
 					</name>
