@@ -17,13 +17,13 @@ import { STWSecurity } from "./stwSecurity.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { STWContent } from "../stwElements/stwContent.js";
 import {
-	applyPersistentChanges,
-	applyPersistentCreates,
+	applyPersistentProposal,
 	captureRevision,
 	captureWebbaseRevision,
 	isWebbaseElement,
 	validateChanges,
-	validateCreates
+	validateCreates,
+	validateMoves
 } from "./stwAssistantPersistence.js";
 import { canDevelopElement } from "./stwWebbaselets.js";
 import { broadcastStudioTreeChange } from "./stwStudioEvents.js";
@@ -636,18 +636,16 @@ function elementDisplayName(element, session) {
 	return (typeof name === "string" && name.trim()) || element?.uuid || "";
 }
 
-function elementLocalizedString(map, locale) {
-	if (!map || typeof map.get !== "function") return "";
-	const value = map.get(locale);
+function elementLocalizedString(map, session) {
+	const value = localizedValue(map, session);
 	if (typeof value === "string") return value;
 	if (value && typeof value.wbll === "string") return value.wbll;
 	return "";
 }
 
 function serializeWebbaseElement(element, session, path, parentUuid) {
-	const locale = session.placeholders?.get("@@stwlanguage") || "en";
 	const name = elementDisplayName(element, session);
-	const slug = elementLocalizedString(element.slug, locale);
+	const slug = elementLocalizedString(element.slug, session);
 	const item = {
 		uuid: element.uuid,
 		type: element instanceof STWContent ? "Content" : element.type,
@@ -657,7 +655,7 @@ function serializeWebbaseElement(element, session, path, parentUuid) {
 	if (element instanceof STWContent && element.type) item.subtype = element.type;
 	if (slug) item.slug = slug;
 	if (parentUuid) item.parentUuid = parentUuid;
-	const metadata = elementLocalizedString(element.metadata, locale);
+	const metadata = elementLocalizedString(element.metadata, session);
 	if (metadata) item.metadata = metadata;
 	if (element instanceof STWContent) {
 		if (element.section) item.section = element.section;
@@ -666,7 +664,7 @@ function serializeWebbaseElement(element, session, path, parentUuid) {
 		if (element.connector) item.connector = element.connector;
 		if (element.params) item.params = element.params;
 		if (element.query) item.query = element.query;
-		const layout = elementLocalizedString(element.layout, locale);
+		const layout = elementLocalizedString(element.layout, session);
 		if (layout) item.layout = layout;
 		if (Array.isArray(element.options) && element.options.length) {
 			item.options = element.options.map((opt) => ({
@@ -688,7 +686,7 @@ function collectWebbaseContext(session) {
 	const elements = [];
 	const visit = (node, parentPath, parentUuid) => {
 		if (!isWebbaseElement(node)) return;
-		const slug = elementLocalizedString(node.slug, locale);
+		const slug = elementLocalizedString(node.slug, session);
 		const path = !parentUuid
 			? "/"
 			: parentPath === "/"
@@ -744,7 +742,7 @@ function formatProposal(proposal, session) {
 		id: proposal.id,
 		uuid: proposal.uuid || "",
 		elementName: proposal.elementName || (element ? elementDisplayName(element, session) : proposal.uuid || ""),
-		elementType: proposal.elementType || (element ? (element instanceof STWContent ? element.type : element.type) : ""),
+		elementType: proposal.elementType || (element ? element.type : ""),
 		locale: proposal.locale,
 		changes: Object.entries(proposal.changes || {}).map(([field, proposed]) => ({
 			field,
@@ -752,6 +750,31 @@ function formatProposal(proposal, session) {
 			proposed: String(proposed)
 		}))
 	};
+	if (Array.isArray(proposal.edits) && proposal.edits.length) {
+		formatted.edits = proposal.edits.map((edit) => ({
+			uuid: edit.uuid,
+			elementName: edit.elementName,
+			elementType: edit.elementType,
+			changes: Object.entries(edit.changes || {}).map(([field, proposed]) => ({
+				field,
+				current: String(edit.current?.[field] ?? ""),
+				proposed: String(proposed)
+			}))
+		}));
+	}
+	if (Array.isArray(proposal.moves) && proposal.moves.length) {
+		formatted.moves = proposal.moves.map((move) => ({
+			uuid: move.uuid,
+			elementName: move.elementName,
+			elementType: move.elementType,
+			fromParentName: move.fromParentName,
+			targetParentUuid: move.targetParentUuid,
+			parentRefId: move.parentRefId || "",
+			targetParentName: move.targetParentName,
+			...(move.section !== undefined ? { section: move.section } : {}),
+			...(move.sequence !== undefined ? { sequence: move.sequence } : {})
+		}));
+	}
 	if (Array.isArray(proposal.creates) && proposal.creates.length) {
 		formatted.creates = proposal.creates.map((item) => ({
 			type: item.type,
@@ -874,58 +897,105 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 	if (result.creates !== undefined && !Array.isArray(result.creates)) {
 		throw new Error("Assistant service returned invalid creates");
 	}
+	if (result.edits !== undefined && !Array.isArray(result.edits)) {
+		throw new Error("Assistant service returned invalid edits");
+	}
+	if (result.moves !== undefined && !Array.isArray(result.moves)) {
+		throw new Error("Assistant service returned invalid moves");
+	}
 	let answer = result.answer;
 	let proposal = null;
-	const hasChanges = Object.keys(result.changes).length > 0;
+	const editMap = new Map();
+	if (Object.keys(result.changes).length > 0) {
+		const targetId = (typeof result.targetUuid === "string" && result.targetUuid.trim()) || uuid;
+		if (!targetId) throw new TypeError("Proposal requires an element");
+		editMap.set(targetId, { ...result.changes });
+	}
+	for (const item of result.edits || []) {
+		const targetId = typeof item?.uuid === "string" ? item.uuid.trim() : "";
+		if (!targetId || !item?.changes || typeof item.changes !== "object" || Array.isArray(item.changes)) {
+			throw new TypeError("Invalid edit entry in proposal");
+		}
+		editMap.set(targetId, { ...(editMap.get(targetId) || {}), ...item.changes });
+	}
+	const hasEdits = editMap.size > 0;
 	const hasCreates = Array.isArray(result.creates) && result.creates.length > 0;
+	const hasMoves = Array.isArray(result.moves) && result.moves.length > 0;
 	const locale = session.placeholders.get("@@stwlanguage");
-	if (hasChanges || hasCreates) {
-		let targetElement = null;
-		let targetContext = null;
-		let revision = null;
+	if (hasEdits || hasCreates || hasMoves) {
+		const normalizedEdits = [];
+		let createPlan = [];
+		let movePlan = [];
 		let webbaseRevision = null;
 		let sourceError = "";
-		if (hasChanges) {
-			const targetId = (typeof result.targetUuid === "string" && result.targetUuid.trim()) || uuid;
-			targetElement = element;
-			targetContext = context;
-			if (targetId && (!targetElement || targetElement.uuid !== targetId)) {
-				({ element: targetElement, context: targetContext } = await readElementContext(session, targetId));
-			}
-			if (!targetElement) throw new TypeError("Proposal requires an element");
-			validateChanges(targetElement, locale, result.changes);
-			try {
-				revision = captureRevision(targetElement, { webbaseOnly: true });
-			} catch (error) {
-				sourceError = error.message;
+		if (hasEdits) {
+			for (const [targetId, changes] of editMap) {
+				let targetElement = element;
+				let targetContext = context;
+				if (!targetElement || targetElement.uuid !== targetId) {
+					({ element: targetElement, context: targetContext } = await readElementContext(session, targetId));
+				}
+				validateChanges(targetElement, locale, changes);
+				let elementHash = "";
+				try {
+					const rev = captureRevision(targetElement, { webbaseOnly: true });
+					elementHash = rev.elementHash;
+				} catch (error) {
+					sourceError = sourceError || error.message;
+				}
+				normalizedEdits.push({
+					uuid: targetElement.uuid,
+					elementName: elementDisplayName(targetElement, session),
+					elementType: targetElement.type,
+					changes,
+					current: targetContext,
+					elementHash
+				});
 			}
 		}
 		if (hasCreates) {
-			validateCreates(session.portal, locale, result.creates);
-			try {
-				webbaseRevision = captureWebbaseRevision();
-			} catch (error) {
-				sourceError = sourceError || error.message;
-			}
+			createPlan = validateCreates(session.portal, locale, result.creates);
 		}
-		if ((!hasChanges || revision) && (!hasCreates || webbaseRevision)) {
+		if (hasMoves) {
+			movePlan = validateMoves(session.portal, locale, result.moves, createPlan);
+		}
+		try {
+			webbaseRevision = captureWebbaseRevision();
+		} catch (error) {
+			sourceError = sourceError || error.message;
+		}
+		if (!sourceError && webbaseRevision) {
+			const primaryEdit = normalizedEdits[0] || null;
 			proposal = {
 				id: randomUUID(),
 				proposalId: typeof result.proposalId === "string" ? result.proposalId : "",
-				uuid: targetElement?.uuid || "",
-				elementName: targetElement ? elementDisplayName(targetElement, session) : "",
-				elementType: targetElement ? targetElement.type : "",
+				uuid: primaryEdit?.uuid || "",
+				elementName: primaryEdit?.elementName || "",
+				elementType: primaryEdit?.elementType || "",
 				locale,
-				changes: hasChanges ? result.changes : {},
-				current: targetContext,
-				revision,
+				changes: primaryEdit ? primaryEdit.changes : {},
+				current: primaryEdit ? primaryEdit.current : null,
+				edits: normalizedEdits,
 				creates: hasCreates ? result.creates : [],
+				moves: movePlan.map((m) => ({
+					uuid: m.uuid,
+					elementName: elementDisplayName(m.element, session),
+					elementType: m.type,
+					fromParentUuid: m.element.parent?.uuid || "",
+					fromParentName: m.element.parent ? elementDisplayName(m.element.parent, session) : "",
+					targetParentUuid: m.targetParentUuid,
+					parentRefId: m.targetParentRefId || "",
+					targetParentName: m.targetParentName,
+					...(m.section !== undefined ? { section: m.section } : {}),
+					...(m.sequence !== undefined ? { sequence: m.sequence } : {})
+				})),
+				rawMoves: hasMoves ? result.moves : [],
 				webbaseRevision,
 				expires: Date.now() + 600000
 			};
 			session.states.set(proposalKey, proposal);
 		} else {
-			answer += `\n(Cannot save this proposal: ${sourceError})`;
+			answer += `\n(Cannot save this proposal: ${sourceError || "webbase.wbol is unavailable"})`;
 		}
 	}
 	state.uuid = uuid;
@@ -940,18 +1010,32 @@ async function apply(session, fetchImpl) {
 	if (!proposal || Date.now() > proposal.expires) throw new Error("Proposal expired or not found");
 	if (session.placeholders.get("@@stwlanguage") !== proposal.locale) throw new Error("Language changed; request a new proposal");
 	if (!session.portal.langs.includes(proposal.locale)) throw new Error("Language is no longer available");
-	const hasChanges = proposal.changes && Object.keys(proposal.changes).length > 0;
-	const hasCreates = Array.isArray(proposal.creates) && proposal.creates.length > 0;
+	const edits = Array.isArray(proposal.edits) && proposal.edits.length
+		? proposal.edits
+		: (proposal.changes && Object.keys(proposal.changes).length
+			? [{ uuid: proposal.uuid, elementName: proposal.elementName, changes: proposal.changes }]
+			: []);
+	const creates = Array.isArray(proposal.creates) ? proposal.creates : [];
+	const rawMoves = Array.isArray(proposal.rawMoves) ? proposal.rawMoves : [];
+	for (const edit of edits) webbaseElement(session, edit.uuid);
+	for (const move of rawMoves) webbaseElement(session, move.uuid);
+	const { created, moved, edited } = applyPersistentProposal(
+		session.portal,
+		proposal.locale,
+		{ edits, creates, moves: rawMoves },
+		proposal.webbaseRevision
+	);
 	const summaryParts = [];
-	if (hasChanges) {
-		const element = webbaseElement(session, proposal.uuid);
-		applyPersistentChanges(element, proposal.locale, proposal.changes, proposal.revision, { webbaseOnly: true });
-		summaryParts.push(`Applied changes to ${proposal.elementName || proposal.uuid}`);
+	if (edited.length === 1) {
+		summaryParts.push(`Applied changes to ${edits[0].elementName || edits[0].uuid}`);
+	} else if (edited.length > 1) {
+		summaryParts.push(`Applied changes to ${edited.length} elements`);
 	}
-	if (hasCreates) {
-		const createRevision = hasChanges ? captureWebbaseRevision() : proposal.webbaseRevision;
-		const created = applyPersistentCreates(session.portal, proposal.locale, proposal.creates, createRevision);
+	if (created.length) {
 		summaryParts.push(`Created ${created.length} element${created.length === 1 ? "" : "s"}`);
+	}
+	if (moved.length) {
+		summaryParts.push(`Moved ${moved.length} element${moved.length === 1 ? "" : "s"}`);
 	}
 	broadcastStudioTreeChange();
 	await sendFeedback(proposal, "accepted", fetchImpl);

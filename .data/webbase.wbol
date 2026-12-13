@@ -58,8 +58,8 @@
 		</content><area uuid="a0BjSdqsQcOeixEnhQoYFXI" origin="w4xSP56cYx8n53DB5oxNXXH" inheritContents="true"><name><text xml:lang="en" slug="registry">Registry</text></name><metadata><text xml:lang="en">{
 	"created": "2026-12-10T19:01:24.380Z",
 	"author": "john.h",
-	"modified": "2026-12-10T19:03:40.832Z"
-}</text></metadata><visibility><role id="developer" visibility="true"/></visibility><children><page uuid="p6v9TviSz2iiLu9StaJrhVk" origin="w4xSP56cYx8n53DB5oxNXXH">
+	"modified": "2026-12-13T08:32:23.459Z"
+}</text></metadata><visibility><role id="user" visibility="true"/><role id="developer" visibility="true"/></visibility><children><page uuid="p6v9TviSz2iiLu9StaJrhVk" origin="w4xSP56cYx8n53DB5oxNXXH">
 			<name>
 				<text xml:lang="en" slug="customers"><![CDATA[Customers]]></text>
 			</name>
@@ -83,19 +83,23 @@ FROM
 { ORDER BY
     [@orderby] }</query>
 					<layout><text xml:lang="en">\s('caption="Customers @customernumber" rows="3" nodata="&lt;span&gt;No customer name found that includes &lt;b&gt;@txt&lt;/b&gt;&lt;/span&gt;"')
-l('Name;1')a('/registry/customers')pe
+l('Name;1')a('/registry/customer')pe
 l('Contact last name;')f
 l('Contact name;')f
 lf
 
-b(';stwsearch')b(';stwreset')</text><text xml:lang="it"/></layout>
+b(';stwsearch')b(';stwreset')</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
 					<metadata><text xml:lang="en">{
-	"modified": "2026-12-11T01:03:03.620Z"
+	"modified": "2026-12-13T07:44:24.077Z"
 }</text></metadata>
-				</content><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="2">
+				</content></children>
+			
+		<metadata><text xml:lang="en">{
+	"modified": "2026-12-13T08:02:06.906Z"
+}</text></metadata></page><page uuid="p6J0NxukuNOpxjfvLNmV7XN" origin="w4xSP56cYx8n53DB5oxNXXH"><name><text xml:lang="it" slug="customer">Customer</text></name><children><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1">
 					<name>
 						<text xml:lang="en" slug="customer"><![CDATA[Customer]]></text>
 					</name>
@@ -115,12 +119,50 @@ l\tf</text></layout>
 					</visibility>
 				<metadata><text xml:lang="en">{
 	"modified": "2026-12-10T18:08:36.000Z"
-}</text></metadata></content></children>
-			<visibility>
-				<role id="guest" visibility="true"/>
-				<role id="user" visibility="true"/>
-			</visibility>
-		</page></children></area><area uuid="a47tXeNOmP2wM11l88YdWco" origin="w4xSP56cYx8n53DB5oxNXXH" mainpage="p34LnCIbs7sXTmCjdkaLn34">
+}</text></metadata></content><content uuid="c5ry3LEg6vXXTlJOzaAdsCM" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="2"><name><text xml:lang="it" slug="orders">Orders</text></name><query connector="mysqlsample">SELECT
+    orderNumber,
+    orderDate,
+    requiredDate,
+    shippedDate,
+    status,
+    comments
+FROM
+    orders
+WHERE
+    '@customernumber' REGEXP '^[0-9]+$'
+    AND customerNumber = CAST('@customernumber' AS UNSIGNED)
+ORDER BY
+    orderDate DESC,
+    orderNumber DESC</query><layout><text xml:lang="it">\s('caption="Orders @customerNumber" nodata="No orders found for this customer."')
+l('Order #')a('/registry/customer/order-details')p('ordernumber;@@ordernumber')f
+l('Order date')f
+l('Required date')f
+l('Shipped date')f
+l('Status')f
+l('Comments')f</text></layout><metadata><text xml:lang="en">{
+	"modified": "2026-12-13T08:05:05.238Z"
+}</text></metadata></content><content uuid="c0uyjZd9PkVnOtSsnXULW42" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="modal"><name><text xml:lang="it" slug="order-details">Order details</text></name><query connector="mysqlsample">SELECT
+    od.orderLineNumber,
+    od.productCode,
+    p.productName,
+    od.quantityOrdered,
+    od.priceEach,
+    od.quantityOrdered * od.priceEach AS lineTotal,
+    od.orderNumber
+FROM
+    orderdetails od
+    JOIN products p ON p.productCode = od.productCode
+WHERE
+    '@ordernumber' REGEXP '^[0-9]+$'
+    AND od.orderNumber = CAST('@ordernumber' AS UNSIGNED)
+ORDER BY
+    od.orderLineNumber</query><layout><text xml:lang="it">\s('caption="Order details{ #@@ordernumber}" nodata="No line items found for this order."')
+l('#')f
+l('Product code')f
+l('Product')f
+l('Qty')f('#,##0')
+l('Unit price')f('#,##0.00')
+l('Line total')f('#,##0.00')</text></layout></content></children></page></children></area><area uuid="a47tXeNOmP2wM11l88YdWco" origin="w4xSP56cYx8n53DB5oxNXXH" mainpage="p34LnCIbs7sXTmCjdkaLn34">
 			<name>
 				<text xml:lang="en" slug="quality"><![CDATA[Quality]]></text>
 			</name>
@@ -619,6 +661,26 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
+				</content><content uuid="c4cD4V7unAZJo9aUXtrZRoH" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" sequence="1">
+					<name>
+						<text xml:lang="en" slug="files"><![CDATA[Files]]></text>
+					</name>
+					<query connector="node"><![CDATA[
+const fs = require("node:fs");
+console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
+    .map(entry => ({ name: entry.name, type: entry.isDirectory() ? "directory" : "file" }))));
+]]></query>
+				</content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i" origin="w4xSP56cYx8n53DB5oxNXXH" type="list" sequence="5">
+					<name>
+						<text xml:lang="en" slug="objects"><![CDATA[Objects]]></text>
+					</name>
+					<query connector="objects" parameters="id=3&amp;id=5&amp;id=10"><![CDATA[$.({"name":name,"color":data.color})]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('rownumber="False" closable header="This data comes from the API: https://api.restful-api.dev/objects"')]]></text>
+					</layout>
+					<visibility>
+						<role id="guest" visibility="true"/>
+					</visibility>
 				</content><content uuid="c5B17joaUJGDnbYu9ft7xlH" origin="w4xSP56cYx8n53DB5oxNXXH" type="calendar" section="leftPanel" sequence="1">
 					<name>
 						<text xml:lang="en" slug="calendar"><![CDATA[Calendar]]></text>
@@ -642,7 +704,9 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 						<role id="developer" visibility="true"/>
 					</visibility>
 				</content></children>
-		</page><page uuid="p1A2qniQRLBnJMB0nkXiuse" origin="w4xSP56cYx8n53DB5oxNXXH">
+		<metadata><text xml:lang="en">{
+	"modified": "2026-12-13T06:20:01.391Z"
+}</text></metadata></page><page uuid="p1A2qniQRLBnJMB0nkXiuse" origin="w4xSP56cYx8n53DB5oxNXXH">
 			<name>
 				<text xml:lang="en" slug="sales"><![CDATA[Sales]]></text>
 			</name>
@@ -657,41 +721,16 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 				
 				
 				
-			<content uuid="c0d6N4cxrymgBbbkYl8MjcW" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="rightPanel" sequence="1">
-					<name>
-						<text xml:lang="en" slug="offices"><![CDATA[Offices]]></text>
-					</name>
+			<content uuid="c0d6N4cxrymgBbbkYl8MjcW" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="1.01">
+					<name><text xml:lang="en" slug="offices">Offices</text><text xml:lang="it" slug="offices">Offices</text></name>
 					<query connector="mysqlsample"><![CDATA[select * from offices]]></query>
-					<layout>
-						<!--text
-						xml:lang="en"><![CDATA[\s('caption="Offices"
-						key="officeId"')l('City')hel('Tel.')e('tel')b(';stwdelete')t('-')b(';stwinsert')t('+')]]></text-->
-						<text xml:lang="en"><![CDATA[\s('caption="Offices" key="officeId" footer="This is a footer" header="This is a header" collapsible')]]></text>
-					</layout>
+					<layout><text xml:lang="en">\s('caption="Offices" key="officeId" footer="This is a footer" header="This is a header" collapsible')</text><text xml:lang="it">\s('caption="Offices" key="officeId" footer="This is a footer" header="This is a header" collapsible')</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
-				</content><content uuid="c4cD4V7unAZJo9aUXtrZRoH" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" sequence="1">
-					<name>
-						<text xml:lang="en" slug="files"><![CDATA[Files]]></text>
-					</name>
-					<query connector="node"><![CDATA[
-const fs = require("node:fs");
-console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
-    .map(entry => ({ name: entry.name, type: entry.isDirectory() ? "directory" : "file" }))));
-]]></query>
-				</content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i" origin="w4xSP56cYx8n53DB5oxNXXH" type="list" sequence="5">
-					<name>
-						<text xml:lang="en" slug="objects"><![CDATA[Objects]]></text>
-					</name>
-					<query connector="objects" parameters="id=3&amp;id=5&amp;id=10"><![CDATA[$.({"name":name,"color":data.color})]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('rownumber="False" closable header="This data comes from the API: https://api.restful-api.dev/objects"')]]></text>
-					</layout>
-					<visibility>
-						<role id="guest" visibility="true"/>
-					</visibility>
-				</content><content uuid="c7vXbGLD0BU8csgY8SgO6aF" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="1">
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-13T06:19:35.659Z"
+}</text></metadata></content><content uuid="c7vXbGLD0BU8csgY8SgO6aF" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="1">
 					<name>
 						<text xml:lang="en" slug="employees"><![CDATA[Employees]]></text>
 					</name>
@@ -705,7 +744,7 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 								lf
 								l('Title;3')f]]></text>
 					</layout>
-				</content></children>
+				</content><content uuid="c2mZWu6ViQTtzPXbmpWIAIE" origin="w4xSP56cYx8n53DB5oxNXXH" type="text" section="main" sequence="0"><name><text xml:lang="it" slug="ai-assistant-note">AI Assistant Note</text></name><layout><text xml:lang="it">The AI Assistant made this content</text></layout></content></children>
 			<metadata>
 				<text xml:lang="en">{
 					"modified": "2026-12-02T13:14:40.241Z"

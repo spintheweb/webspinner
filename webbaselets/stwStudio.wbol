@@ -4087,14 +4087,78 @@ function _stwAiEscape(text) {
 		.replaceAll('"', "&quot;");
 }
 
-function _stwAiInlineMarkdown(text) {
-	return _stwAiEscape(text)
-		.replace(/`([^`\n]+)`/g, "<code>$1</code>")
+function _stwAiInlineMarkdown(text, resolveElement) {
+	const tokens = [];
+	const stash = html => {
+		const idx = tokens.length;
+		tokens.push(html);
+		return `\u0000${idx}\u0000`;
+	};
+	const resolve = uuid => {
+		if (typeof resolveElement !== "function") return null;
+		const res = resolveElement(uuid);
+		if (!res) return null;
+		return typeof res === "string" ? { html: res, name: "", slug: "", path: "" } : res;
+	};
+	const isNameMatch = (raw, info) => {
+		const clean = String(raw || "").trim().toLowerCase();
+		if (!clean) return false;
+		return (info.name && clean === info.name.toLowerCase()) || (info.slug && clean === info.slug.toLowerCase());
+	};
+	const isMetaParen = prefix => {
+		const stripped = String(prefix || "")
+			.replace(/`[^`\n]*`/g, " ")
+			.replace(/\/[A-Za-z0-9_\/-]*/g, " ")
+			.replace(/\b(?:uuid|targetuuid|id|path|slug|url)\b/gi, " ");
+		return /^[\s,:;.\-]*$/.test(stripped);
+	};
+	let out = _stwAiEscape(text);
+	if (typeof resolveElement === "function") {
+		out = out.replace(/(?:\*\*([^*\n]+)\*\*|`([^`\n]+)`)\s*((?:page|area|content|portal|webbase|form|table)\b)?\s*\(([^)\n]*?)`?([wapc][0-9A-Za-z]{21,22})`?\s*\)/gi, (full, bold, code, typeWord, prefix, uuid) => {
+			const info = resolve(uuid);
+			if (!info || !isNameMatch(bold || code, info) || !isMetaParen(prefix)) return full;
+			return `${stash(info.html)}${typeWord ? ` ${typeWord}` : ""}`;
+		});
+		out = out.replace(/\b((?:[A-Za-z0-9][\w-]*\s+){0,4}?[A-Za-z0-9][\w-]*)(\s+(?:page|area|content|portal|webbase|form|table)\b)?\s*\(([^)\n]*?)`?([wapc][0-9A-Za-z]{21,22})`?\s*\)/gi, (full, words, typeWord, prefix, uuid) => {
+			const info = resolve(uuid);
+			if (!info || !isMetaParen(prefix)) return full;
+			const lower = words.toLowerCase();
+			let matchedLen = 0;
+			for (const candidate of [info.name, info.slug]) {
+				const c = String(candidate || "").trim().toLowerCase();
+				if (!c) continue;
+				if (lower === c || (lower.endsWith(c) && /\s/.test(lower[lower.length - c.length - 1] || ""))) {
+					matchedLen = Math.max(matchedLen, c.length);
+				}
+			}
+			if (!matchedLen) return full;
+			const leading = words.slice(0, words.length - matchedLen);
+			return `${leading}${stash(info.html)}${typeWord || ""}`;
+		});
+		out = out.replace(/\(([^)\n]*?)`?([wapc][0-9A-Za-z]{21,22})`?\s*\)/gi, (full, prefix, uuid) => {
+			const info = resolve(uuid);
+			if (!info || !isMetaParen(prefix)) return full;
+			return stash(info.html);
+		});
+	}
+	out = out.replace(/`([^`\n]+)`/g, (_match, code) => {
+		const info = resolve(code.trim());
+		return info ? stash(info.html) : stash(`<code>${code}</code>`);
+	});
+	if (typeof resolveElement === "function") {
+		out = out.replace(/\b[wapc][0-9A-Za-z]{21,22}\b/g, match => {
+			const info = resolve(match);
+			return info ? stash(info.html) : match;
+		});
+	}
+	return out
 		.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-		.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+		.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>")
+		.replace(/\u0000(\d+)\u0000/g, (_match, idx) => tokens[Number(idx)] ?? "");
 }
 
-function _stwAiRenderMarkdown(source) {
+function _stwAiRenderMarkdown(source, resolveElement) {
+	const inline = value => _stwAiInlineMarkdown(value, resolveElement);
 	const text = String(source ?? "").replace(/\r\n?/g, "\n");
 	const blocks = [];
 	const fenceRe = /```([A-Za-z0-9_-]*)\n([\s\S]*?)```/g;
@@ -4118,7 +4182,7 @@ function _stwAiRenderMarkdown(source) {
 		let para = [];
 		const flushPara = () => {
 			if (!para.length) return;
-			html.push(`<p>${para.map(_stwAiInlineMarkdown).join("<br>")}</p>`);
+			html.push(`<p>${para.map(inline).join("<br>")}</p>`);
 			para = [];
 		};
 		const flushList = () => {
@@ -4138,21 +4202,21 @@ function _stwAiRenderMarkdown(source) {
 				flushPara();
 				flushList();
 				const level = Math.min(4, heading[1].length + 2);
-				html.push(`<h${level}>${_stwAiInlineMarkdown(heading[2])}</h${level}>`);
+				html.push(`<h${level}>${inline(heading[2])}</h${level}>`);
 				continue;
 			}
 			const ul = /^[-*]\s+(.+)$/.exec(trimmed);
 			if (ul) {
 				flushPara();
 				if (listTag !== "ul") { flushList(); listTag = "ul"; html.push("<ul>"); }
-				html.push(`<li>${_stwAiInlineMarkdown(ul[1])}</li>`);
+				html.push(`<li>${inline(ul[1])}</li>`);
 				continue;
 			}
 			const ol = /^\d+\.\s+(.+)$/.exec(trimmed);
 			if (ol) {
 				flushPara();
 				if (listTag !== "ol") { flushList(); listTag = "ol"; html.push("<ol>"); }
-				html.push(`<li>${_stwAiInlineMarkdown(ol[1])}</li>`);
+				html.push(`<li>${inline(ol[1])}</li>`);
 				continue;
 			}
 			flushList();
@@ -4161,7 +4225,7 @@ function _stwAiRenderMarkdown(source) {
 		flushPara();
 		flushList();
 	}
-	return html.join("") || `<p>${_stwAiInlineMarkdown(text)}</p>`;
+	return html.join("") || `<p>${inline(text)}</p>`;
 }
 
 function _stwAiElementIcon(type, subtype) {
@@ -4211,6 +4275,24 @@ function _stwStudioAssistantInit() {
 	const sendBtn = shell.querySelector('[data-ai-action="send"]');
 
 	const findElement = uuid => (state.scope.elements || []).find(item => item.uuid === uuid);
+
+	const resolveElementRef = uuid => {
+		const item = findElement(uuid);
+		if (!item) return "";
+		const icon = _stwAiElementIcon(item.type, item.subtype);
+		const label = item.name || item.slug || item.path || item.uuid;
+		const title = `${item.path || item.name} (${item.uuid}) — Click to highlight in Webbase tree`;
+		return `<a href="#" class="stwAiElemRef" data-ai-reveal="${_stwAiEscape(item.uuid)}" title="${_stwAiEscape(title)}"><i class="fa-light fa-fw fa-${icon}" aria-hidden="true"></i>${_stwAiEscape(label)}</a>`;
+	};
+
+	const lookupElementRef = uuid => {
+		const html = resolveElementRef(uuid);
+		if (!html) return null;
+		const item = findElement(uuid);
+		return { html, name: item.name || "", slug: item.slug || "", path: item.path || "" };
+	};
+
+	const renderElementRef = uuid => resolveElementRef(uuid) || `<code>${_stwAiEscape(uuid)}</code>`;
 
 	const selectedTreeUuid = () => {
 		const tree = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
@@ -4291,19 +4373,32 @@ function _stwStudioAssistantInit() {
 					const badge = msg.status === "applied"
 						? `<div class="stwAiAppliedBadge"><i class="fa-light fa-circle-check" aria-hidden="true"></i> Saved to webbase.wbol</div>`
 						: "";
-					parts.push(`<div class="stwAiMsg stwAiMsgAssistant">${badge}<div class="stwAiMsgBody">${_stwAiRenderMarkdown(msg.content)}</div></div>`);
+					parts.push(`<div class="stwAiMsg stwAiMsgAssistant">${badge}<div class="stwAiMsgBody">${_stwAiRenderMarkdown(msg.content, lookupElementRef)}</div></div>`);
 				}
 			}
 		}
 
-		if (state.proposal && (state.proposal.changes?.length || state.proposal.creates?.length)) {
-			const diffs = (state.proposal.changes || []).map(change => `
+		if (state.proposal && (state.proposal.edits?.length || state.proposal.changes?.length || state.proposal.creates?.length || state.proposal.moves?.length)) {
+			const renderChangeList = (list) => (list || []).map(change => `
 				<div class="stwAiDiff">
 					<div class="stwAiDiffField">${_stwAiEscape(change.field)}</div>
 					${change.current ? `<pre class="stwAiDiffDel">- ${_stwAiEscape(change.current)}</pre>` : ""}
 					<pre class="stwAiDiffAdd">+ ${_stwAiEscape(change.proposed)}</pre>
 				</div>
 			`).join("");
+			const editEntries = Array.isArray(state.proposal.edits) && state.proposal.edits.length
+				? state.proposal.edits
+				: (state.proposal.changes?.length
+					? [{ uuid: state.proposal.uuid, elementName: state.proposal.elementName, changes: state.proposal.changes }]
+					: []);
+			const diffs = editEntries.length > 1
+				? editEntries.map(entry => `
+					<div class="stwAiDiff">
+						<div class="stwAiDiffField">Edit: ${_stwAiEscape(entry.elementName || entry.uuid)} ${renderElementRef(entry.uuid)}</div>
+					</div>
+					${renderChangeList(entry.changes)}
+				`).join("")
+				: renderChangeList(editEntries[0]?.changes);
 			const createsHtml = (state.proposal.creates || []).map(item => {
 				const kind = item.type === "Content" ? `Content (${item.subtype})` : item.type;
 				const meta = [
@@ -4318,21 +4413,40 @@ function _stwStudioAssistantInit() {
 					<pre class="stwAiDiffAdd">${_stwAiEscape(meta)}</pre>
 				</div>`;
 			}).join("");
-			const hasEdit = Boolean(state.proposal.changes?.length);
-			const hasCreate = Boolean(state.proposal.creates?.length);
-			const headingText = hasEdit && hasCreate
-				? `Proposed edit (${_stwAiEscape(state.proposal.elementName)}) + ${state.proposal.creates.length} new element${state.proposal.creates.length === 1 ? "" : "s"}`
-				: hasCreate
-					? `Proposed scaffold: <strong>${state.proposal.creates.length} new element${state.proposal.creates.length === 1 ? "" : "s"}</strong>`
-					: `Proposed edit: <strong>${_stwAiEscape(state.proposal.elementName)}</strong>`;
+			const movesHtml = (state.proposal.moves || []).map(item => {
+				const meta = [
+					`${item.fromParentName || "(root)"} → ${item.targetParentName || item.targetParentUuid}`,
+					item.section !== undefined ? `section: ${item.section || "(none)"}` : "",
+					item.sequence !== undefined ? `sequence: ${item.sequence || "(none)"}` : ""
+				].filter(Boolean).join(" · ");
+				return `
+				<div class="stwAiDiff">
+					<div class="stwAiDiffField">Move ${_stwAiEscape(item.elementType)}: ${_stwAiEscape(item.elementName)}${item.uuid ? ` ${renderElementRef(item.uuid)}` : ""}</div>
+					<pre class="stwAiDiffAdd">${_stwAiEscape(meta)}</pre>
+				</div>`;
+			}).join("");
+			const summaryParts = [];
+			if (editEntries.length === 1) {
+				summaryParts.push(`edit <strong>${_stwAiEscape(editEntries[0].elementName || editEntries[0].uuid)}</strong>`);
+			} else if (editEntries.length > 1) {
+				summaryParts.push(`<strong>${editEntries.length} edits</strong>`);
+			}
+			if (state.proposal.creates?.length) {
+				summaryParts.push(`<strong>${state.proposal.creates.length} new element${state.proposal.creates.length === 1 ? "" : "s"}</strong>`);
+			}
+			if (state.proposal.moves?.length) {
+				summaryParts.push(`<strong>${state.proposal.moves.length} move${state.proposal.moves.length === 1 ? "" : "s"}</strong>`);
+			}
+			const headingText = `Proposed ${summaryParts.join(" + ")}`;
+			const singleUuid = editEntries.length === 1 ? editEntries[0].uuid : "";
 			parts.push(`
 				<div class="stwAiProposal">
 					<div class="stwAiProposalHead">
 						<i class="fa-light fa-file-pen" aria-hidden="true"></i>
 						<span>${headingText}</span>
-						${state.proposal.uuid ? `<code>${_stwAiEscape(state.proposal.uuid)}</code>` : ""}
+						${singleUuid ? renderElementRef(singleUuid) : ""}
 					</div>
-					<div class="stwAiProposalDiffs">${diffs}${createsHtml}</div>
+					<div class="stwAiProposalDiffs">${diffs}${createsHtml}${movesHtml}</div>
 					<div class="stwAiProposalActions">
 						<button type="button" class="stwAiBtnPrimary" data-ai-action="apply"${state.busy ? " disabled" : ""}><i class="fa-light fa-check" aria-hidden="true"></i> Apply</button>
 						<button type="button" class="stwAiBtnGhost" data-ai-action="reject"${state.busy ? " disabled" : ""}>Dismiss</button>
@@ -4517,6 +4631,14 @@ function _stwStudioAssistantInit() {
 	});
 
 	shell.addEventListener("click", event => {
+		const reveal = event.target.closest("[data-ai-reveal]");
+		if (reveal) {
+			event.preventDefault();
+			if (reveal.dataset.aiReveal && typeof _stwStudioRevealElement === "function") {
+				void _stwStudioRevealElement(reveal.dataset.aiReveal).then(() => syncSelectedFromTree()).catch(() => {});
+			}
+			return;
+		}
 		const copyBtn = event.target.closest(".stwAiCopyBtn");
 		if (copyBtn) {
 			const code = copyBtn.closest(".stwAiCodeBlock")?.querySelector("code")?.textContent || "";
@@ -5920,8 +6042,8 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	gap: 0.25rem;
 }
 
-.stwAiIconBtn,
-.stwAiMiniBtn {
+.stwStudioAssistant .stwAiIconBtn,
+.stwStudioAssistant .stwAiMiniBtn {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.3rem;
@@ -5934,6 +6056,22 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	font-size: small;
 	min-width: auto;
 	margin: 0;
+}
+
+.stwStudioAssistant button:has(i[class*="fa-"]).stwAiIconBtn,
+.stwStudioAssistant button:has(i[class*="fa-"]).stwAiMiniBtn,
+.stwStudioAssistant button:has(i[class*="fa-"]).stwAiBtnPrimary,
+.stwStudioAssistant button:has(i[class*="fa-"]).stwAiBtnGhost {
+	width: auto;
+	min-width: auto;
+}
+
+.stwStudioAssistant button.stwAiIconBtn > i,
+.stwStudioAssistant button.stwAiMiniBtn > i,
+.stwStudioAssistant button.stwAiSendBtn > i,
+.stwStudioAssistant button.stwAiBtnPrimary > i,
+.stwStudioAssistant button.stwAiBtnGhost > i {
+	width: auto;
 }
 
 .stwAiIconBtn:hover,
@@ -6059,6 +6197,7 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 .stwAiMsg {
 	display: flex;
 	flex-direction: column;
+	flex: 0 0 auto;
 	gap: 0.25rem;
 	max-width: 100%;
 	line-height: 1.45;
@@ -6181,12 +6320,14 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	background: var(--bg-faint);
 	display: flex;
 	flex-direction: column;
+	flex: 0 0 auto;
 }
 
 .stwAiProposalHead {
 	display: flex;
 	align-items: center;
 	gap: 0.4rem;
+	flex: 0 0 auto;
 	flex-wrap: wrap;
 	padding: 0.45rem 0.65rem;
 	border-bottom: thin solid var(--border);
@@ -6197,6 +6338,35 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	margin-inline-start: auto;
 	font-size: 0.75rem;
 	opacity: 0.75;
+}
+
+.stwAiElemRef {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	padding: 0.05rem 0.35rem;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--special) 14%, transparent);
+	color: var(--special);
+	text-decoration: none;
+	font-family: monospace;
+	font-size: 0.85em;
+	cursor: pointer;
+}
+
+.stwAiElemRef:hover {
+	background: color-mix(in srgb, var(--special) 24%, transparent);
+	text-decoration: underline;
+}
+
+.stwAiProposalHead .stwAiElemRef {
+	margin-inline-start: auto;
+	font-size: 0.75rem;
+}
+
+.stwAiDiffField .stwAiElemRef {
+	text-transform: none;
+	margin-inline-start: 0.35rem;
 }
 
 .stwAiProposalDiffs {
@@ -6235,14 +6405,16 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 
 .stwAiProposalActions {
 	display: flex;
+	flex: 0 0 auto;
+	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: 0.4rem;
 	padding: 0.45rem 0.65rem;
 	border-top: thin solid var(--border);
 }
 
-.stwAiBtnPrimary,
-.stwAiBtnGhost {
+.stwStudioAssistant button.stwAiBtnPrimary,
+.stwStudioAssistant button.stwAiBtnGhost {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.3rem;
@@ -6250,17 +6422,19 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	border-radius: 5px;
 	cursor: pointer;
 	font-size: small;
+	line-height: normal;
 	margin: 0;
 	min-width: auto;
+	flex: 0 0 auto;
 }
 
-.stwAiBtnPrimary {
+.stwStudioAssistant button.stwAiBtnPrimary {
 	background: var(--special);
 	color: var(--on-special);
 	border: thin solid var(--special);
 }
 
-.stwAiBtnGhost {
+.stwStudioAssistant button.stwAiBtnGhost {
 	background: transparent;
 	color: inherit;
 	border: thin solid var(--border);
@@ -6268,6 +6442,7 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 
 .stwAiThinking {
 	display: inline-flex;
+	flex: 0 0 auto;
 	align-items: center;
 	gap: 0.45rem;
 	font-size: small;
@@ -6277,6 +6452,7 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 
 .stwAiError {
 	display: flex;
+	flex: 0 0 auto;
 	align-items: flex-start;
 	gap: 0.4rem;
 	padding: 0.45rem 0.6rem;
@@ -6407,7 +6583,8 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	margin: 0;
 }
 
-.stwAiSendBtn {
+.stwStudioAssistant button.stwAiSendBtn,
+.stwStudioAssistant button:has(i[class*="fa-"]).stwAiSendBtn {
 	flex: 0 0 auto;
 	width: 2rem;
 	height: 2rem;
@@ -6423,7 +6600,7 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	margin: 0;
 }
 
-.stwAiSendBtn:disabled {
+.stwStudioAssistant button.stwAiSendBtn:disabled {
 	opacity: 0.4;
 	cursor: default;
 }

@@ -24,8 +24,10 @@ import { STWPage } from "../stwElements/stwPage.js";
 import { STWContent } from "../stwElements/stwContent.js";
 
 const localized = ["name", "slug", "metadata", "layout"];
-const contentOnly = new Set(["query", "params", "cssClass", "layout"]);
-const allowed = new Set([...localized, "query", "params", "cssClass"]);
+const contentOnly = new Set(["query", "params", "cssClass", "layout", "section", "sequence"]);
+const allowed = new Set([...localized, "query", "params", "cssClass", "section", "sequence"]);
+const validSections = new Set(["header", "footer", "main", "leftPanel", "rightPanel", "modeless", "modal", "alert"]);
+const decimalPattern = /^-?\d+(?:\.\d+)?$/;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 
 class AssistantConflictError extends Error {}
@@ -120,6 +122,8 @@ function definitionValue(definition, field, locale) {
 	if (field === "query") return definition.query || "";
 	if (field === "params") return definition.params || "";
 	if (field === "cssClass") return definition.class || "";
+	if (field === "section") return definition.section || "";
+	if (field === "sequence") return definition.sequence === undefined || definition.sequence === null ? "" : String(definition.sequence);
 	return definition[field]?.[locale] || "";
 }
 
@@ -140,13 +144,19 @@ function validateChanges(element, locale, changes) {
 		throw new TypeError("Invalid change proposal");
 	}
 	if (!(element instanceof STWContent) && Object.keys(changes).some((field) => contentOnly.has(field))) {
-		throw new TypeError("Only content elements have a query, params, cssClass, or layout");
+		throw new TypeError("Only content elements have a section, sequence, query, params, cssClass, or layout");
 	}
 	if (element.type === "Portal" && "slug" in changes) {
 		throw new TypeError("Portal elements do not have a slug");
 	}
 	if ("slug" in changes && (!changes.slug || changes.slug !== normalizeSlug(changes.slug))) {
 		throw new TypeError("Slug must contain only lowercase letters, digits, underscores, hyphens or periods");
+	}
+	if ("section" in changes && changes.section !== "" && !validSections.has(changes.section)) {
+		throw new TypeError("Section must be empty or one of: header, footer, main, leftPanel, rightPanel, modeless, modal, alert");
+	}
+	if ("sequence" in changes && changes.sequence !== "" && !decimalPattern.test(changes.sequence)) {
+		throw new TypeError("Sequence must be a valid decimal number or empty");
 	}
 	const definition = serializeSTWElement(element);
 	definition.children = [];
@@ -192,17 +202,19 @@ function writeLocalized(document, node, field, locale, value) {
 	else text.textContent = value;
 }
 
-function applyPersistentChanges(element, locale, changes, revision, { webbaseOnly = false } = {}) {
+function prepareEditPlan(element, locale, rawChanges, expectedElementHash = null, { webbaseOnly = false } = {}) {
 	if (isProtectedWebbaselet(element)) throw new Error("Webbaselet is read-only");
 	if (webbaseOnly && !isWebbaseElement(element)) throw new Error("Assistant only works on elements in webbase.wbol");
-	changes = stampMetadata(changes);
-	const shadow = validateChanges(element, locale, changes);
-	const source = sourceFor(element.uuid, { webbaseOnly });
-	if (source.path !== revision.path || hash(source.source) !== revision.sourceHash ||
-		hash(JSON.stringify(serializeSTWElement(element))) !== revision.elementHash) {
+	if (expectedElementHash && hash(JSON.stringify(serializeSTWElement(element))) !== expectedElementHash) {
 		throw new AssistantConflictError("The element or WBOL source changed since the proposal; request a new proposal");
 	}
-	const definition = findDefinition(WBOL(source.source), element.uuid);
+	const changes = stampMetadata(rawChanges);
+	const shadow = validateChanges(element, locale, changes);
+	return { uuid: element.uuid, element, changes, shadow };
+}
+
+function assertDomEditMatchesRunning(sourceParsed, { element, changes }, locale) {
+	const definition = findDefinition(sourceParsed, element.uuid);
 	if (!definition) throw new Error("Element not found in WBOL source");
 	for (const field of Object.keys(changes)) {
 		const current = field === "query"
@@ -211,31 +223,67 @@ function applyPersistentChanges(element, locale, changes, revision, { webbaseOnl
 				? element.params || ""
 				: field === "cssClass"
 					? element.cssClass || ""
-					: (() => {
-						const value = element[field]?.get(locale);
-						return typeof value === "string" ? value : value?.wbll || "";
-					})();
+					: field === "section"
+						? element.section || ""
+						: field === "sequence"
+							? (element.sequence === 0 ? "" : String(element.sequence ?? ""))
+							: (() => {
+								const value = element[field]?.get(locale);
+								return typeof value === "string" ? value : value?.wbll || "";
+							})();
 		if (definitionValue(definition, field, locale) !== current) {
 			throw new AssistantConflictError(`The running ${field} differs from its WBOL source; save or reload first`);
 		}
 	}
+}
+
+function applyEditToDomNode(document, node, changes, locale) {
 	for (const [field, value] of Object.entries(changes)) {
 		if (field === "query" || field === "params") {
-			const query = children(source.node, "query");
+			const query = children(node, "query");
 			if (query.length !== 1) throw new Error("The source must contain exactly one query to edit it");
 			if (field === "query") query[0].textContent = value;
 			else if (value) query[0].setAttribute("parameters", value);
 			else query[0].removeAttribute("parameters");
 		} else if (field === "cssClass") {
-			if (value) source.node.setAttribute("class", value);
-			else source.node.removeAttribute("class");
+			if (value) node.setAttribute("class", value);
+			else node.removeAttribute("class");
+		} else if (field === "section") {
+			if (value) node.setAttribute("section", value);
+			else node.removeAttribute("section");
+		} else if (field === "sequence") {
+			if (value !== "") node.setAttribute("sequence", value);
+			else node.removeAttribute("sequence");
 		} else {
-			writeLocalized(source.document, source.node, field, locale, value);
+			writeLocalized(document, node, field, locale, value);
 		}
 	}
+}
+
+function applyEditToRuntime({ element, changes, shadow }, locale) {
+	for (const field of Object.keys(changes)) {
+		if (field === "query") element.query = shadow.query;
+		else if (field === "params") element.params = shadow.params;
+		else if (field === "cssClass") element.cssClass = shadow.cssClass;
+		else if (field === "section") element.section = shadow.section;
+		else if (field === "sequence") element.sequence = changes.sequence === "" ? 0 : shadow.sequence;
+		else element[field] = shadow[field];
+	}
+	element.modified = Date.now();
+	markWebbaseletPersisted(element, locale, changes);
+}
+
+function applyPersistentChanges(element, locale, changes, revision, { webbaseOnly = false } = {}) {
+	const plan = prepareEditPlan(element, locale, changes, revision.elementHash, { webbaseOnly });
+	const source = sourceFor(element.uuid, { webbaseOnly });
+	if (source.path !== revision.path || hash(source.source) !== revision.sourceHash) {
+		throw new AssistantConflictError("The element or WBOL source changed since the proposal; request a new proposal");
+	}
+	assertDomEditMatchesRunning(WBOL(source.source), plan, locale);
+	applyEditToDomNode(source.document, source.node, plan.changes, locale);
 	const xml = new XMLSerializer().serializeToString(source.document);
 	const updated = findDefinition(WBOL(xml), element.uuid);
-	if (!updated || Object.entries(changes).some(([field, value]) => definitionValue(updated, field, locale) !== value)) {
+	if (!updated || Object.entries(plan.changes).some(([field, value]) => definitionValue(updated, field, locale) !== value)) {
 		throw new Error("WBOL source did not round-trip the proposed changes");
 	}
 	const temporary = join(dirname(source.path), `.stw-assistant-${randomUUID()}.tmp`);
@@ -246,14 +294,7 @@ function applyPersistentChanges(element, locale, changes, revision, { webbaseOnl
 	} finally {
 		if (existsSync(temporary)) unlinkSync(temporary);
 	}
-	for (const field of Object.keys(changes)) {
-		if (field === "query") element.query = shadow.query;
-		else if (field === "params") element.params = shadow.params;
-		else if (field === "cssClass") element.cssClass = shadow.cssClass;
-		else element[field] = shadow[field];
-	}
-	element.modified = Date.now();
-	markWebbaseletPersisted(element, locale, changes);
+	applyEditToRuntime(plan, locale);
 }
 
 function loadWebbaseDocument() {
@@ -520,13 +561,256 @@ function applyPersistentCreates(portal, locale, creates, revision) {
 	return plan.map((item) => item.shadow);
 }
 
+function validateMoves(portal, locale, moves, createPlan = []) {
+	if (!Array.isArray(moves) || !moves.length || moves.length > 25) {
+		throw new TypeError("Invalid element move proposal");
+	}
+	const refIdMap = new Map(createPlan.filter((item) => item.refId).map((item) => [item.refId, item]));
+	const createParentMap = new Map(createPlan.map((item) => [item.uuid, item.parentUuid]));
+	const seenUuids = new Set();
+	const plan = [];
+
+	for (const raw of moves) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("Invalid move item");
+		const uuid = typeof raw.uuid === "string" ? raw.uuid.trim() : "";
+		if (!uuid) throw new TypeError("Each moved element requires uuid");
+		if (seenUuids.has(uuid)) throw new TypeError(`Duplicate move uuid: ${uuid}`);
+		seenUuids.add(uuid);
+
+		const element = STWIndex.get(uuid);
+		if (!element || element instanceof STWPortal ||
+			!(element instanceof STWArea || element instanceof STWPage || element instanceof STWContent) ||
+			!isWebbaseElement(element) || isProtectedWebbaselet(element)) {
+			throw new TypeError(`Moved element ${uuid} is not editable in webbase.wbol`);
+		}
+		const elKind = element instanceof STWArea ? "Area" : element instanceof STWPage ? "Page" : "Content";
+
+		const parentRefId = typeof raw.parentRefId === "string" ? raw.parentRefId.trim() : "";
+		const parentUuid = typeof raw.parentUuid === "string" ? raw.parentUuid.trim() : "";
+		if ((!parentRefId && !parentUuid) || (parentRefId && parentUuid)) {
+			throw new TypeError("Each moved element requires exactly one of parentUuid or parentRefId");
+		}
+		let targetParentUuid = parentUuid;
+		let targetParentKind;
+		let targetParentName = "";
+		if (parentRefId) {
+			const parentPlan = refIdMap.get(parentRefId);
+			if (!parentPlan) throw new TypeError(`Unknown parentRefId: ${parentRefId}`);
+			targetParentUuid = parentPlan.uuid;
+			targetParentKind = parentPlan.type;
+			targetParentName = parentPlan.definition.name?.[locale] || parentPlan.uuid;
+		} else {
+			const parentElement = STWIndex.get(parentUuid);
+			if (!parentElement || !isWebbaseElement(parentElement) || isProtectedWebbaselet(parentElement)) {
+				throw new TypeError(`Target parent ${parentUuid} is not editable in webbase.wbol`);
+			}
+			if ((parentElement instanceof STWArea || parentElement instanceof STWPage) && parentElement.ref) {
+				throw new TypeError(`Target parent ${parentUuid} is a shortcut and cannot contain children`);
+			}
+			targetParentKind = parentElement instanceof STWPortal ? "Portal"
+				: parentElement instanceof STWArea ? "Area"
+				: parentElement instanceof STWPage ? "Page"
+				: "Content";
+			targetParentName = parentElement.name?.get(locale) || parentElement.name?.values().next().value || parentElement.uuid;
+		}
+		const allowedParents = elKind === "Content" ? ["Portal", "Area", "Page"] : ["Portal", "Area"];
+		if (!allowedParents.includes(targetParentKind)) {
+			throw new TypeError(`Cannot move ${elKind} under ${targetParentKind}`);
+		}
+		if (targetParentUuid === uuid) {
+			throw new TypeError(`Cannot move element ${uuid} into itself`);
+		}
+		const moveItem = {
+			uuid,
+			element,
+			type: elKind,
+			targetParentUuid,
+			targetParentRefId: parentRefId,
+			targetParentName
+		};
+		if (raw.section !== undefined) {
+			if (!(element instanceof STWContent)) throw new TypeError("Only content elements have a section");
+			if (typeof raw.section !== "string" || (raw.section !== "" && !validSections.has(raw.section))) {
+				throw new TypeError("Section must be empty or one of: header, footer, main, leftPanel, rightPanel, modeless, modal, alert");
+			}
+			moveItem.section = raw.section;
+		}
+		if (raw.sequence !== undefined) {
+			if (!(element instanceof STWContent)) throw new TypeError("Only content elements have a sequence");
+			if (typeof raw.sequence !== "string" || (raw.sequence !== "" && !decimalPattern.test(raw.sequence))) {
+				throw new TypeError("Sequence must be a valid decimal number or empty");
+			}
+			moveItem.sequence = raw.sequence;
+		}
+		plan.push(moveItem);
+	}
+
+	// Verify no move introduces an ancestor cycle across existing and planned parents.
+	const plannedParentMap = new Map(plan.map((item) => [item.uuid, item.targetParentUuid]));
+	for (const item of plan) {
+		const visited = new Set([item.uuid]);
+		let cursor = item.targetParentUuid;
+		while (cursor) {
+			if (visited.has(cursor)) {
+				throw new TypeError(`Moving ${item.uuid} under ${item.targetParentUuid} would create a cycle`);
+			}
+			visited.add(cursor);
+			if (plannedParentMap.has(cursor)) cursor = plannedParentMap.get(cursor);
+			else if (createParentMap.has(cursor)) cursor = createParentMap.get(cursor);
+			else cursor = STWIndex.get(cursor)?.parent?.uuid || "";
+		}
+	}
+
+	return plan;
+}
+
+function applyPersistentProposal(portal, locale, { edits = [], creates = [], moves = [] } = {}, revision) {
+	const createPlan = creates.length ? validateCreates(portal, locale, creates) : [];
+	const movePlan = moves.length ? validateMoves(portal, locale, moves, createPlan) : [];
+	const editPlans = edits.map((entry) => {
+		const element = STWIndex.get(entry.uuid);
+		if (!element) throw new Error(`Element ${entry.uuid} not found`);
+		return prepareEditPlan(element, locale, entry.changes, entry.elementHash, { webbaseOnly: true });
+	});
+	if (!createPlan.length && !movePlan.length && !editPlans.length) {
+		return { created: [], moved: [], edited: [] };
+	}
+
+	const { path, source, document } = loadWebbaseDocument();
+	if (!revision || path !== revision.path || hash(source) !== revision.sourceHash) {
+		throw new AssistantConflictError("The WBOL source changed since the proposal; request a new proposal");
+	}
+	if (editPlans.length) {
+		const sourceParsed = WBOL(source);
+		for (const editPlan of editPlans) assertDomEditMatchesRunning(sourceParsed, editPlan, locale);
+	}
+
+	const ns = document.documentElement.namespaceURI;
+	const createdDomNodes = new Map();
+	const locateSingle = (uuid) => {
+		if (createdDomNodes.has(uuid)) return createdDomNodes.get(uuid);
+		const matches = [];
+		locate(document.documentElement, uuid, matches);
+		if (matches.length !== 1) {
+			throw new Error(matches.length
+				? `The element UUID ${uuid} occurs multiple times in webbase.wbol`
+				: `Element ${uuid} not found in webbase.wbol`);
+		}
+		return matches[0];
+	};
+
+	// 1. Creates
+	for (const item of createPlan) {
+		const parentNode = locateSingle(item.parentUuid);
+		const childrenContainer = childOrCreate(document, parentNode, "children");
+		const newNode = buildWbolElementNode(document, ns, item, locale);
+		childrenContainer.appendChild(newNode);
+		createdDomNodes.set(item.uuid, newNode);
+	}
+
+	// 2. Moves
+	for (const move of movePlan) {
+		const node = locateSingle(move.uuid);
+		const parentNode = locateSingle(move.targetParentUuid);
+		if (node.parentNode) node.parentNode.removeChild(node);
+		const childrenContainer = childOrCreate(document, parentNode, "children");
+		childrenContainer.appendChild(node);
+		if (move.section !== undefined) {
+			if (move.section) node.setAttribute("section", move.section);
+			else node.removeAttribute("section");
+		}
+		if (move.sequence !== undefined) {
+			if (move.sequence !== "") node.setAttribute("sequence", move.sequence);
+			else node.removeAttribute("sequence");
+		}
+	}
+
+	// 3. Edits
+	for (const editPlan of editPlans) {
+		const node = locateSingle(editPlan.uuid);
+		applyEditToDomNode(document, node, editPlan.changes, locale);
+	}
+
+	// Round-trip verify entire document before touching disk.
+	const xml = new XMLSerializer().serializeToString(document);
+	const parsed = WBOL(xml);
+	for (const item of createPlan) {
+		if (!findDefinition(parsed, item.uuid)) {
+			throw new Error(`WBOL source did not round-trip created element ${item.uuid}`);
+		}
+	}
+	const editedUuids = new Map(editPlans.map((ep) => [ep.uuid, ep.changes]));
+	for (const move of movePlan) {
+		const parentDef = findDefinition(parsed, move.targetParentUuid);
+		const movedDef = (parentDef?.children || []).find((child) => child.uuid === move.uuid);
+		if (!movedDef) throw new Error(`WBOL source did not round-trip moved element ${move.uuid}`);
+		const sameEdit = editedUuids.get(move.uuid);
+		if (move.section !== undefined && !("section" in (sameEdit || {})) && (movedDef.section || "") !== move.section) {
+			throw new Error(`WBOL source did not round-trip moved section for ${move.uuid}`);
+		}
+		if (move.sequence !== undefined && !("sequence" in (sameEdit || {})) && definitionValue(movedDef, "sequence", locale) !== move.sequence) {
+			throw new Error(`WBOL source did not round-trip moved sequence for ${move.uuid}`);
+		}
+	}
+	for (const editPlan of editPlans) {
+		const updated = findDefinition(parsed, editPlan.uuid);
+		if (!updated || Object.entries(editPlan.changes).some(([field, value]) => definitionValue(updated, field, locale) !== value)) {
+			throw new Error(`WBOL source did not round-trip proposed changes for ${editPlan.uuid}`);
+		}
+	}
+
+	const temporary = join(dirname(path), `.stw-assistant-${randomUUID()}.tmp`);
+	try {
+		writeFileSync(temporary, xml, { flag: "wx", mode: statSync(path).mode });
+		if (hash(readFileSync(path, "utf8")) !== revision.sourceHash) {
+			throw new AssistantConflictError("WBOL source changed while saving");
+		}
+		renameSync(temporary, path);
+	} finally {
+		if (existsSync(temporary)) unlinkSync(temporary);
+	}
+
+	// Apply to live in-memory portal tree and STWIndex in matching order.
+	for (const item of createPlan) {
+		const parent = STWIndex.get(item.parentUuid);
+		if (!parent) throw new Error(`Parent element ${item.parentUuid} is no longer mounted`);
+		item.shadow.parent = parent;
+		parent.children.push(item.shadow);
+		STWIndex.set(item.uuid, item.shadow);
+	}
+	for (const move of movePlan) {
+		const newParent = STWIndex.get(move.targetParentUuid);
+		if (!newParent) throw new Error(`Parent element ${move.targetParentUuid} is no longer mounted`);
+		if (move.element.parent) {
+			const idx = move.element.parent.children.indexOf(move.element);
+			if (idx !== -1) move.element.parent.children.splice(idx, 1);
+		}
+		move.element.parent = newParent;
+		newParent.children.push(move.element);
+		if (move.section !== undefined) move.element.section = move.section;
+		if (move.sequence !== undefined) move.element.sequence = move.sequence === "" ? 0 : move.sequence;
+		move.element.modified = Date.now();
+	}
+	for (const editPlan of editPlans) {
+		applyEditToRuntime(editPlan, locale);
+	}
+
+	return {
+		created: createPlan.map((item) => item.shadow),
+		moved: movePlan.map((item) => item.element),
+		edited: editPlans.map((item) => item.element)
+	};
+}
+
 export {
 	applyPersistentChanges,
 	applyPersistentCreates,
+	applyPersistentProposal,
 	AssistantConflictError,
 	captureRevision,
 	captureWebbaseRevision,
 	isWebbaseElement,
 	validateChanges,
-	validateCreates
+	validateCreates,
+	validateMoves
 };

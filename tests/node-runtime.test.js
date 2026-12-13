@@ -84,7 +84,7 @@ import {
 } from "../stwComponents/stwAssistant.js";
 import { collectConnectorSchemas } from "../stwComponents/stwConnectorSchema.js";
 import { executeQueryBuilderCommand } from "../stwComponents/stwStudioQueryBuilder.js";
-import { validateChanges } from "../stwComponents/stwAssistantPersistence.js";
+import { validateChanges, validateMoves } from "../stwComponents/stwAssistantPersistence.js";
 
 test("manual WBOL edits require a Webspinner restart even under the debugger", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "stw-restart-"));
@@ -2799,15 +2799,15 @@ test("assistant API scopes strictly to webbase.wbol, shares connector schemas wi
 		assert.equal(rejectStudio.status, 409);
 		assert.match((await rejectStudio.json()).error, /webbase\.wbol/);
 
-		// 4. Full chat -> proposal (via targetUuid without pre-selecting uuid) -> apply -> persists params & cssClass.
+		// 4. Full chat -> proposal (via targetUuid without pre-selecting uuid) -> apply -> persists params, cssClass, section, and sequence.
 		let sentPayload;
 		const mockFetch = async (url, options) => {
 			if (url.endsWith("/feedback")) return new Response(null, { status: 204 });
 			sentPayload = JSON.parse(options.body);
 			return Response.json({
-				answer: "Updated Offices params and CSS class.",
+				answer: "Updated Offices params, CSS class, section, and sequence.",
 				targetUuid: "c-offices",
-				changes: { params: "region=global", cssClass: "stwTable stwCompact" },
+				changes: { params: "region=global", cssClass: "stwTable stwCompact", section: "main", sequence: "2" },
 				proposalId: "prop-scope-1"
 			});
 		};
@@ -2830,7 +2830,7 @@ test("assistant API scopes strictly to webbase.wbol, shares connector schemas wi
 		assert.ok(sentPayload.connectors.some((c) => c.id === "sqlschema" && c.tables?.[0]?.name === "offices"));
 		const chatJson = await chatRes.json();
 		assert.equal(chatJson.proposal.uuid, "c-offices");
-		assert.equal(chatJson.proposal.changes.length, 2);
+		assert.equal(chatJson.proposal.changes.length, 4);
 
 		const applyRes = await handleAssistantApi(
 			new Request("http://localhost/wbol/assistant/apply", { method: "POST", body: "{}" }),
@@ -2841,8 +2841,17 @@ test("assistant API scopes strictly to webbase.wbol, shares connector schemas wi
 		const persisted = WBOL(await readFile(webbaseFile, "utf8")).children[0];
 		assert.equal(persisted.params, "region=global");
 		assert.equal(persisted.class, "stwTable stwCompact");
+		assert.equal(persisted.section, "main");
+		assert.equal(persisted.sequence, "2");
 		assert.equal(STWIndex.get("c-offices").params, "region=global");
 		assert.equal(STWIndex.get("c-offices").cssClass, "stwTable stwCompact");
+		assert.equal(STWIndex.get("c-offices").section, "main");
+		assert.equal(STWIndex.get("c-offices").sequence, "2");
+
+		// Invalid section/sequence or non-content targets are rejected.
+		assert.throws(() => validateChanges(STWIndex.get("c-offices"), "en", { section: "bogus" }), /Section must be empty/);
+		assert.throws(() => validateChanges(STWIndex.get("c-offices"), "en", { sequence: "abc" }), /Sequence must be a valid decimal/);
+		assert.throws(() => validateChanges(portal, "en", { section: "main" }), /Only content elements/);
 
 		const resetRes = await handleAssistantApi(
 			new Request("http://localhost/wbol/assistant/reset", { method: "POST", body: "{}" }),
@@ -2858,6 +2867,134 @@ test("assistant API scopes strictly to webbase.wbol, shares connector schemas wi
 		STWIndex.delete("a-studio-only");
 		STWIndex.delete("w-scope");
 		for (const key of ["WEBBASE", "CONNECTORS", "STW_ASSISTANT_TOKEN", "PORTAL_URL", "ALLOW_AI"]) {
+			if (oldEnv[key] === undefined) delete process.env[key];
+			else process.env[key] = oldEnv[key];
+		}
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("assistant applies combined creates, reparenting moves (including parentRefId), and multi-element edits atomically", async () => {
+	const webbaseSource = `<?xml version="1.0"?>
+<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="w-multi" langs="en">
+<name><text xml:lang="en">Portal</text></name>
+<visibility><role id="developer" visibility="true"/></visibility>
+<children>
+<area uuid="a-registry" origin="w-multi">
+<name><text xml:lang="en" slug="registry">Registry</text></name>
+<visibility><role id="developer" visibility="true"/></visibility>
+<children>
+<area uuid="a-sub" origin="w-multi">
+<name><text xml:lang="en" slug="sub">Sub</text></name>
+</area>
+<page uuid="p-customers" origin="w-multi">
+<name><text xml:lang="en" slug="customers">Customers</text></name>
+<children>
+<content uuid="c-customers-list" origin="w-multi" type="Table" section="main" sequence="1">
+<name><text xml:lang="en" slug="customers">Customers</text></name>
+<query connector="sql">SELECT id, name FROM customers</query>
+<layout><text xml:lang="en">l('Name')f</text></layout>
+</content>
+<content uuid="c-customer-form" origin="w-multi" type="Form" section="rightPanel" sequence="2">
+<name><text xml:lang="en" slug="customer">Customer</text></name>
+<query connector="sql">SELECT * FROM customers WHERE id = '@id'</query>
+<layout><text xml:lang="en">l('Name')e</text></layout>
+</content>
+</children>
+</page>
+</children>
+</area>
+</children>
+</webbase>`;
+	const dir = await mkdtemp(join(tmpdir(), "stw-assistant-multi-"));
+	const webbaseFile = join(dir, "webbase.wbol");
+	const oldEnv = { ...process.env };
+	const createdIds = [];
+	try {
+		await writeFile(webbaseFile, webbaseSource);
+		process.env.WEBBASE = webbaseFile;
+		process.env.STW_ASSISTANT_TOKEN = "z".repeat(32);
+		process.env.PORTAL_URL = "";
+		process.env.ALLOW_AI = "true";
+
+		const portal = new STWPortal(WBOL(webbaseSource));
+		const session = { roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]), states: new Map() };
+		const mockFetch = async (url) => {
+			if (url.endsWith("/feedback")) return new Response(null, { status: 204 });
+			return Response.json({
+				answer: "Added Customer page, moved Customer form into it, and updated Customers table and page name.",
+				changes: {},
+				creates: [{ refId: "pg-customer", parentUuid: "a-registry", type: "Page", name: "Customer", slug: "customer" }],
+				moves: [{ uuid: "c-customer-form", parentRefId: "pg-customer", section: "main", sequence: "1" }],
+				edits: [
+					{ uuid: "c-customers-list", changes: { layout: "l('Customer')a('/registry/customer')t('@@name')" } },
+					{ uuid: "p-customers", changes: { name: "Customers Directory" } }
+				],
+				proposalId: "prop-multi-1"
+			});
+		};
+
+		// Cycle prevention and non-content section move rejection.
+		assert.throws(() => validateMoves(portal, "en", [{ uuid: "a-registry", parentUuid: "a-sub" }]), /cycle/i);
+		assert.throws(() => validateMoves(portal, "en", [{ uuid: "p-customers", parentUuid: "a-registry", section: "main" }]), /Only content elements/);
+
+		const chatRes = await handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/chat", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					consent: "yes",
+					uuid: "a-registry",
+					message: "Add page Customer to Registry, move Customer form there, and link Customers rows to it"
+				})
+			}),
+			session,
+			{ fetchImpl: mockFetch }
+		);
+		assert.equal(chatRes.status, 200);
+		const chatJson = await chatRes.json();
+		assert.equal(chatJson.proposal.creates.length, 1);
+		assert.equal(chatJson.proposal.moves.length, 1);
+		assert.equal(chatJson.proposal.moves[0].fromParentName, "Customers");
+		assert.equal(chatJson.proposal.moves[0].targetParentName, "Customer");
+		assert.equal(chatJson.proposal.edits.length, 2);
+
+		const applyRes = await handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/apply", { method: "POST", body: "{}" }),
+			session,
+			{ fetchImpl: mockFetch }
+		);
+		assert.equal(applyRes.status, 200);
+
+		const registry = STWIndex.get("a-registry");
+		const createdPage = registry.children.find((child) => child.localize(session, "slug") === "customer");
+		assert.ok(createdPage);
+		createdIds.push(createdPage.uuid);
+		assert.equal(createdPage.children.map((c) => c.uuid).includes("c-customer-form"), true);
+		assert.equal(STWIndex.get("c-customer-form").parent, createdPage);
+		assert.equal(STWIndex.get("c-customer-form").section, "main");
+		assert.equal(STWIndex.get("c-customer-form").sequence, "1");
+		assert.equal(STWIndex.get("p-customers").children.map((c) => c.uuid).includes("c-customer-form"), false);
+		assert.equal(STWIndex.get("p-customers").name.get("en"), "Customers Directory");
+		assert.equal(STWIndex.get("c-customers-list").layout.get("en").wbll, "l('Customer')a('/registry/customer')t('@@name')");
+
+		// Verify persisted XML round-trips the created page, moved form, and both edits.
+		const persisted = WBOL(await readFile(webbaseFile, "utf8"));
+		const persistedRegistry = persisted.children[0];
+		const persistedCustomerPage = persistedRegistry.children.find((c) => c.uuid === createdPage.uuid);
+		const persistedCustomersPage = persistedRegistry.children.find((c) => c.uuid === "p-customers");
+		assert.ok(persistedCustomerPage);
+		assert.deepEqual(persistedCustomerPage.children.map((c) => c.uuid), ["c-customer-form"]);
+		assert.equal(persistedCustomerPage.children[0].section, "main");
+		assert.equal(persistedCustomerPage.children[0].sequence, "1");
+		assert.deepEqual(persistedCustomersPage.children.map((c) => c.uuid), ["c-customers-list"]);
+		assert.equal(persistedCustomersPage.name.en, "Customers Directory");
+		assert.equal(persistedCustomersPage.children[0].layout.en, "l('Customer')a('/registry/customer')t('@@name')");
+	} finally {
+		for (const id of [...createdIds, "c-customers-list", "c-customer-form", "p-customers", "a-sub", "a-registry", "w-multi"]) {
+			STWIndex.delete(id);
+		}
+		for (const key of ["WEBBASE", "STW_ASSISTANT_TOKEN", "PORTAL_URL", "ALLOW_AI"]) {
 			if (oldEnv[key] === undefined) delete process.env[key];
 			else process.env[key] = oldEnv[key];
 		}
