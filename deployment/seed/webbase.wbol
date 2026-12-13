@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <webbase xmlns="https://spintheweb.org/schemas/wbol.xsd"
     uuid="w14nTxiSlEw0rXF7tkAcoGp" mainpage="p3v4PDSuaxx3kgTbREPaWPu" langs="en">
-  <name><text xml:lang="en" slug="home">Webspinner</text></name>
+  <name><text xml:lang="en">Webspinner</text></name>
   <children>
     <content uuid="c3snkC4PLkCrU45lGly8z0O" origin="w14nTxiSlEw0rXF7tkAcoGp" type="menus" section="header">
       <name><text xml:lang="en" slug="menu">Menu</text></name>

@@ -494,7 +494,7 @@ async function handleWbolApi(request, session) {
 				if (fragmentSizes?.has(element.uuid)) result.size = requireFragmentSize(fragmentSizes, element);
 				if (url.searchParams.get("fallback") === "false") {
 					for (const field of ["name", "slug", "metadata"])
-						if (field in result) result[field] = element[field].get(locale) || "";
+						if (field in result && element[field]) result[field] = element[field].get(locale) || "";
 				}
 				return jsonResponse(result);
 			}
@@ -553,6 +553,9 @@ async function handleWbolApi(request, session) {
 				return jsonResponse({ error: "Element is blocked by another session" }, 409);
 			if ("visibility" in patch) {
 				return jsonResponse({ error: "Use the visibility route to change role visibility" }, 403);
+			}
+			if (element instanceof STWPortal && "slug" in patch) {
+				return jsonResponse({ error: "Portal does not have a slug" }, 400);
 			}
 			const seoOnly = !canDevelop;
 			if (seoOnly && Object.keys(patch).some((field) => !["name", "slug"].includes(field))) {
@@ -991,7 +994,7 @@ function serializeAiAgentElement(element, session) {
 		subtype: element.subtype || element.type,
 		icon: element.icon,
 		name: localizedValue(element, "name", session),
-		slug: localizedValue(element, "slug", session),
+		...(element instanceof STWPortal ? {} : { slug: localizedValue(element, "slug", session) }),
 		metadata: localizedValue(element, "metadata", session),
 		metadataReadonly: true
 	};
@@ -1008,7 +1011,7 @@ function serializeSeoElement(element, session) {
 		locked: isProtectedWebbaselet(element) || !ownsBlock(element, session),
 		...(isProtectedWebbaselet(element) ? { readonly: "true" } : {}),
 		name: localizedValue(element, "name", session),
-		slug: localizedValue(element, "slug", session),
+		...(element instanceof STWPortal ? {} : { slug: localizedValue(element, "slug", session) }),
 		metadata: localizedValue(element, "metadata", session),
 		metadataReadonly: true
 	};
@@ -1019,7 +1022,7 @@ function serializeLocalizedElement(element, session) {
 	result.blockOwned = ownsBlock(element, session);
 	result.locked = isProtectedWebbaselet(element) || !result.blockOwned;
 	if (isProtectedWebbaselet(element)) result.readonly = "true";
-	for (const field of ["name", "slug", "metadata"]) {
+	for (const field of element instanceof STWPortal ? ["name", "metadata"] : ["name", "slug", "metadata"]) {
 		result[field] = localizedValue(element, field, session);
 	}
 	if (element instanceof STWContent) {
@@ -1033,8 +1036,9 @@ function serializeLocalizedElement(element, session) {
 }
 
 function localizedValue(element, field, session) {
+	if (field === "slug" && element.type === "Portal") return "";
 	const resolved = resolveLocalizedValue(element[field], session);
-	if (field === "slug" && element.type !== "Portal") {
+	if (field === "slug") {
 		return resolved || normalizeSlug(resolveLocalizedValue(element.name, session) || `New ${element.type}`);
 	}
 	return resolved ?? "";

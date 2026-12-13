@@ -76,7 +76,7 @@ function WBOLFragment(element) {
 	childElements(element).forEach((child) => {
 		switch (localName(child)) {
 			case "name":
-				obj = Object.assign(parseName(child), obj);
+				obj = Object.assign(parseName(child, name === "webbase"), obj);
 				break;
 			case "layout":
 			case "metadata":
@@ -115,7 +115,6 @@ function WBOLFragment(element) {
 
 	if (obj.type === "Webbase") {
 		obj.type = "Portal";
-		Object.keys(obj.slug).forEach((key) => obj.slug[key] = "");
 		obj.visibility ||= {};
 		for (const role of Object.keys(obj.visibility)) obj.visibility[role] = role === "root";
 		obj.visibility.root = true;
@@ -156,11 +155,11 @@ function innerText(wbol) {
 	return wbol.textContent ?? "";
 }
 
-function parseName(wbol) {
-	const obj = { name: {}, slug: {} };
+function parseName(wbol, omitSlug = false) {
+	const obj = omitSlug ? { name: {} } : { name: {}, slug: {} };
 	childElements(wbol).filter((child) => localName(child) === "text").forEach((name) => {
 		const lang = name.getAttribute("xml:lang") || "en";
-		obj.slug[lang] = name.getAttribute("slug") ?? void 0;
+		if (!omitSlug) obj.slug[lang] = name.getAttribute("slug") ?? void 0;
 		obj.name[lang] = name.textContent ?? "";
 	});
 	return obj;

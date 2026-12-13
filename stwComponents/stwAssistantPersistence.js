@@ -142,6 +142,9 @@ function validateChanges(element, locale, changes) {
 	if (!(element instanceof STWContent) && Object.keys(changes).some((field) => contentOnly.has(field))) {
 		throw new TypeError("Only content elements have a query, params, cssClass, or layout");
 	}
+	if (element.type === "Portal" && "slug" in changes) {
+		throw new TypeError("Portal elements do not have a slug");
+	}
 	if ("slug" in changes && (!changes.slug || changes.slug !== normalizeSlug(changes.slug))) {
 		throw new TypeError("Slug must contain only lowercase letters, digits, underscores, hyphens or periods");
 	}

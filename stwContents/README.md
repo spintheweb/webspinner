@@ -195,7 +195,7 @@ Implements the `STWScript` (`Script` / `Clientside`) and `STWStyle` (`Style`) co
 
 ## stwShortcut.js
 
-Implements the `STWShortcut` content type. Provides shortcuts for quick navigation or linking to other content or elements.
+Implements the `STWShortcut` content type. Provides references or links to other content or elements.
 
 ---
 
@@ -207,7 +207,7 @@ Implements the `STWTable` content type. Displays tabular data with dynamic rows 
 
 ## stwTabs.js
 
-Implements the `STWTabs` content type. Organizes content into tabbed interfaces for easy switching between sections.
+Implements the `STWTabs` content type. Organizes content into tabbed interfaces for switching between sections.
 Click the active tab to collapse or reopen its content without reloading it.
 Selecting another tab opens that tab. In Studio, collapsing its sidebar tabs
 also shrinks the left panel; reopening them restores its previous width.

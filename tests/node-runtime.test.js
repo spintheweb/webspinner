@@ -5431,7 +5431,6 @@ test("the built-in wbol connector reads and updates WBOL content in-process", as
 		uuid: portalId,
 		langs: ["en", "it"],
 		name: { en: "Portal", it: "Portale" },
-		slug: { en: "portal", it: "portale" },
 		visibility: { developer: true }
 	});
 	const content = new STWContent({
@@ -5462,7 +5461,7 @@ test("the built-in wbol connector reads and updates WBOL content in-process", as
 			query: treeQuery
 		}, { throwOnError: true });
 		assert.deepEqual(JSON.parse(JSON.stringify(tree.rows)), [{
-			uuid: portalId, type: "Portal", name: "Portale", slug: "portale",
+			uuid: portalId, type: "Portal", name: "Portale",
 			children: [{ uuid: contentId, type: "Content", name: "Originale", slug: "originale" }]
 		}]);
 		const treeContent = new STWTree({
@@ -6322,7 +6321,7 @@ test("undefined or empty slugs default to normalized element names except on por
 </webbase>`));
 	const parsedPage = parsedPortal.children[0];
 	try {
-		assert.equal(parsedPortal.slug.get("en"), "");
+		assert.equal(parsedPortal.slug, undefined);
 		assert.equal(parsedPage.slug.get("en"), "productsservices");
 		assert.equal(parsedPage.slug.get("it"), "prodottieservizi");
 
@@ -6331,6 +6330,10 @@ test("undefined or empty slugs default to normalized element names except on por
 			portal: parsedPortal,
 			placeholders: new Map([["@@stwlanguage", "en"], ["@@stwdefaultlanguage", "en"]])
 		};
+		assert.equal(parsedPortal.localize(enSession, "slug"), "");
+		const exportedPortalName = parsedPortal.export().match(/<name>[\s\S]*?<\/name>/)?.[0];
+		assert.ok(exportedPortalName);
+		assert.doesNotMatch(exportedPortalName, /\bslug=/);
 		parsedPage.update(enSession, { name: "About Us", slug: "" });
 		assert.equal(parsedPage.slug.get("en"), "aboutus");
 
@@ -6610,13 +6613,14 @@ test("LeadDeveloper and root can edit the portal without changing its visibility
 		}
 		for (const roles of [["developer", "leaddeveloper"], ["developer", "root"]]) {
 			assert.equal((await request(roles, "GET")).status, 200);
+			assert.equal((await request(roles, "PATCH", { slug: "updated" })).status, 400);
 			assert.equal((await request(roles, "PATCH", {
-				name: "Updated", slug: "updated", mainpage: "new-home"
+				name: "Updated", mainpage: "new-home"
 			})).status, 200);
 			assert.equal((await request(roles, "PATCH", { visibility: { developer: true } })).status, 403);
 		}
 		assert.equal(portal.name.get("en"), "Updated");
-		assert.equal(portal.slug.get("en"), "updated");
+		assert.equal(portal.slug, undefined);
 		assert.equal(portal.mainpage, "new-home");
 		const lead = ["developer", "leaddeveloper"];
 		assert.equal((await request(lead, "PATCH", { langs: "en it,  fr en" })).status, 200);

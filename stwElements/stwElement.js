@@ -42,22 +42,21 @@ class STWElement {
 		this.uuid = element.uuid ? element.uuid : newId(element.type === "Portal" ? "w" : element.type[0].toLowerCase());
 		this.type = element.type || this.constructor.name.replace("STW", "");
 		this.name = new Map(Object.entries(element.name || { "en": `New ${this.type}` }));
-		const slugEntries = element.slug ? Object.entries(element.slug) : [];
-		if (!slugEntries.length) {
-			this.slug = new Map([...this.name.keys()].map((lang) => [
-				lang,
-				this.type === "Portal" ? "" : this.defaultSlugForLocale(lang)
-			]));
-		} else {
-			this.slug = new Map();
-			for (const [lang, rawSlug] of slugEntries) {
-				if (this.type === "Portal") {
-					const slug = typeof rawSlug === "string" ? rawSlug : "";
-					this.slug.set(lang, assertSlugAllowed(slug));
-				} else if (typeof rawSlug === "string" && rawSlug.length > 0) {
-					this.slug.set(lang, assertSlugAllowed(rawSlug));
-				} else {
-					this.slug.set(lang, this.defaultSlugForLocale(lang));
+		if (this.type !== "Portal") {
+			const slugEntries = element.slug ? Object.entries(element.slug) : [];
+			if (!slugEntries.length) {
+				this.slug = new Map([...this.name.keys()].map((lang) => [
+					lang,
+					this.defaultSlugForLocale(lang)
+				]));
+			} else {
+				this.slug = new Map();
+				for (const [lang, rawSlug] of slugEntries) {
+					if (typeof rawSlug === "string" && rawSlug.length > 0) {
+						this.slug.set(lang, assertSlugAllowed(rawSlug));
+					} else {
+						this.slug.set(lang, this.defaultSlugForLocale(lang));
+					}
 				}
 			}
 		}
@@ -77,6 +76,7 @@ class STWElement {
 		}
 	}
 	getData(session, key) {
+		if (key === "slug" && this.type === "Portal") return "";
 		if (["name", "slug"].includes(key))
 			return this.localize(session, key);
 		if (key === "metadata")
@@ -142,12 +142,13 @@ class STWElement {
 		return normalizeSlug(fallbackName);
 	}
 	localize(session, name, value = "") {
+		if (name === "slug" && this.type === "Portal") return "";
 		if (value) {
 			value = name === "slug" ? normalizeSlug(value) : value;
 			this[name].set(session.placeholders.get("@@stwlanguage"), value);
 			return value;
 		}
-		if (name === "slug" && this.type !== "Portal") {
+		if (name === "slug") {
 			const resolved = localizedValue(this.slug, session);
 			if (resolved) return resolved;
 			return normalizeSlug(localizedValue(this.name, session) || `New ${this.type}`);
@@ -161,7 +162,7 @@ class STWElement {
 			subtype: this.subtype || this.type,
 			icon: this.icon,
 			name: this.localize(session, "name"),
-			slug: this.localize(session, "slug"),
+			...(this.type === "Portal" ? {} : { slug: this.localize(session, "slug") }),
 			metadata: localizedValue(this.metadata, session) ?? "",
 			visibility: Object.fromEntries(this.visibility),
 			modified: this.modified,
@@ -220,11 +221,12 @@ class STWElement {
 	}
 
 	updateLocalizedField(session, field, value) {
+		if (field === "slug" && this.type === "Portal") return;
 		if (typeof value === "string") {
 			if (field === "slug") {
 				const lang = session.placeholders.get("@@stwlanguage");
 				const normalized = normalizeSlug(value);
-				this.slug.set(lang, normalized || (this.type === "Portal" ? "" : this.defaultSlugForLocale(lang)));
+				this.slug.set(lang, normalized || this.defaultSlugForLocale(lang));
 			} else if (field === "name") this.localize(session, field, value);
 			else if (field === "metadata") {
 				const lang = session.placeholders.get("@@stwlanguage");
@@ -242,7 +244,7 @@ class STWElement {
 		if (field === "slug") {
 			const nextSlugs = entries.map(([lang, slug]) => {
 				const normalized = normalizeSlug(slug);
-				return [lang, normalized || (this.type === "Portal" ? "" : this.defaultSlugForLocale(lang))];
+				return [lang, normalized || this.defaultSlugForLocale(lang)];
 			});
 			this.slug.clear();
 			for (const [lang, slug] of nextSlugs) this.slug.set(lang, slug);
@@ -339,6 +341,7 @@ function serializeSTWElement(element) {
 	const result = {};
 	for (const [key, value] of Object.entries(element)) {
 		if (key === "parent") continue;
+		if (key === "slug" && (element.type === "Portal" || value === undefined)) continue;
 		if (key === "children") {
 			result.children = element.children.map(serializeSTWElement);
 		} else if (key === "type" && "contentType" in element) {

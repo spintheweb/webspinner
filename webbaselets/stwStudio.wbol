@@ -4708,7 +4708,7 @@ dialog.stwStudioAceFullscreen .stwCodeeditor {
 	& dialog[data-stw-editor] {
 		width: min(36rem, calc(100vw - 2rem));
 		min-width: 0;
-		height: min(40rem, calc(100vh - 2rem));
+		height: min(42rem, calc(100vh - 2rem));
 	}
 
 	& dialog[data-stw-editor] > article {
@@ -6937,7 +6937,7 @@ j('_stwStudioMetadataInit()')]]></text></layout>
 					</name>
 					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$, {"langs": $join(langs, " "), "footer": "<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-stw-editor-action='stwsave'" & (locked ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' data-stw-editor-action='stwupdate'" & (locked ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"}])]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@locked} footer="@@footer"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Homepage')\a('data-stw-readonly-ref="@@mainpage" data-stw-picker-language="@@stwlanguage"')e(';mainpage;@@mainpage')\a('data-stw-element-picker="page" data-stw-picker-title="Select homepage" data-stw-picker-language="@@stwlanguage" placeholder="Click to select homepage"')l('Languages')e(';langs;@@langs')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')]]></text>
+						<text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@locked} footer="@@footer"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Homepage')\a('data-stw-readonly-ref="@@mainpage" data-stw-picker-language="@@stwlanguage"')e(';mainpage;@@mainpage')\a('data-stw-element-picker="page" data-stw-picker-title="Select homepage" data-stw-picker-language="@@stwlanguage" placeholder="Click to select homepage"')l('Languages')e(';langs;@@langs')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')]]></text>
 					</layout>
 				</content><content uuid="c5lX478nFb2AGAYczVv6GeL" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm" sequence="0">
 					<name>

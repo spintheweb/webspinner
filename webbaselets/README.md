@@ -1,7 +1,7 @@
 # Webbaselets
 
 Webbaselets are modular web applications designed to be embedded within a webbase. Unlike traditional webbases, they do
-not include a root portal element, allowing them to integrate seamlessly as components or features within larger webbase
+not include a root portal element, allowing them to be embedded as components or features within larger webbase
 projects.
 
 ## Spin the Web Commons (stwCommon.wbol)
@@ -11,7 +11,7 @@ Webbaselet that provides reusable, cross‑portal building blocks such as authen
 Key points
 - These common capabilities are packaged as a webbaselet so they can be embedded into any portal webbase.
 - A portal webbase and the webbaselets it uses evolve independently: a portal webbase has its own lifecycle and each webbaselet has its own versioning and updates.
-- Embedding a webbaselet into a portal augments the portal with the webbaselet’s functionality, assets, and configuration. Manage compatibility and update strategy to ensure smooth integration.
+- Embedding a webbaselet into a portal augments the portal with the webbaselet’s functionality, assets, and configuration. Manage compatibility and update strategy to avoid integration conflicts.
 
 Typical features
 - Authentication: sign in, sign out, password recovery, session handling

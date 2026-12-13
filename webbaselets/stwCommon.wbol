@@ -29,50 +29,44 @@
 				
 				
 				
-			<content uuid="c5NFNrQaPOxr4yZ4Po3oMwV" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
-					<name>
-						<text xml:lang="en" slug="logon"><![CDATA[Log on]]></text>
-					</name>
-					<query connector="wbol" parameters="/session"><![CDATA[(
+			<content uuid="c5NFNrQaPOxr4yZ4Po3oMwV" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" sequence="0">
+					<name><text xml:lang="en" slug="logon">Log on</text><text xml:lang="it" slug="logon">Log on</text></name>
+					<query connector="wbol" parameters="/session">(
 	$label := $stwplaceholder("\@\@stwoidc_label") ?: "Sign in with SSO";
-	$safe := $replace($replace($replace($replace($label, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;");
+	$safe := $replace($replace($replace($replace($label, "&amp;", "&amp;amp;"), "&lt;", "&amp;lt;"), "&gt;", "&amp;gt;"), '"', "&amp;quot;");
 	{
 		"usr": "john",
 		"pwd": "password",
-		"sso": $stwplaceholder("\@\@stwoidc_enabled") = "true" ? " <a class=\"stwSsoLink\" href=\"/stw/auth/oidc/login\">" & $safe & "</a>" : ""
+		"sso": $stwplaceholder("\@\@stwoidc_enabled") = "true" ? " &lt;a class=\"stwSsoLink\" href=\"/stw/auth/oidc/login\"&gt;" &amp; $safe &amp; "&lt;/a&gt;" : ""
 	}
-)]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Log on"')e(';usr')\a('placeholder="username" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Logon')v(';;@@sso')\rt('Forgot password? ')a('c3FBW4GyPw2N8DhxtFncwNT')t('click here')]]></text>
-					</layout>
-					<metadata>
-						<text xml:lang="en"><![CDATA[{
+)</query>
+					<layout><text xml:lang="en">\s('caption="Log on"')e(';usr')\a('placeholder="username" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Logon')v(';;@@sso')\rt('Forgot password? ')a('c3FBW4GyPw2N8DhxtFncwNT')t('click here')</text><text xml:lang="it">\s('caption="Log on"')
+e(';usr')\a('placeholder="username" onfocus="event.currentTarget.select()"')w('pwd')\a('placeholder="password"')
+b(';stwlogon;@@usr;@@pwd')t('Logon')v(';;@@sso')\r
+a('/stwc/account/password-recovery')t('Forgot password')</text></layout>
+					<metadata><text xml:lang="en">{
 	"purpose": "Guest login form authenticating against Spin the Web native session logon, with a link to password recovery.",
-	"domain": "identity"
-}]]></text>
-					</metadata>
+	"domain": "identity",
+	"modified": "2026-12-12T09:24:38.285Z"
+}</text></metadata>
 					<visibility>
 						<role id="guest" visibility="true"/>
 						<role id="user" visibility="false"/>
 						<role id="root" visibility="false"/>
 					</visibility>
 				</content><content uuid="c3E8j7GKWTKU1z92E74cWfk" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" class="stwForm stwHorizontal" sequence="0">
-					<name>
-						<text xml:lang="en" slug="log-off"><![CDATA[Log off]]></text>
-					</name>
+					<name><text xml:lang="en" slug="log-off">Log off</text><text xml:lang="it" slug="log-off">Log off</text></name>
 					<query connector="wbol" parameters="/session">{
 						"icon": "developer" in roles
 							? "&lt;i class='fa-light fa-helmet-safety' role='button' tabindex='0' title='Toggle Studio (Alt+F12)' aria-label='Toggle Studio' onclick='window.dispatchEvent(new KeyboardEvent(\"keydown\", { key: \"F12\", altKey: true, cancelable: true }))' onkeydown='(event.key===\"Enter\"||event.key===\" \")&amp;&amp;(event.preventDefault(),this.click())'&gt;&lt;/i&gt; "
 							: "&lt;i class='fa-light fa-user' aria-hidden='true'&gt;&lt;/i&gt; "
 					}</query>
-					<layout><text xml:lang="en">fa('p6Pi26Pas1d6yjlGSUVUi3s')v(';;@@stwloginname')b(';stwlogoff')t('&lt;i class="fa-light fa-right-from-bracket"&gt;&lt;/i&gt;')</text></layout>
-					<metadata>
-						<text xml:lang="en"><![CDATA[{
+					<layout><text xml:lang="en">fa('p6Pi26Pas1d6yjlGSUVUi3s')v(';;@@stwloginname')b(';stwlogoff')t('&lt;i class="fa-light fa-right-from-bracket"&gt;&lt;/i&gt;')</text><text xml:lang="it">fa('/stwc/account/profile')v(';;@@stwloginname')b(';stwlogoff')t('&lt;i class="fa-light fa-right-from-bracket"&gt;&lt;/i&gt;')</text></layout>
+					<metadata><text xml:lang="en">{
 	"purpose": "Compact signed-in user bar displaying the active username (linked to Profile), Studio toggle for developers, and log-off button.",
 	"domain": "identity",
-	"modified": "2026-12-09T14:39:39.038Z"
-}]]></text>
-					</metadata>
+	"modified": "2026-12-12T09:28:04.823Z"
+}</text></metadata>
 					<visibility>
 						<role id="guest" visibility="false"/>
 						<role id="user" visibility="true"/>
@@ -109,19 +103,14 @@
 					</visibility>
 					<children>
 						
-					<content uuid="c7vfs2nNIc8Vf5mA0E1GJNx" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main">
-							<name>
-								<text xml:lang="en" slug="password"><![CDATA[Change password]]></text>
-							</name>
-							<layout>
-								<text xml:lang="en"><![CDATA[\s('caption="Change password"')l('Current password')w('old')\a('required autocomplete="current-password"')\rl('New password')w('new1')\a('required autocomplete="new-password"')\rl('Confirm new password')w('new2')\a('required autocomplete="new-password"')\rb('p6Pi26Pas1d6yjlGSUVUi3s;stwpwdreset')t('Change password')]]></text>
-							</layout>
-							<metadata>
-								<text xml:lang="en"><![CDATA[{
+					<content uuid="c7vfs2nNIc8Vf5mA0E1GJNx" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main" sequence="0">
+							<name><text xml:lang="en" slug="password">Change password</text><text xml:lang="it" slug="password">Change password</text></name>
+							<layout><text xml:lang="en">\s('caption="Change password"')l('Current password')w('old')\a('required autocomplete="current-password"')\rl('New password')w('new1')\a('required autocomplete="new-password"')\rl('Confirm new password')w('new2')\a('required autocomplete="new-password"')\rb('p6Pi26Pas1d6yjlGSUVUi3s;stwpwdreset')t('Change password')</text><text xml:lang="it">\s('caption="Change password"')l('Current password')w('old')\a('required autocomplete="current-password"')\rl('New password')w('new1')\a('required autocomplete="new-password"')\rl('Confirm new password')w('new2')\a('required autocomplete="new-password"')\rb(';stwpwdreset')t('Change password')</text></layout>
+							<metadata><text xml:lang="en">{
 	"purpose": "Form allowing the signed-in user to change their current password.",
-	"domain": "identity"
-}]]></text>
-							</metadata>
+	"domain": "identity",
+	"modified": "2026-12-12T09:28:55.487Z"
+}</text></metadata>
 						</content></children>
 				</page></children>
 		</area><area uuid="a4weACv7m8E5eeXgA7iymI0" origin="a5HkpiOOQZesbwiQfOyF7hB">
@@ -154,19 +143,15 @@
 	"domain": "navigation"
 }]]></text>
 					</metadata>
-				</content><content uuid="c5hu0R0BOZqvwaeyvZ9Q0Mh" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" class="stwForm stwHorizontal">
-					<name>
-						<text xml:lang="en" slug="search"><![CDATA[Search]]></text>
-					</name>
-					<layout>
-						<text xml:lang="en"><![CDATA[e('search;txt;@txt')\a('placeholder="Search" aria-label="Search"')b(';stwfilter')t('<i class="fa-light fa-fw fa-magnifying-glass"></i>')\a('title="Search" aria-label="Search"')]]></text>
-					</layout>
-					<metadata>
-						<text xml:lang="en"><![CDATA[{
+				</content><content uuid="c5hu0R0BOZqvwaeyvZ9Q0Mh" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" class="stwForm stwHorizontal" sequence="0">
+					<name><text xml:lang="en" slug="search">Search</text><text xml:lang="it" slug="search">Search</text></name>
+					<layout><text xml:lang="en">e('search;txt;@txt')\a('placeholder="Search" aria-label="Search"')b(';stwfilter')t('&lt;i class="fa-light fa-fw fa-magnifying-glass"&gt;&lt;/i&gt;')\a('title="Search" aria-label="Search"')</text><text xml:lang="it">e('search;txt;@txt')\a('placeholder="Search" aria-label="Search" style="margin:0 0 0 1rem"')
+b(';stwfilter')t('&lt;i class="fa-light fa-fw fa-magnifying-glass"&gt;&lt;/i&gt;')\a('title="Search" aria-label="Search"')</text></layout>
+					<metadata><text xml:lang="en">{
 	"purpose": "Compact search widget that filters the current page via the standard stwfilter action using the txt query parameter.",
-	"domain": "navigation"
-}]]></text>
-					</metadata>
+	"domain": "navigation",
+	"modified": "2026-12-12T09:21:23.697Z"
+}</text></metadata>
 				</content><content uuid="c5frCCWxZlrOqrWFI3Mb0wd" origin="a5HkpiOOQZesbwiQfOyF7hB" type="breadcrumbs">
 					<name>
 						<text xml:lang="en" slug="breadcrumbs"><![CDATA[Breadcrumbs]]></text>
@@ -181,9 +166,7 @@
 }]]></text>
 					</metadata>
 				</content><content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal" sequence="0">
-					<name>
-						<text xml:lang="en" slug="message"><![CDATA[Message]]></text>
-					</name>
+					<name><text xml:lang="en" slug="message">Message</text><text xml:lang="it" slug="message">Message</text></name>
 					<query connector="wbol" parameters="/session">(
 	$s := $lowercase($stwplaceholder("\@severity"));
 	$msg := $replace($replace($replace($stwplaceholder("\@message"), "&amp;", "&amp;amp;"), "&lt;", "&amp;lt;"), "&gt;", "&amp;gt;");
@@ -200,14 +183,15 @@
 					<layout><text xml:lang="en">\s('caption="Message"')
 f\tf
 \n
-b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')</text></layout>
-					<metadata>
-						<text xml:lang="en"><![CDATA[{
+b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')</text><text xml:lang="it">\s('caption="Message"')
+f\tf
+\n('style="display:flex;flex-basis:100%;justify-content: flex-end;"')
+t('&lt;button onclick="this.closest(`dialog`).close()"&gt;OK&lt;/button&gt;')</text></layout>
+					<metadata><text xml:lang="en">{
 	"purpose": "Reusable modal dialog displaying a severity icon (info, success, warning, error) and message text.",
 	"domain": "navigation",
-	"modified": "2026-12-11T02:55:00.000Z"
-}]]></text>
-					</metadata>
+	"modified": "2026-12-12T09:12:17.250Z"
+}</text></metadata>
 					<visibility>
 						<role id="guest" visibility="true"/>
 						<role id="user" visibility="true"/>
@@ -215,35 +199,6 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')</text><
 						<role id="developer" visibility="true"/>
 						<role id="leaddeveloper" visibility="true"/>
 						<role id="seo" visibility="true"/>
-					</visibility>
-				</content><content uuid="c08VQMIVYSR5qpxyYZklWH4" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" class="stwForm stwHorizontal">
-					<name>
-						<text xml:lang="en" slug="tickets-bar"><![CDATA[Tickets Bar]]></text>
-					</name>
-					<layout>
-						<text xml:lang="en"><![CDATA[a('c367hIF1KhlO2SzOG4lcqdq')t('<i class="fa-light fa-fw fa-comment"></i>')\a('class="stwTicketsNew" title="New ticket" aria-label="New ticket"')t(' ')a('p4VkNh6Lu04fsSumWdBZdSd')t('<i class="fa-light fa-fw fa-comments"></i>')\a('title="Tickets" aria-label="Tickets"')j('{
-	const link = document.querySelector(".stwTicketsNew");
-	if (link && link.dataset.stwTicketsBound !== "true") {
-		link.dataset.stwTicketsBound = "true";
-		const base = new URL(link.getAttribute("href"), window.location.origin).pathname;
-		const stamp = () => {
-			const current = window.location.pathname + window.location.search;
-			link.setAttribute("href", base + "?url=" + encodeURIComponent(current));
-		};
-		link.addEventListener("pointerdown", stamp);
-		link.addEventListener("focus", stamp);
-	}
-}')]]></text>
-					</layout>
-					<metadata>
-						<text xml:lang="en"><![CDATA[{
-	"purpose": "Compact header widget with two icons: open a new ticket tied to the current page URL (fa-comment) and browse all portal tickets (fa-comments).",
-	"domain": "support"
-}]]></text>
-					</metadata>
-					<visibility>
-						<role id="guest" visibility="false"/>
-						<role id="user" visibility="true"/>
 					</visibility>
 				</content></children>
 		</area><area uuid="a1xjSaZ6mUqECG98ifCAerK" origin="a5HkpiOOQZesbwiQfOyF7hB">
@@ -576,8 +531,7 @@ b('.;stwupdate;wbol;/authentication')t('Save Authentication Settings')]]></text>
 			<name>
 				<text xml:lang="en" slug="tickets"><![CDATA[Tickets]]></text>
 			</name>
-			<metadata>
-				<text xml:lang="en"><![CDATA[{
+			<metadata><text xml:lang="en">{
 	"purpose": "Portal issue, request, and feedback ticketing area backed by a portal-bound relational database connector.",
 	"domain": "support",
 	"requires": {
@@ -585,7 +539,9 @@ b('.;stwupdate;wbol;/authentication')t('Save Authentication Settings')]]></text>
 			"stw_tickets": {
 				"kind": "sql",
 				"description": "Relational database storing portal tickets",
-				"tables": ["stw_tickets"],
+				"tables": [
+					"stw_tickets"
+				],
 				"ddl": {
 					"postgres": "CREATE TABLE IF NOT EXISTS stw_tickets (\n\tid SERIAL PRIMARY KEY,\n\ttype VARCHAR(24) NOT NULL DEFAULT 'other',\n\tstatus VARCHAR(24) NOT NULL DEFAULT 'open',\n\tsubject VARCHAR(200) NOT NULL,\n\tmessage TEXT NOT NULL,\n\turl VARCHAR(512),\n\tcreated_by VARCHAR(128) NOT NULL,\n\tcreated_by_name VARCHAR(200) NOT NULL,\n\tcreated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n\tmodified_at TIMESTAMP,\n\tmodified_by VARCHAR(128),\n\tread_by VARCHAR(128)\n);\nCREATE INDEX IF NOT EXISTS idx_stw_tickets_status_modified ON stw_tickets (status, modified_at DESC);\nCREATE INDEX IF NOT EXISTS idx_stw_tickets_type ON stw_tickets (type);",
 					"mysql": "CREATE TABLE IF NOT EXISTS stw_tickets (\n\tid INT AUTO_INCREMENT PRIMARY KEY,\n\ttype VARCHAR(24) NOT NULL DEFAULT 'other',\n\tstatus VARCHAR(24) NOT NULL DEFAULT 'open',\n\tsubject VARCHAR(200) NOT NULL,\n\tmessage TEXT NOT NULL,\n\turl VARCHAR(512) NULL,\n\tcreated_by VARCHAR(128) NOT NULL,\n\tcreated_by_name VARCHAR(200) NOT NULL,\n\tcreated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n\tmodified_at TIMESTAMP NULL,\n\tmodified_by VARCHAR(128) NULL,\n\tread_by VARCHAR(128) NULL,\n\tINDEX idx_stw_tickets_status_modified (status, modified_at),\n\tINDEX idx_stw_tickets_type (type)\n);",
@@ -593,9 +549,9 @@ b('.;stwupdate;wbol;/authentication')t('Save Authentication Settings')]]></text>
 				}
 			}
 		}
-	}
-}]]></text>
-			</metadata>
+	},
+	"modified": "2026-12-12T09:29:59.976Z"
+}</text></metadata>
 			<visibility>
 				<role id="guest" visibility="false"/>
 				<role id="user" visibility="true"/>
@@ -795,6 +751,42 @@ WHERE CONCAT('', id) = '@id']]></query>
 }]]></text>
 							</metadata>
 						</content></children>
-				</page></children>
+				</page><content uuid="c08VQMIVYSR5qpxyYZklWH4" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" class="stwForm stwHorizontal" sequence="0">
+					<name><text xml:lang="en" slug="tickets-bar">Tickets Bar</text><text xml:lang="it" slug="tickets-bar">Tickets Bar</text></name>
+					<layout><text xml:lang="en">a('c367hIF1KhlO2SzOG4lcqdq')t('&lt;i class="fa-light fa-fw fa-comment"&gt;&lt;/i&gt;')\a('class="stwTicketsNew" title="New ticket" aria-label="New ticket"')t(' ')a('p4VkNh6Lu04fsSumWdBZdSd')t('&lt;i class="fa-light fa-fw fa-comments"&gt;&lt;/i&gt;')\a('title="Tickets" aria-label="Tickets"')j('{
+	const link = document.querySelector(".stwTicketsNew");
+	if (link &amp;&amp; link.dataset.stwTicketsBound !== "true") {
+		link.dataset.stwTicketsBound = "true";
+		const base = new URL(link.getAttribute("href"), window.location.origin).pathname;
+		const stamp = () =&gt; {
+			const current = window.location.pathname + window.location.search;
+			link.setAttribute("href", base + "?url=" + encodeURIComponent(current));
+		};
+		link.addEventListener("pointerdown", stamp);
+		link.addEventListener("focus", stamp);
+	}
+}')</text><text xml:lang="it">a('c367hIF1KhlO2SzOG4lcqdq')t('&lt;i class="fa-light fa-fw fa-comment"&gt;&lt;/i&gt;')\a('class="stwTicketsNew" title="New ticket" aria-label="New ticket"')t(' ')a('p4VkNh6Lu04fsSumWdBZdSd')t('&lt;i class="fa-light fa-fw fa-comments"&gt;&lt;/i&gt;')\a('title="Tickets" aria-label="Tickets"')j('{
+	const link = document.querySelector(".stwTicketsNew");
+	if (link &amp;&amp; link.dataset.stwTicketsBound !== "true") {
+		link.dataset.stwTicketsBound = "true";
+		const base = new URL(link.getAttribute("href"), window.location.origin).pathname;
+		const stamp = () =&gt; {
+			const current = window.location.pathname + window.location.search;
+			link.setAttribute("href", base + "?url=" + encodeURIComponent(current));
+		};
+		link.addEventListener("pointerdown", stamp);
+		link.addEventListener("focus", stamp);
+	}
+}')</text></layout>
+					<metadata><text xml:lang="en">{
+	"purpose": "Compact header widget with two icons: open a new ticket tied to the current page URL (fa-comment) and browse all portal tickets (fa-comments).",
+	"domain": "support",
+	"modified": "2026-12-12T09:30:05.644Z"
+}</text></metadata>
+					<visibility>
+						<role id="guest" visibility="false"/>
+						<role id="user" visibility="true"/>
+					</visibility>
+				</content></children>
 		</area></children>
 </webbaselet>

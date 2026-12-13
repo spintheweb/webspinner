@@ -65,7 +65,7 @@
 
 	<xs:complexType name="WebbaseType">
 		<xs:all>
-			<xs:element name="name" type="NameType" />
+			<xs:element name="name" type="WebbaseNameType" />
 			<xs:element name="connectors" type="ConnectorsType" minOccurs="0" />
 			<xs:element name="metadata" type="MetadataType" minOccurs="0" />
 			<!-- Also the role registry: declares every role in the webbase with its default visibility -->
@@ -428,6 +428,12 @@
 	<xs:complexType name="NameType">
 		<xs:sequence>
 			<xs:element name="text" type="NameTextType" maxOccurs="unbounded" />
+		</xs:sequence>
+	</xs:complexType>
+
+	<xs:complexType name="WebbaseNameType">
+		<xs:sequence>
+			<xs:element name="text" type="LocalizedTextType" maxOccurs="unbounded" />
 		</xs:sequence>
 	</xs:complexType>
 

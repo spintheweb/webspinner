@@ -23,7 +23,7 @@
 		<role id="translators" />
 	</visibility>
 	<name>
-		<text xml:lang="en" slug="portale-csavi-it">
+		<text xml:lang="en">
 			<![CDATA[portale.csavi.it]]>
 		</text>
 	</name>

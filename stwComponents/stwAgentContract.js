@@ -530,7 +530,6 @@ function buildAiAgentContract(portal, element, session) {
 				uuid: portal.uuid,
 				type: "Portal",
 				name: portalInfo.name,
-				slug: localizedText(portal.slug, session),
 				path: "/",
 				metadata: portalInfo.metadata,
 				governance: portalInfo.governance,

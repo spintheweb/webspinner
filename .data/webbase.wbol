@@ -10,7 +10,7 @@
 		<role id="seo"/>
 		<role id="ai_agent"/>
 	</visibility>
-	<name><text xml:lang="en" slug="spin-the-web">Spin the Web</text><text xml:lang="it" slug="spin-the-web">Spin the Web</text></name>
+	<name><text xml:lang="en">Spin the Web</text><text xml:lang="it">Spin the Web</text></name>
 	<children>
 		
 		

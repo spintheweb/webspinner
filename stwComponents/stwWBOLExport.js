@@ -211,19 +211,26 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 			node.setAttribute("origin", origin);
 		if (!root && (node.localName || node.tagName) === "webbaselet") node.removeAttribute("langs");
 		const nameChanged = changed(current, previous, "name");
-		const slugChanged = changed(current, previous, "slug");
+		const slugChanged = !root && changed(current, previous, "slug");
 		if (nameChanged || slugChanged) {
 			const container = child(node, "name");
 			const old = new Map(elements(container, "text").map(text => [text.getAttribute("xml:lang") || "en", text]));
-			const languages = new Set([...Object.keys(current.name || {}), ...Object.keys(current.slug || {})]);
+			const languages = root
+				? new Set(Object.keys(current.name || {}))
+				: new Set([...Object.keys(current.name || {}), ...Object.keys(current.slug || {})]);
 			clear(container);
 			for (const language of languages) {
 				const text = old.get(language)?.cloneNode(true) || document.createElementNS(namespace, "text");
 				text.setAttribute("xml:lang", language);
-				if (!root || !old.has(language)) attribute(text, "slug", current.slug?.[language]);
+				if (root) text.removeAttribute("slug");
+				else attribute(text, "slug", current.slug?.[language]);
 				clear(text);
 				text.appendChild(document.createTextNode(String(current.name?.[language] ?? "")));
 				container.appendChild(text);
+			}
+		} else if (root) {
+			for (const container of elements(node, "name")) {
+				for (const text of elements(container, "text")) text.removeAttribute("slug");
 			}
 		}
 		if (changed(current, previous, "metadata")) localized(node, "metadata", current.metadata);
