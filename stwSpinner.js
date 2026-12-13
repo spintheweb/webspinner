@@ -27,8 +27,7 @@ import { releaseSessionBlocks } from "./stwComponents/stwWBOLApi.js";
 import { loadLinkedWebbaselets } from "./stwComponents/stwLinkedWebbaselets.js";
 import { getWBOLExportSources } from "./stwComponents/stwWBOLExport.js";
 
-const project = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
-import { debugLog, envGet, envSet, isDocker, readBooleanSetting } from "./stwComponents/stwConfig.js";
+import { appVersion, debugLog, envGet, envSet, isDocker, readBooleanSetting } from "./stwComponents/stwConfig.js";
 import { newId } from "./stwComponents/stwIds.js";
 import { negotiateLanguage, parseAcceptLanguage } from "./stwComponents/stwLocalization.js";
 const moduleRoot = dirname(fileURLToPath(import.meta.url));
@@ -118,7 +117,7 @@ server.on("upgrade", async (incoming, socket, head) => {
 
 server.listen(port, hostname, () => {
 	console.log(
-		`${(new Date()).toISOString()}: Spin the Web v${project.version} listening on ${secure ? "https" : "http"}://${envGet("HOST") || "localhost"}:${port}`
+		`${(new Date()).toISOString()}: Spin the Web v${appVersion} listening on ${secure ? "https" : "http"}://${envGet("HOST") || "localhost"}:${port}`
 	);
 });
 

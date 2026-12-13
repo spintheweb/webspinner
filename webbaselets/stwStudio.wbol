@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<webbaselet xmlns="https://spintheweb.org/schemas/wbol.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd ../public/schemas/wbol.xsd          https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd" uuid="a1SbDf6uzrOfBICdIgscZx4" mainpage="p0pW96J9Jr3ZXfO7Adwq3zZ" inheritContents="false" version="1.0" langs="en it fr de nl">
+<webbaselet xmlns="https://spintheweb.org/schemas/wbol.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd ../public/schemas/wbol.xsd          https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd" uuid="a1SbDf6uzrOfBICdIgscZx4" mainpage="p0pW96J9Jr3ZXfO7Adwq3zZ" inheritContents="false" version="1.0" langs="en it">
 	<name>
 		<text xml:lang="en" slug="stws"><![CDATA[STW Studio]]></text>
 	</name>
@@ -6644,11 +6644,9 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 						</option>
 					</options>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-10T06:22:40.986Z"
+	"modified": "2026-12-13T11:40:27.102Z"
 }</text></metadata></content><content uuid="c0eBz1gqITmDJFQJBPWWqsk" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion" sequence="0">
-					<name>
-						<text xml:lang="en" slug="structure"><![CDATA[Structure]]></text>
-					</name>
+					<name><text xml:lang="en" slug="structure">Structure</text><text xml:lang="it" slug="structure">Structure</text></name>
 					<query connector="wbol" parameters="/session">{
 						"icons": "&lt;span class='stwStudioHeaderIcons'&gt;" &amp;
 							"&lt;span class='fa-stack stwStudioFilterStack' role='button' tabindex='0' aria-pressed='false' title='Hide sectionless contents' aria-label='Hide sectionless contents' onclick=\"event.stopPropagation();const h=this.getAttribute('aria-pressed')!=='true',l=h?'Show sectionless contents':'Hide sectionless contents';this.setAttribute('aria-pressed',h);this.title=l;this.setAttribute('aria-label',l);this.lastElementChild.classList.toggle('fa-slash',h);this.closest('dl').querySelectorAll('#c4dbQEFRScZngYaMWKoW8em [data-stw-sectionless]').forEach(e=&gt;e.closest('li').hidden=h)\" onkeydown='_stwStudioIconKey(event)'&gt;&lt;i class='fa-light fa-rectangle fa-stack-1x' aria-hidden='true'&gt;&lt;/i&gt;&lt;i class='fa-light fa-stack-1x' aria-hidden='true'&gt;&lt;/i&gt;&lt;/span&gt;" &amp;
@@ -6656,82 +6654,81 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 								"&lt;i class='fa-light fa-floppy-disk stwStudioIconBtn' role='button' tabindex='0' title='Save webbase' aria-label='Save webbase' onclick='_stwStudioSaveWebbase(event)' onkeydown='_stwStudioIconKey(event)'&gt;&lt;/i&gt;" : "") &amp;
 							"&lt;/span&gt;"
 					}</query>
-					<layout><text xml:lang="en">\s('header="WEBBASE"')</text></layout>
+					<layout><text xml:lang="en">\s('header="WEBBASE"')</text><text xml:lang="it">\s('header='WEBBASE &lt;span style="float:right"&gt;(webspinner v@@stwversion)&lt;/span&gt;' ')</text></layout>
 					<options><option ref="c4dbQEFRScZngYaMWKoW8em"><text xml:lang="en">@@icons</text></option><option ref="c3yHmo0bcieKXdrs7oi5WU1"><text xml:lang="en"/></option></options>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-05T06:21:35.410Z"
-}</text></metadata></content><content uuid="c4dbQEFRScZngYaMWKoW8em" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree stwStudioWebbaseTree">
-					<name>
-						<text xml:lang="en" slug="webbase"><![CDATA[Webbase]]></text>
-					</name>
-					<query connector="wbol" parameters="/"><![CDATA[(
-					$lang := "@@stwlanguage";
-					$defaultlang := "@@stwdefaultlanguage";
-					$escape := function($value) {
-						$replace($replace($replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"), "'", "&#39;")
-					};
-					$seq := function($value) {
-						$exists($value) and $match($string($value), /^-?\d+(?:\.\d+)?$/) ? $number($value) : 0
-					};
-					$order := function($children) {(
-						$areasPages := [$filter($children, function($c) { $c.type != "Content" })];
-						$sectioned := [$sort(
-							[$filter($children, function($c) { $c.type = "Content" and $c.section != "" and $c.section != "modal" and $c.section != "modeless" })],
-							function($a, $b) {
-								$a.section != $b.section ? $a.section > $b.section : $seq($a.sequence) > $seq($b.sequence)
-							}
-						)];
-						$dialogs := [$filter($children, function($c) { $c.type = "Content" and ($c.section = "modal" or $c.section = "modeless") })];
-						$sectionless := [$filter($children, function($c) { $c.type = "Content" and $c.section = "" })];
-						$append($append($append($areasPages, $sectioned), $dialogs), $sectionless)
-					)};
-					$tree := function($node, $parentpath) {(
-						$path := $node.pathname ? $node.pathname : $parentpath;
-						$lock := $node.blocked ? ($node.blockOwned ?
-							"<span data-stw-lock class='fa-light fa-fw fa-lock-open' aria-label='Locked by this session'></span>" :
-							"<span data-stw-lock class='fa-light fa-fw fa-lock' aria-label='Locked by another session'></span>") :
-							"<span data-stw-lock hidden></span>";
-						$isShortcut := ($node.type = "Area" or $node.type = "Page") and $node.ref;
-						$nodeIcon := $isShortcut ?
-							"<span class='stwStudioShortcutIcon' title='Shortcut' aria-label='Shortcut'><span class='fa-light fa-fw fa-" & $node.icon & "'></span><span class='fa-solid fa-arrow-up-right stwStudioShortcutArrow' aria-hidden='true'></span></span>" :
-							"<span class='fa-light fa-fw fa-" & $node.icon & "'></span>";
-						$section := $node.type = "Content" ? (
-							$node.section = "" ? "<span class='fa-light fa-fw fa-rectangle' aria-label='No section'></span>" :
-							$node.section = "modal" ? "<span class='fa-light fa-fw fa-window-maximize' aria-label='Modal'></span>" :
-							$node.section = "modeless" ? "<span class='fa-light fa-fw fa-window-restore' aria-label='Modeless'></span>" : ""
-						) : "";
-						$visibility := $node.visibility = 0 ? "<span data-stw-visibility class='fa-light fa-fw fa-eye-slash' aria-label='Hidden'></span>" :
-							$node.visibility = 1 ? "<span data-stw-visibility class='fa-light fa-fw fa-eye' aria-label='Visible'></span>" :
-							$node.visibility = 2 ? "<span data-stw-visibility class='fa-thin fa-fw fa-eye-slash' aria-label='Hidden by inheritance'></span>" :
-							$node.visibility = 3 ? "<span data-stw-visibility class='fa-thin fa-fw fa-eye' aria-label='Visible by inheritance'></span>" : "";
-						$actions := "<i class='fa-light fa-fw fa-ellipsis stwStudioMenuIcon' role='button' tabindex='0' title='Element actions' aria-label='Element actions' aria-haspopup='dialog' onclick='_stwStudioTreeMenuClick(event)' onkeydown='_stwStudioIconKey(event)'></i>";
-						$badges := $lock & $section & $visibility & $actions;
-						$editorurl := "/stws/edit/edit";
-						{
-							"icon": ($badges ? "<span class='stwStudioTreeBadges'>" & $badges & "</span>" : "") & $nodeIcon,
-							"url": $editorurl,
-							"uuid": $node.uuid,
-							"name": $escape($lookup($node.name, $lang) ?: $lookup($node.name, $defaultlang) ?: ""),
-							"type": $node.type,
-							"previewpath": $path,
-							"editorurl": $editorurl,
-							"optiontarget": $exists($node.options) ? "true" : "false",
-							"shortcut": ($node.type = "Area" or $node.type = "Page") and $node.ref ? "true" : "false",
-							"readonly": $node.readonly ? "true" : "false",
-							"linkedroot": $node.linkedRoot ? "true" : "false",
-							"approved": $node.developmentApproved ? "true" : "false",
-							"referencewritable": $node.referenceWritable ? "true" : "false",
-							"unsaved": $node.unsaved ? "true" : "false",
-							"size": $exists($node.size) ? $string($node.size) : "",
-							"sectionless": $node.type = "Content" and $node.section = "" ? "data-stw-sectionless" : "",
-							"children": $node.children ? [$map($order($node.children), function($child) { $tree($child, $path) })] : []
-						}
-					)};
-					$tree($, "/"))]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('closable="false"')ft(' ')apf\a('data-stw-name data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-shortcut="@@shortcut" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" data-stw-size="@@size" @@sectionless draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." onclick="_stwStudioEditTreeElement(event)"')]]></text>
-					</layout>
-				</content><content uuid="c3yHmo0bcieKXdrs7oi5WU1" origin="a1SbDf6uzrOfBICdIgscZx4" type="list" class="stwList stwStudioVisibilityRoles">
+	"modified": "2026-12-13T11:41:19.793Z"
+}</text></metadata></content><content uuid="c4dbQEFRScZngYaMWKoW8em" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree stwStudioWebbaseTree" sequence="0">
+					<name><text xml:lang="en" slug="webbase">Webbase</text><text xml:lang="it" slug="webbase">Webbase</text></name>
+					<query connector="wbol" parameters="/">(
+$lang := "@@stwlanguage";
+$defaultlang := "@@stwdefaultlanguage";
+$escape := function($value) {
+	$replace($replace($replace($replace($replace($string($value), "&amp;", "&amp;amp;"), "&lt;", "&amp;lt;"), "&gt;", "&amp;gt;"), '"', "&amp;quot;"), "'", "&amp;#39;")
+};
+$seq := function($value) {
+	$exists($value) and $match($string($value), /^-?\d+(?:\.\d+)?$/) ? $number($value) : 0
+};
+$order := function($children) {(
+	$areasPages := [$filter($children, function($c) { $c.type != "Content" })];
+	$sectioned := [$sort(
+		[$filter($children, function($c) { $c.type = "Content" and $c.section != "" and $c.section != "modal" and $c.section != "modeless" })],
+		function($a, $b) {
+			$a.section != $b.section ? $a.section &gt; $b.section : $seq($a.sequence) &gt; $seq($b.sequence)
+		}
+	)];
+	$dialogs := [$filter($children, function($c) { $c.type = "Content" and ($c.section = "modal" or $c.section = "modeless") })];
+	$sectionless := [$filter($children, function($c) { $c.type = "Content" and $c.section = "" })];
+	$append($append($append($areasPages, $sectioned), $dialogs), $sectionless)
+)};
+$tree := function($node, $parentpath) {(
+	$path := $node.pathname ? $node.pathname : $parentpath;
+	$lock := $node.blocked ? ($node.blockOwned ?
+		"&lt;span data-stw-lock class='fa-light fa-fw fa-lock-open' aria-label='Locked by this session'&gt;&lt;/span&gt;" :
+		"&lt;span data-stw-lock class='fa-light fa-fw fa-lock' aria-label='Locked by another session'&gt;&lt;/span&gt;") :
+		"&lt;span data-stw-lock hidden&gt;&lt;/span&gt;";
+	$isShortcut := ($node.type = "Area" or $node.type = "Page") and $node.ref;
+	$nodeIcon := $isShortcut ?
+		"&lt;span class='stwStudioShortcutIcon' title='Shortcut' aria-label='Shortcut'&gt;&lt;span class='fa-light fa-fw fa-" &amp; $node.icon &amp; "'&gt;&lt;/span&gt;&lt;span class='fa-solid fa-arrow-up-right stwStudioShortcutArrow' aria-hidden='true'&gt;&lt;/span&gt;&lt;/span&gt;" :
+		"&lt;span class='fa-light fa-fw fa-" &amp; $node.icon &amp; "'&gt;&lt;/span&gt;";
+	$section := $node.type = "Content" ? (
+		$node.section = "" ? "&lt;span class='fa-light fa-fw fa-rectangle' aria-label='No section'&gt;&lt;/span&gt;" :
+		$node.section = "modal" ? "&lt;span class='fa-light fa-fw fa-window-maximize' aria-label='Modal'&gt;&lt;/span&gt;" :
+		$node.section = "modeless" ? "&lt;span class='fa-light fa-fw fa-window-restore' aria-label='Modeless'&gt;&lt;/span&gt;" : ""
+	) : "";
+	$visibility := $node.visibility = 0 ? "&lt;span data-stw-visibility class='fa-light fa-fw fa-eye-slash' aria-label='Hidden'&gt;&lt;/span&gt;" :
+		$node.visibility = 1 ? "&lt;span data-stw-visibility class='fa-light fa-fw fa-eye' aria-label='Visible'&gt;&lt;/span&gt;" :
+		$node.visibility = 2 ? "&lt;span data-stw-visibility class='fa-thin fa-fw fa-eye-slash' aria-label='Hidden by inheritance'&gt;&lt;/span&gt;" :
+		$node.visibility = 3 ? "&lt;span data-stw-visibility class='fa-thin fa-fw fa-eye' aria-label='Visible by inheritance'&gt;&lt;/span&gt;" : "";
+	$actions := "&lt;i class='fa-light fa-fw fa-ellipsis stwStudioMenuIcon' role='button' tabindex='0' title='Element actions' aria-label='Element actions' aria-haspopup='dialog' onclick='_stwStudioTreeMenuClick(event)' onkeydown='_stwStudioIconKey(event)'&gt;&lt;/i&gt;";
+	$badges := $lock &amp; $section &amp; $visibility &amp; $actions;
+	$editorurl := "/stws/edit/edit";
+	{
+		"icon": ($badges ? "&lt;span class='stwStudioTreeBadges'&gt;" &amp; $badges &amp; "&lt;/span&gt;" : "") &amp; $nodeIcon,
+		"url": $editorurl,
+		"uuid": $node.uuid,
+		"name": $escape($lookup($node.name, $lang) ?: $lookup($node.name, $defaultlang) ?: ""),
+		"type": $node.type,
+		"previewpath": $path,
+		"editorurl": $editorurl,
+		"optiontarget": $exists($node.options) ? "true" : "false",
+		"shortcut": ($node.type = "Area" or $node.type = "Page") and $node.ref ? "true" : "false",
+		"readonly": $node.readonly ? "true" : "false",
+		"linkedroot": $node.linkedRoot ? "true" : "false",
+		"approved": $node.developmentApproved ? "true" : "false",
+		"referencewritable": $node.referenceWritable ? "true" : "false",
+		"unsaved": $node.unsaved ? "true" : "false",
+		"size": $exists($node.size) ? $string($node.size) : "",
+		"sectionless": $node.type = "Content" and $node.section = "" ? "data-stw-sectionless" : "",
+		"children": $node.children ? [$map($order($node.children), function($child) { $tree($child, $path) })] : []
+	}
+)};
+$tree($, "/"))</query>
+					<layout><text xml:lang="en">\s('closable="false"')ft(' ')apf\a('data-stw-name data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-shortcut="@@shortcut" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" data-stw-size="@@size" @@sectionless draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." onclick="_stwStudioEditTreeElement(event)"')</text><text xml:lang="it">\s('closable="false"')
+ft(' ')apf\a('data-stw-name data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-shortcut="@@shortcut" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" data-stw-size="@@size" @@sectionless draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." onclick="_stwStudioEditTreeElement(event)"')</text></layout>
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-13T09:48:22.385Z"
+}</text></metadata></content><content uuid="c3yHmo0bcieKXdrs7oi5WU1" origin="a1SbDf6uzrOfBICdIgscZx4" type="list" class="stwList stwStudioVisibilityRoles">
 					<name>
 						<text xml:lang="en" slug="visibility"><![CDATA[Visibility preview]]></text>
 					</name>
@@ -7018,9 +7015,9 @@ t(' ')\a('role="status"')]]></text>
 					<layout>
 						<text xml:lang="en"><![CDATA[\nv(';;@@headerline')\a('')
 \nv(';;@@description')\a('')
-\nh('slot;@@slot')h('executeDdl;@@executeddl')
+\nh('uuid;@@uuid')h('slot;@@slot')h('executeDdl;@@executeddl')
 L('Connector')\a('class="@@controlsclass"')D('connector;@@target;wbol;/@uuid/requirements?format=options')\a('class="@@controlsclass"')
-b('.;stwsubmit;wbol;/@uuid/bind-connector')\a('class="@@controlsclass"')t('Bind Connector')
+b('.;stwsubmit;wbol;/@@uuid/bind-connector')\a('class="@@controlsclass"')t('Bind Connector')
 \nv(';;@@nosqlmsg')\a('')
 \nv(';;@@detail')\a('')
 \nv(';;@@ddl')\a('')]]></text>
@@ -7163,7 +7160,7 @@ b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')
 					</name>
 					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$, {"footer": "<span data-option-status role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-option-action='apply' disabled>Save</button><button type='button' data-option-action='save' disabled>OK</button>"}])]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('footer="@@footer"')
+						<text xml:lang="en"><![CDATA[\s('header="" footer="@@footer"')
 t(' ')\a('class="fa-light fa-fw fa-plus stwStudioMenuIcon" role="button" tabindex="-1" aria-disabled="true" data-option-action="add" title="Add option" aria-label="Add option" onkeydown="_stwStudioIconKey(event)" data-stw-uuid="@uuid" data-stw-language="@@stwlanguage" data-stw-readonly="@@locked" data-stw-type="@@type"')
 o('c3PZDwmWucheVDadShqbZno')p('uuid;@uuid')p('stwBlockToken;@stwblocktoken')]]></text>
 					</layout>
@@ -7395,5 +7392,5 @@ fa('/stws/edit/connector')p('connector;@@id')f\a('onclick="_stwStudioOpenSetting
 				</content></children>
 		</area></children>
 <metadata><text xml:lang="en">{
-	"modified": "2026-12-02T14:22:15.405Z"
+	"modified": "2026-12-13T09:53:07.901Z"
 }</text></metadata></webbaselet>

@@ -11,8 +11,10 @@
  * @license Apache-2.0
  */
 import { loadEnvFile } from "node:process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { url as inspectorUrl } from "node:inspector";
+
+const { version: appVersion } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 const envPath = process.env.SPINNER_ENV === "docker" ? ".data/.env.docker" : ".env";
 
@@ -41,6 +43,7 @@ const isDocker = envGet("SPINNER_ENV") === "docker";
 const isDebugging = Boolean(inspectorUrl());
 
 export {
+	appVersion,
 	debugLog,
 	envGet,
 	envPath,

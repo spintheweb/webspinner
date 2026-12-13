@@ -15,7 +15,7 @@
  * @license Apache-2.0
  */
 import { getCookies } from "./stwNode.js";
-import { debugLog, envGet, readBooleanSetting } from "./stwConfig.js";
+import { appVersion, debugLog, envGet, readBooleanSetting } from "./stwConfig.js";
 import { getOidcLabel, isOidcConfigured } from "./stwOidc.js";
 import { PlaceholderMap } from "./stwWBPL.js";
 
@@ -64,6 +64,7 @@ class STWSession {
 	}
 
 	setApplicationPlaceholders() {
+		this.placeholders.set("@@stwversion", appVersion);
 		this.placeholders.set("@@stwallow_ai", readBooleanSetting("ALLOW_AI") ? "true" : "false");
 		if (isOidcConfigured()) {
 			this.placeholders.set("@@stwoidc_enabled", "true");

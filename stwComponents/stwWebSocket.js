@@ -80,10 +80,8 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 				url2.searchParams.set(key, value);
 			}
 			const syntheticRequest = new Request(url2, { headers: request.headers });
-			const requestSession = data.method === "HEAD"
-				? session
-				: Object.assign(Object.create(Object.getPrototypeOf(session)), session);
-			if (requestSession !== session) requestSession.placeholders = new PlaceholderMap(session.placeholders);
+			const requestSession = Object.assign(Object.create(Object.getPrototypeOf(session)), session);
+			requestSession.placeholders = new PlaceholderMap(session.placeholders);
 			requestSession.setPlaceholders(syntheticRequest);
 			if (data.method === "HEAD") {
 				const preferred = Array.isArray(options.langs) && options.langs.length
@@ -95,6 +93,9 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 					session.setLanguage(language, false);
 				}
 				session.tz = options.tz || "UTC";
+				requestSession.setLanguage(session.placeholders.get("@@stwlanguage"), session.languageExplicit);
+				requestSession.langs = session.langs;
+				requestSession.tz = session.tz;
 			}
 			let resourcesToProcess = [];
 			let resolved = STWPortal.instance.resolve(requestSession, data.resource);

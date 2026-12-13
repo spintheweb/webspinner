@@ -100,9 +100,7 @@ b(';stwsearch')b(';stwreset')</text></layout>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-13T08:02:06.906Z"
 }</text></metadata></page><page uuid="p6J0NxukuNOpxjfvLNmV7XN" origin="w4xSP56cYx8n53DB5oxNXXH"><name><text xml:lang="it" slug="customer">Customer</text></name><children><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1">
-					<name>
-						<text xml:lang="en" slug="customer"><![CDATA[Customer]]></text>
-					</name>
+					<name><text xml:lang="en" slug="customer">Customer</text><text xml:lang="it" slug="customer">Customer</text></name>
 					<query connector="mysqlsample">SELECT 
     * 
 FROM 
@@ -113,12 +111,15 @@ WHERE
 					<layout><text xml:lang="en">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' ')&gt;&gt;
 l('Contact last name')\tf\n
 l('Contact name')\tf\n
+l\tf</text><text xml:lang="it">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' ')&gt;&gt;
+l('Contact last name')\tf\n
+l('Contact name')\tf\n
 l\tf</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-10T18:08:36.000Z"
+	"modified": "2026-12-13T11:52:32.591Z"
 }</text></metadata></content><content uuid="c5ry3LEg6vXXTlJOzaAdsCM" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="2"><name><text xml:lang="it" slug="orders">Orders</text></name><query connector="mysqlsample">SELECT
     orderNumber,
     orderDate,
@@ -807,5 +808,5 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 				</content></children>
 		</page><webbaselet uuid="a5SgchgDWf1i2qYfrfoON4h" src="https://raw.githubusercontent.com/spintheweb/webbaselets/refs/heads/main/BPMS.wbol"/></children>
 <metadata><text xml:lang="en">{
-	"modified": "2026-12-11T11:45:17.705Z"
-}</text></metadata></webbase>
+	"modified": "2026-12-13T12:58:46.219Z"
+}</text></metadata><connectors><connector id="stw_tickets" queryLanguage="sql" connection-string="data"/></connectors></webbase>

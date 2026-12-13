@@ -632,7 +632,7 @@ class LabelSymbol extends BaseSymbol {
 			this.text = this.args[2] || "";
 			return;
 		}
-		this.text = this.args[0] || (args == null ? mode === "header" ? runtime.Fields[runtime.FldIndex] : Field(runtime) : "");
+		this.text = this.args[0] || (args == null ? runtime.Fields[runtime.FldIndex] ?? "" : "");
 		if (runtime.RenderIn === "thead" && this.args[1] != null) {
 			const orderBy = this.args[1] || runtime.Fields[runtime.FldIndex] || "";
 			const active = String(runtime.Placeholders?.get("@orderby") || "").trim();

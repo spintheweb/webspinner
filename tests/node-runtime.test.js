@@ -1087,6 +1087,17 @@ test("WBLL numeric masks retain locale, grouping and percent formatting", async 
 	assert.equal((await new STWLayout(`f('0.0%')`).render(["value"], placeholders)).HTML, "12.5%");
 });
 
+test("WBLL bare labels show the active field name without advancing the field cursor", async () => {
+	const placeholders = new Map([["@@stwlanguage", "en"], ["@@lastname", "Smith"], ["@@phone", "555-1234"]]);
+	const { HTML } = await new STWLayout(String.raw`l('Contact last name')f\nl\tf`).render(["lastname", "phone"], placeholders);
+	assert.match(HTML, /<label[^>]*>phone/);
+	assert.match(HTML, /555-1234/);
+	assert.doesNotMatch(HTML, /<label[^>]*>555-1234/);
+	const wrapped = (await new STWLayout("L f").render(["phone"], placeholders)).HTML;
+	assert.match(wrapped, /<label[^>]*>phone/);
+	assert.match(wrapped, /555-1234/);
+});
+
 test("keypad renders mode rows, special keys and escaped characters", async () => {
 	const session = { placeholders: new Map([["@@stwlanguage", "en"], ["@@keys", "789\n456\n123\n0.{ENTER}{TAB}\n<&😀"]]) };
 	const keypad = new STWKeypad({ uuid: "keypad", subtype: "Keypad", layout: { en: `\\s('mode="@@keys"')` } });
@@ -2354,6 +2365,68 @@ test("modal menus dismiss on Escape or an outside click without changing other d
 	assert.equal(dialogs[1].handlers.keydown, undefined);
 });
 
+test("Studio and preview responses reuse the same top-level content dialog", async () => {
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
+	for (const section of ["modal", "modeless"]) {
+		for (const previewFirst of [false, true]) {
+			const dialogs = [];
+			const topDocument = {
+				addEventListener() {},
+				getElementById: id => dialogs.map(dialog => dialog.article).find(article => article.id === id),
+				querySelector: () => dialogs[0],
+				body: {
+					insertAdjacentHTML(_position, html) {
+						const dialog = {
+							addEventListener() {},
+							showModal() { this.open = true; },
+							show() { this.open = true; }
+						};
+						dialog.article = makeArticle(html, dialog);
+						dialogs.unshift(dialog);
+					}
+				}
+			};
+			function makeArticle(html, dialog) {
+				return {
+					id: "order-details", html,
+					closest: selector => selector === "dialog" ? dialog : null,
+					insertAdjacentHTML(_position, replacement) { dialog.article = makeArticle(replacement, dialog); },
+					remove() {}
+				};
+			}
+			const topWindow = { document: topDocument };
+			topWindow.self = topWindow.top = topWindow;
+			const sockets = [false, true].map(embedded => {
+				let socket;
+				const document = embedded ? { addEventListener() {}, getElementById: () => null } : topDocument;
+				const window = { addEventListener() {}, location: { protocol: "http:", host: "localhost" }, top: topWindow };
+				window.self = window;
+				if (!embedded) window.top = window;
+				class FakeWebSocket {
+					static OPEN = 1;
+					static CONNECTING = 0;
+					constructor() { socket = this; }
+				}
+				const context = { window, document, WebSocket: FakeWebSocket, sessionStorage: { getItem: () => "x1" } };
+				runInNewContext(source, context);
+				context._stwSetupContent = async () => {};
+				context.stwStartWebsocket();
+				return socket;
+			});
+			const ordered = previewFirst ? sockets.toReversed() : sockets;
+			for (const [index, socket] of ordered.entries()) {
+				await socket.onmessage({ data: JSON.stringify({
+					method: "PUT", id: "order-details", section,
+					body: `<article id="order-details">Response ${index}</article>`
+				}) });
+			}
+			assert.equal(dialogs.length, 1, `${section}, previewFirst=${previewFirst}`);
+			assert.equal(dialogs[0].open, true);
+			assert.match(dialogs[0].article.html, /Response 1/);
+		}
+	}
+});
+
 test("Escape closes the focused or modal dialog unless handled or its cancel event is prevented", async () => {
 	const source = await readFile("./public/scripts/stwClient.js", "utf8");
 	const listeners = [];
@@ -3318,6 +3391,14 @@ test("@@stwallow_ai placeholder survives request placeholder reset", () => {
 	}
 });
 
+test("@@stwversion placeholder reflects package.json version and survives request reset", async () => {
+	const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+	const session = new STWSession("version-test", {}, null);
+	assert.equal(session.placeholders.get("@@stwversion"), pkg.version);
+	session.setPlaceholders(new Request("http://localhost/?page=home"));
+	assert.equal(session.placeholders.get("@@stwversion"), pkg.version);
+});
+
 test("placeholder names are normalized without changing their values", async () => {
 	const session = new STWSession("case-test", {}, null);
 	session.setPlaceholders(new Request("http://localhost/?CustomerID=AbC", {
@@ -4028,6 +4109,53 @@ test("WebSocket identifies the resolved preview page for Studio users", async ()
 		}
 	} finally {
 		STWIndex.delete(page.uuid);
+		if (hadOwnFind) portal.find = previousFind;
+		else delete portal.find;
+	}
+});
+
+test("WebSocket page renders preserve query placeholders across concurrent session resets", async () => {
+	const portal = STWPortal.instance;
+	const previousFind = portal.find;
+	const hadOwnFind = Object.hasOwn(portal, "find");
+	const page = new STWPage({ uuid: "query-page" });
+	page.isVisible = () => 1;
+	page.contents = () => ["query-customer", "query-orders"];
+	try {
+		for (const method of ["HEAD", "PATCH"]) {
+			const session = new STWSession(`query-${method}`, {}, portal);
+			const handlers = new Map(), messages = [];
+			const socket = {
+				on: (event, handler) => handlers.set(event, handler),
+				send: message => messages.push(JSON.parse(message))
+			};
+			const content = {
+				section: "main",
+				async serve(_request, requestSession) {
+					session.setPlaceholders(new Request("http://localhost/stws?uuid=editor"));
+					await Promise.resolve();
+					return new Response(JSON.stringify({
+						method: "PUT", id: "query-content", section: "main",
+						customerNumber: requestSession.getPlaceholder("@customerNumber"),
+						queryString: requestSession.getPlaceholder("@@query_string")
+					}));
+				}
+			};
+			portal.find = (_session, resource) => resource === "/registry/customer" ? page : content;
+			handleWebSocket(new Request(`http://localhost/?tab=query-${method}`), socket, session, new Map());
+			await handlers.get("message")(Buffer.from(JSON.stringify({
+				method, resource: "/registry/customer", search: "?customerNumber=119",
+				options: { langs: ["en"], tz: "UTC" }
+			})));
+			const rendered = messages.filter(message => message.method === "PUT");
+			assert.equal(rendered.length, 2);
+			for (const result of rendered) {
+				assert.equal(result.customerNumber, "119", method);
+				assert.equal(result.queryString, "customerNumber=119", method);
+			}
+			assert.equal(session.getPlaceholder("@@query_string"), "uuid=editor");
+		}
+	} finally {
 		if (hadOwnFind) portal.find = previousFind;
 		else delete portal.find;
 	}
