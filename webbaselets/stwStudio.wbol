@@ -71,9 +71,9 @@ function _stwStudioReportError(error) {
 }
 
 // Sends a JSON request to the WBOL API. Returns the parsed response, or null when there is none.
-async function _stwStudioFetch(url, method = "GET", body) {
-	const response = _stwStudioCheckResponse(await fetch(url, body === undefined ? { method } :
-		{ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+async function _stwStudioFetch(url, method = "GET", body, signal) {
+	const response = _stwStudioCheckResponse(await fetch(url, body === undefined ? { method, signal } :
+		{ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }));
 	if (response.ok) return response.status === 204 ? null : response.json();
 	const text = await response.text();
 	let message;
@@ -4259,6 +4259,7 @@ function _stwStudioAssistantInit() {
 		proposal: null,
 		scope: { webbaseName: "webbase.wbol", locale: "en", elements: [], connectors: [] },
 		busy: false,
+		abort: null,
 		error: "",
 		scopeOpen: false
 	};
@@ -4273,6 +4274,7 @@ function _stwStudioAssistantInit() {
 	const selectedSlot = shell.querySelector("[data-ai-selected]");
 	const input = shell.querySelector("[data-ai-input]");
 	const sendBtn = shell.querySelector('[data-ai-action="send"]');
+	const sendIcon = sendBtn.innerHTML;
 
 	const findElement = uuid => (state.scope.elements || []).find(item => item.uuid === uuid);
 
@@ -4456,7 +4458,7 @@ function _stwStudioAssistantInit() {
 		}
 
 		if (state.busy) {
-			parts.push(`<div class="stwAiThinking"><i class="fa-light fa-loader fa-spin" aria-hidden="true"></i><span>Thinking…</span></div>`);
+			parts.push(`<div class="stwAiThinking"><i class="fa-light fa-loader fa-spin" aria-hidden="true"></i><span>Thinking… (Esc to stop)</span></div>`);
 		}
 		if (state.error) {
 			parts.push(`<div class="stwAiError"><i class="fa-light fa-triangle-exclamation" aria-hidden="true"></i><span>${_stwAiEscape(state.error)}</span><button type="button" data-ai-action="clear-error" aria-label="Dismiss error">&times;</button></div>`);
@@ -4470,6 +4472,18 @@ function _stwStudioAssistantInit() {
 		consentBox.checked = state.consent;
 		consentRow.classList.toggle("stwAiConsented", state.consent);
 		input.disabled = !state.enabled || state.busy;
+		if (state.busy && state.abort) {
+			sendBtn.dataset.aiAction = "stop";
+			sendBtn.disabled = false;
+			sendBtn.title = "Stop (Esc)";
+			sendBtn.setAttribute("aria-label", "Stop generating");
+			sendBtn.innerHTML = '<i class="fa-light fa-stop" aria-hidden="true"></i>';
+			return;
+		}
+		sendBtn.dataset.aiAction = "send";
+		sendBtn.title = "Send (Enter)";
+		sendBtn.setAttribute("aria-label", "Send message");
+		sendBtn.innerHTML = sendIcon;
 		sendBtn.disabled = !state.enabled || state.busy || !input.value.trim();
 	};
 
@@ -4512,6 +4526,8 @@ function _stwStudioAssistantInit() {
 		}
 		state.error = "";
 		state.busy = true;
+		const controller = new AbortController();
+		state.abort = controller;
 		state.selectedUuid = selectedTreeUuid();
 		const attached = state.selectedUuid ? findElement(state.selectedUuid) : null;
 		state.messages = [...state.messages, { role: "user", content: message, ...(attached ? { uuid: attached.uuid, elementName: attached.name } : {}) }];
@@ -4525,19 +4541,33 @@ function _stwStudioAssistantInit() {
 				message,
 				uuid: state.selectedUuid,
 				consent: "yes"
-			});
+			}, controller.signal);
 			state.messages = Array.isArray(result.messages) ? result.messages : state.messages;
 			state.proposal = result.proposal || null;
 			state.consent = Boolean(result.consent ?? state.consent);
 		} catch (error) {
 			state.messages = state.messages.slice(0, -1);
-			state.error = error instanceof Error ? error.message : String(error);
+			if (controller.signal.aborted) {
+				if (textOverride === undefined && !input.value) {
+					input.value = message;
+					resizeInput();
+				}
+			} else {
+				state.error = error instanceof Error ? error.message : String(error);
+			}
 		} finally {
+			state.abort = null;
 			state.busy = false;
 			state.selectedUuid = selectedTreeUuid();
 			renderAll();
 			input.focus();
 		}
+	};
+
+	const stopReasoning = () => {
+		if (!state.abort) return;
+		state.abort.abort();
+		void _stwStudioFetch("/wbol/assistant/cancel", "POST", {}).catch(() => {});
 	};
 
 	const applyProposal = async () => {
@@ -4630,6 +4660,18 @@ function _stwStudioAssistantInit() {
 		}
 	});
 
+	const onEscape = event => {
+		if (!panel.isConnected) {
+			document.removeEventListener("keydown", onEscape);
+			return;
+		}
+		if (event.key === "Escape" && state.abort) {
+			event.preventDefault();
+			stopReasoning();
+		}
+	};
+	document.addEventListener("keydown", onEscape);
+
 	shell.addEventListener("click", event => {
 		const reveal = event.target.closest("[data-ai-reveal]");
 		if (reveal) {
@@ -4661,6 +4703,7 @@ function _stwStudioAssistantInit() {
 		if (!actionBtn) return;
 		const action = actionBtn.dataset.aiAction;
 		if (action === "send") void sendMessage();
+		else if (action === "stop") stopReasoning();
 		else if (action === "apply") void applyProposal();
 		else if (action === "reject") void rejectProposal();
 		else if (action === "reset") void resetChat();

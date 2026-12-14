@@ -666,12 +666,45 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 					<name>
 						<text xml:lang="en" slug="files"><![CDATA[Files]]></text>
 					</name>
-					<query connector="node"><![CDATA[
-const fs = require("node:fs");
-console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
-    .map(entry => ({ name: entry.name, type: entry.isDirectory() ? "directory" : "file" }))));
-]]></query>
-				</content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i" origin="w4xSP56cYx8n53DB5oxNXXH" type="list" sequence="5">
+					<query connector="node">const fs = require("node:fs");
+const path = require("node:path");
+const dir = "./public";
+const formatSize = bytes =&gt; bytes &lt; 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+const items = fs.readdirSync(dir, { withFileTypes: true }).map(entry =&gt; {
+    let isDir = entry.isDirectory();
+    let bytes = null;
+    let size = "\u200B";
+    if (!isDir) {
+        try {
+            const stat = fs.statSync(path.join(dir, entry.name));
+            isDir = stat.isDirectory();
+            if (!isDir &amp;&amp; stat.isFile()) {
+                bytes = stat.size;
+                size = formatSize(bytes);
+            }
+        } catch {}
+    }
+    return { name: entry.name, type: isDir ? "directory" : "file", size, bytes };
+});
+const orderParts = ('@orderby').trim().toLowerCase().split(/\s+/);
+const sortField = orderParts[0];
+const sortDir = orderParts[1] === "desc" ? -1 : 1;
+if (sortField === "name") {
+    items.sort((a, b) =&gt; a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) * sortDir);
+} else if (sortField === "type") {
+    items.sort((a, b) =&gt; (a.type.localeCompare(b.type) * sortDir) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+} else if (sortField === "size") {
+    items.sort((a, b) =&gt; {
+        if (a.bytes === b.bytes) return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+        if (a.bytes === null) return -1 * sortDir;
+        if (b.bytes === null) return 1 * sortDir;
+        return (a.bytes - b.bytes) * sortDir;
+    });
+}
+console.log(JSON.stringify(items.map(({ name, type, size }) =&gt; ({ name, type, size }))));</query>
+				<layout><text xml:lang="it">l('Name;name')f
+l('Type;type')f
+l('Size;size')f</text></layout></content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i" origin="w4xSP56cYx8n53DB5oxNXXH" type="list" sequence="5">
 					<name>
 						<text xml:lang="en" slug="objects"><![CDATA[Objects]]></text>
 					</name>
@@ -682,7 +715,7 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
-				</content><content uuid="c5B17joaUJGDnbYu9ft7xlH" origin="w4xSP56cYx8n53DB5oxNXXH" type="calendar" section="leftPanel" sequence="1">
+				</content><content uuid="c5B17joaUJGDnbYu9ft7xlH" origin="w4xSP56cYx8n53DB5oxNXXH" type="calendar" section="leftPanel" sequence="13">
 					<name>
 						<text xml:lang="en" slug="calendar"><![CDATA[Calendar]]></text>
 					</name>
@@ -808,5 +841,5 @@ console.log(JSON.stringify(fs.readdirSync("./public", { withFileTypes: true })
 				</content></children>
 		</page><webbaselet uuid="a5SgchgDWf1i2qYfrfoON4h" src="https://raw.githubusercontent.com/spintheweb/webbaselets/refs/heads/main/BPMS.wbol"/></children>
 <metadata><text xml:lang="en">{
-	"modified": "2026-12-13T12:58:46.219Z"
+	"modified": "2026-12-13T17:35:38.352Z"
 }</text></metadata><connectors><connector id="stw_tickets" queryLanguage="sql" connection-string="data"/></connectors></webbase>

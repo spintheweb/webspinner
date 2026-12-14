@@ -2926,6 +2926,39 @@ test("assistant API scopes strictly to webbase.wbol, shares connector schemas wi
 		assert.throws(() => validateChanges(STWIndex.get("c-offices"), "en", { sequence: "abc" }), /Sequence must be a valid decimal/);
 		assert.throws(() => validateChanges(portal, "en", { section: "main" }), /Only content elements/);
 
+		// 5. A running chat can be cancelled: it rejects, and history and proposal stay untouched.
+		const historyBefore = (await (await handleAssistantApi(new Request("http://localhost/wbol/assistant/state"), session)).json()).messages.length;
+		let modelCallStarted;
+		const started = new Promise((resolve) => { modelCallStarted = resolve; });
+		const hangingFetch = (url, options) => {
+			if (url.endsWith("/feedback")) return Promise.resolve(new Response(null, { status: 204 }));
+			return new Promise((_, reject) => {
+				options.signal.addEventListener("abort", () => reject(options.signal.reason));
+				modelCallStarted();
+			});
+		};
+		const pendingChat = handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/chat", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ consent: "yes", uuid: "", message: "Take your time" })
+			}),
+			session,
+			{ fetchImpl: hangingFetch }
+		);
+		await started;
+		const cancelRes = await handleAssistantApi(new Request("http://localhost/wbol/assistant/cancel", { method: "POST", body: "{}" }), session);
+		assert.equal(cancelRes.status, 200);
+		assert.deepEqual(await cancelRes.json(), { ok: true, cancelled: true });
+		const cancelledChat = await pendingChat;
+		assert.equal(cancelledChat.status, 409);
+		assert.equal((await cancelledChat.json()).cancelled, true);
+		const stateAfter = await (await handleAssistantApi(new Request("http://localhost/wbol/assistant/state"), session)).json();
+		assert.equal(stateAfter.messages.length, historyBefore);
+		assert.equal(stateAfter.proposal, null);
+		const secondCancel = await handleAssistantApi(new Request("http://localhost/wbol/assistant/cancel", { method: "POST", body: "{}" }), session);
+		assert.deepEqual(await secondCancel.json(), { ok: true, cancelled: false });
+
 		const resetRes = await handleAssistantApi(
 			new Request("http://localhost/wbol/assistant/reset", { method: "POST", body: "{}" }),
 			session,

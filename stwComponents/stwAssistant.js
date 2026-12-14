@@ -821,7 +821,28 @@ async function readElementContext(session, uuid) {
 	return { element, context };
 }
 
+const activeChats = new WeakMap();
+
+function cancelChat(session) {
+	const controller = activeChats.get(session);
+	if (!controller) return false;
+	activeChats.delete(session);
+	controller.abort(new Error("Assistant request cancelled"));
+	return true;
+}
+
 async function chat(session, fields, fetchImpl, collectSchemas = collectConnectorSchemas, ensureRunning) {
+	cancelChat(session);
+	const controller = new AbortController();
+	activeChats.set(session, controller);
+	try {
+		return await runChat(session, fields, fetchImpl, collectSchemas, ensureRunning, controller.signal);
+	} finally {
+		if (activeChats.get(session) === controller) activeChats.delete(session);
+	}
+}
+
+async function runChat(session, fields, fetchImpl, collectSchemas, ensureRunning, signal) {
 	const consented = fields.consent === "yes" || fields.consent === true;
 	if (!consented) throw new TypeError("Confirm local context sharing first");
 	const uuid = String(fields.uuid ?? "").trim();
@@ -844,6 +865,7 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 	} else if (fetchImpl === fetch) {
 		await ensureAssistantRunning({ fetchImpl });
 	}
+	signal.throwIfAborted();
 
 	const state = history(session);
 	state.consent = true;
@@ -868,7 +890,7 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 	const peers = configuredPeers.length
 		? await getPeerBlueprints(session, { peerIds, path: peerPath, fetchImpl })
 		: [];
-
+	signal.throwIfAborted();
 	// A new exchange supersedes any pending, never-applied proposal.
 	await sendFeedback(session.states.get(proposalKey), "rejected", fetchImpl);
 	session.states.delete(proposalKey);
@@ -887,10 +909,15 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 			peers,
 			...(provider === "gemini" ? { schemaCatalog: connectors } : {})
 		}, maxBytes),
-		signal: AbortSignal.timeout(185000)
+		signal: AbortSignal.any([signal, AbortSignal.timeout(185000)])
+	}).catch((error) => {
+		if (signal.aborted) throw signal.reason;
+		throw error;
 	});
+	signal.throwIfAborted();
 	if (!response.ok) throw new Error(`Assistant service error: ${(await response.text()).slice(0, 1000)}`);
 	const result = await response.json();
+	signal.throwIfAborted();
 	if (!result || typeof result.answer !== "string" || !result.changes || typeof result.changes !== "object" || Array.isArray(result.changes)) {
 		throw new Error("Assistant service returned an invalid response");
 	}
@@ -993,12 +1020,14 @@ async function chat(session, fields, fetchImpl, collectSchemas = collectConnecto
 				webbaseRevision,
 				expires: Date.now() + 600000
 			};
+			signal.throwIfAborted();
 			session.states.set(proposalKey, proposal);
 		} else {
 			answer += `\n(Cannot save this proposal: ${sourceError || "webbase.wbol is unavailable"})`;
 		}
 	}
 	state.uuid = uuid;
+	signal.throwIfAborted();
 	const userEntry = { role: "user", content: message, ...(uuid ? { uuid, elementName: elementDisplayName(element, session) } : {}) };
 	const assistantEntry = { role: "assistant", content: answer, ...(proposal ? { proposalId: proposal.id } : {}) };
 	state.messages = [...state.messages, userEntry, assistantEntry].slice(-40);
@@ -1052,6 +1081,7 @@ async function reject(session, fetchImpl) {
 }
 
 async function reset(session, fetchImpl) {
+	cancelChat(session);
 	await reject(session, fetchImpl);
 	const state = history(session);
 	state.messages = [];
@@ -1060,7 +1090,8 @@ async function reset(session, fetchImpl) {
 
 /**
  * Serves the reserved `assistant` connector. Resources: GET /state, GET /history, GET /proposal,
- * POST /chat (uuid, message, consent) and POST /apply. State lives in the session.
+ * POST /chat (uuid, message, consent), POST /cancel (aborts the running chat) and POST /apply.
+ * State lives in the session.
  *
  * @returns {Promise<object[]>} Rows for the requested resource.
  */
@@ -1504,8 +1535,14 @@ async function handleAssistantApi(request, session, { fetchImpl = fetch, collect
 			await reset(session, fetchImpl);
 			return jsonResponse({ ok: true, messages: [], proposal: null, selectedUuid: "" });
 		}
+		if (sub === "cancel") {
+			return jsonResponse({ ok: true, cancelled: cancelChat(session) });
+		}
 		return jsonResponse({ error: "Not found" }, 404);
 	} catch (error) {
+		if (error instanceof Error && error.message === "Assistant request cancelled") {
+			return jsonResponse({ error: error.message, cancelled: true }, 409);
+		}
 		const status = error instanceof TypeError || error instanceof SyntaxError ? 400 : 409;
 		return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, status);
 	}
