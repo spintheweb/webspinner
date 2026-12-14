@@ -115,6 +115,10 @@ class STWContent extends STWElement {
 	}
 
 	async serve(request, session, ref) {
+		return STWConnectors.withContent(this, () => this.serveContent(request, session, ref));
+	}
+
+	async serveContent(request, session, ref) {
 		if (!(this.isVisible(session) & 1) || (ref && !(ref.isVisible(session) & 1)))
 			return secureResponse(null, { status: 204 });
 		if (ref) {

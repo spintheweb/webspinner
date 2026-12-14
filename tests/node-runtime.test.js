@@ -1799,8 +1799,15 @@ test("menus honor the explicit vertical mode setting", async () => {
 	};
 	const html = await menu.render(new Request("http://localhost/"), session);
 	assert.match(html, /class="stwMenusNav stwVerticalMenu" data-stw-menu="vertical"/);
+	assert.match(html, /<li class="stwMenuRoot"><menu class="stwMenuItems">/);
+	assert.doesNotMatch(html, /fa-bars|aria-label="Menu"/);
 	assert.match(html, /fa-angle-right" data-stw-menu-arrow/);
 	assert.match(html, /<li><hr><\/li>/);
+
+	const modalHtml = await menu.render(new Request("http://localhost/"), session, [], new Map(), { section: "modal" });
+	assert.match(modalHtml, /<nav class="stwModalVerticalMenu"><menu><li>/);
+	assert.doesNotMatch(modalHtml, /fa-bars|class="stwMenuRoot"/);
+	assert.match(modalHtml, /Group.*<menu>.*Home/);
 
 	menu.layout = new Map([["en", new STWLayout("\\s('mode=\"horizontal\"')")]]);
 	const horizontalHtml = await menu.render(new Request("http://localhost/"), session);
@@ -2032,6 +2039,7 @@ test("menus use the 1024px viewport breakpoint and restore authored modes", asyn
 	update();
 	assert.equal(responsive.classList.contains("stwVerticalMenu"), true);
 	assert.equal(fixedHorizontal.classList.contains("stwVerticalMenu"), false);
+	assert.equal(vertical.classList.contains("stwVerticalMenu"), true);
 
 	context.stwToggleMenu({ type: "keydown", key: "Enter", currentTarget: responsive.trigger, preventDefault() {} });
 	assert.equal(responsive.root.classList.contains("stwMenuOpen"), true);
@@ -2054,6 +2062,7 @@ test("menus use the 1024px viewport breakpoint and restore authored modes", asyn
 	assert.equal(fixedHorizontal.classList.contains("stwVerticalMenu"), false);
 
 	const menusCss = await readFile(new URL("../stwStyles/stwMenus.css", import.meta.url), "utf8");
+	assert.match(menusCss, /\.stwMenusNav\[data-stw-menu="vertical"\]\s+\.stwMenuRoot\s*>\s*\.stwMenuItems\s*\{[^}]*display:\s*block;[^}]*position:\s*static/);
 	assert.match(menusCss, /@media \(max-width: 1024px\)[\s\S]*\.stwMenusNav:not\(\.stwVerticalMenu\)\s+\.stwMenuRoot\s*>\s*\.stwMenuItems\s*\{[^}]*flex-wrap:\s*wrap/);
 	assert.match(menusCss, /@media \(max-width: 1024px\)[\s\S]*\.stwMenusNav\.stwVerticalMenu\s+\.stwMenuItems\s+li\s*>\s*menu\s*\{[^}]*position:\s*static/);
 });
@@ -12080,6 +12089,110 @@ test("non-root developer cannot execute node connector via Query Builder", async
 	assert.deepEqual(rows, [{ Error: "Only root can execute Node connector commands." }]);
 });
 
+test("area connector setup binds only PostgreSQL after checking required objects", async () => {
+	const portal = new STWPortal({ uuid: "area-setup-portal", langs: ["en"] });
+	const area = new STWArea({
+		uuid: "area-setup-test",
+		metadata: { en: JSON.stringify({ requires: { connector: {
+			name: "logical", kind: "sql", tables: ["items"], views: ["summary"], ddl: "CREATE TABLE items (id INT)"
+		} } }) }
+	});
+	area.parent = portal;
+	portal.children.push(area);
+	STWIndex.set(area.uuid, area);
+	const session = new STWSession("area-setup-session", {}, portal);
+	session.roles = ["root", "leaddeveloper", "developer"];
+	const original = {
+		initialize: STWConnectors.initialize,
+		listSqlConnectors: STWConnectors.listSqlConnectors,
+		getType: STWConnectors.getType,
+		listTables: STWConnectors.listTables,
+		executeDdl: STWConnectors.executeDdl
+	};
+	const pg = "area-setup-postgres";
+	const previous = STWConnectors.connectors.get(pg);
+	STWConnectors.connectors.set(pg, { type: "postgres" });
+	STWConnectors.initialize = async () => {};
+	STWConnectors.listSqlConnectors = async () => [{ id: pg, name: pg, type: "postgres" }, { id: "other", type: "mssql" }];
+	STWConnectors.getType = async id => id === pg ? "postgres" : "mssql";
+	let objects = ["items"];
+	STWConnectors.listTables = async () => objects;
+	let executions = 0;
+	STWConnectors.executeDdl = async () => { executions++; return { executedStatements: 1 }; };
+	const request = (connector, executeDdl = false) => new Request(`http://localhost/wbol/${area.uuid}/bind-connector`, {
+		method: "POST", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ slot: "logical", connector, executeDdl, save: false })
+	});
+	try {
+		const requirements = await (await handleWbolApi(new Request(`http://localhost/wbol/${area.uuid}/requirements`), session)).json();
+		assert.deepEqual(requirements.availableConnectors.map(c => c.id), [pg]);
+		assert.equal((await handleWbolApi(request("other", true), session)).status, 400);
+		assert.equal(executions, 0);
+		assert.equal((await handleWbolApi(request(pg), session)).status, 400);
+		assert.equal(portal.connectors.has(area.uuid), false);
+		objects = ["items", "summary"];
+		const response = await handleWbolApi(request(pg, true), session);
+		assert.equal(response.status, 200);
+		assert.equal(executions, 1);
+		assert.equal(portal.connectors.get(area.uuid), pg);
+		assert.equal((await response.json()).ready, true);
+	} finally {
+		Object.assign(STWConnectors, original);
+		if (previous) STWConnectors.connectors.set(pg, previous);
+		else STWConnectors.connectors.delete(pg);
+		STWIndex.delete(area.uuid);
+		STWIndex.delete(portal.uuid);
+	}
+});
+
+test("area connector resolution isolates bindings and rejects missing or non-PostgreSQL targets", async () => {
+	const ids = ["area-test-one", "area-test-two", "area-test-sqlserver", "area-test-logical"];
+	const previous = new Map(ids.map(id => [id, STWConnectors.connectors.get(id)]));
+	const previousInit = STWConnectors.initialize;
+	STWConnectors.initialize = async () => {};
+	let statement = "";
+	STWConnectors.connectors.set(ids[0], { type: "postgres", client: createFakeSqlClient("postgres", query => { statement = query; }) });
+	STWConnectors.connectors.set(ids[1], { type: "postgres" });
+	STWConnectors.connectors.set(ids[2], { type: "mssql" });
+	STWConnectors.connectors.set(ids[3], { type: "postgres" });
+	const metadata = new Map([["en", JSON.stringify({ requires: { connector: {
+		name: ids[3], kind: "sql", tables: ["customers"], ddl: "CREATE TABLE customers (id INT)"
+	} } })]]);
+	const area1 = { type: "Area", uuid: "area-one", metadata };
+	const area2 = { type: "Area", uuid: "area-two", metadata };
+	const session = {
+		placeholders: new Map([["@@stwlanguage", "en"]]),
+		portal: { connectors: new Map([["area-one", ids[0]], ["area-two", ids[1]]]) }
+	};
+	try {
+		const resolved = await Promise.all([area1, area2].map((area, index) =>
+			STWConnectors.withContent({ type: "Content", parent: area }, async () => {
+				await new Promise(resolve => setTimeout(resolve, index ? 1 : 5));
+				return STWConnectors.resolveConnectorId(ids[3], session);
+			})));
+		assert.deepEqual(resolved, [ids[0], ids[1]]);
+		const inserted = await STWConnectors.withContent(area1, () => STWConnectors.executeCrud(
+			session, { connector: ids[3], query: "SELECT * FROM customers" }, "insert", { name: "Ada" }, "id"
+		));
+		assert.equal(inserted.affectedRows, 1);
+		assert.match(statement, /INSERT INTO "customers"/);
+		session.portal.connectors.delete("area-one");
+		assert.throws(() => STWConnectors.withContent(area1, () => STWConnectors.resolveConnectorId(ids[3], session)), /not bound/);
+		session.portal.connectors.set("area-one", ids[2]);
+		assert.throws(() => STWConnectors.withContent(area1, () => STWConnectors.resolveConnectorId(ids[3], session)), /must be PostgreSQL/);
+		assert.throws(() => STWConnectors.withContent(area1, () => STWConnectors.resolveConnectorId(ids[1], session)), /uses connector/);
+		const nested = { type: "Area", uuid: "area-nested", metadata: new Map(), parent: area2 };
+		assert.throws(() => STWConnectors.withContent(nested, () => STWConnectors.resolveConnectorId(ids[3], session)), /must declare its own/);
+		assert.equal(STWConnectors.withContent(area1, () => STWConnectors.resolveConnectorId("wbol", session)), "wbol");
+	} finally {
+		STWConnectors.initialize = previousInit;
+		for (const [id, value] of previous) {
+			if (value) STWConnectors.connectors.set(id, value);
+			else STWConnectors.connectors.delete(id);
+		}
+	}
+});
+
 test("STWConnectors.executeDdl rejects multi-statement smuggling and destructive IF clauses", async () => {
 	const previousInit = STWConnectors.initialize;
 	const hadConn = STWConnectors.connectors.has("ddl_test");
@@ -12839,10 +12952,10 @@ test("stwCommon Log off and stwStudio Connector bindings and Element picker serv
 		assert.doesNotMatch(genSelDef.layout.en || "", /c7ConnBind8K2mP4qR6vT9x/);
 		assert.doesNotMatch(connBindDef.layout.en || "", /\\s\([^)]*\bheader=/i);
 
-		const slotPage = new STWPage({
+		const slotPage = new STWArea({
 			uuid: "pSlotReqTest00000000001",
 			slug: { en: "slot-req-test" },
-			metadata: { en: JSON.stringify({ requires: { connectors: { test_slot: { kind: "sql" } } } }) }
+			metadata: { en: JSON.stringify({ requires: { connector: { name: "test_slot", kind: "sql", tables: ["items"], ddl: "CREATE TABLE items (id INT)" } } }) }
 		});
 		slotPage.visibility.set("developer", true);
 		const prevSlotPage = STWIndex.get(slotPage.uuid);

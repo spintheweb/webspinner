@@ -8,7 +8,8 @@ dialog[data-stw-modal-menu]:focus {
 	outline: none;
 }
 
-dialog[data-stw-modal-menu] .stwMenus nav>menu {
+dialog[data-stw-modal-menu] .stwMenus nav>menu,
+.stwMenus nav.stwModalVerticalMenu>menu {
 	flex-direction: column;
 }
 
@@ -165,6 +166,19 @@ dialog[data-stw-modal-menu] .stwMenus nav>menu {
 
 .stwVerticalMenu .stwMenuRoot.stwMenuOpen > .stwMenuItems {
 	display: block;
+}
+
+.stwMenusNav[data-stw-menu="vertical"] > menu > .stwMenuRoot {
+	display: contents;
+}
+
+.stwMenusNav[data-stw-menu="vertical"] .stwMenuRoot > .stwMenuItems {
+	display: block;
+	position: static;
+	width: 100%;
+	min-width: 0;
+	padding: 0;
+	border: 0;
 }
 
 @media (hover: hover) {

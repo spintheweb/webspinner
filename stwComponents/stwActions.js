@@ -81,7 +81,7 @@ class STWActionRouter {
 			};
 		}
 		try {
-			return await handler(ctx);
+			return await STWConnectors.withContent(ctx.content, () => handler(ctx));
 		} catch (error) {
 			console.error(`Action ${ctx.action} failed:`, error);
 			return {

@@ -157,8 +157,9 @@ dropdowns to the right and open nested flyouts to the left.
 At viewport widths of 1024px or less, default responsive menus switch to the hamburger presentation,
 both side panels collapse, and breadcrumb panel toggles are hidden. Resizing
 above 1024px restores the configured layouts and panel state.
-Use `\s('mode="vertical"')` to always render a hamburger menu, or `\s('mode="horizontal"')`
-to keep a menu horizontal at all viewport widths (wrapping with `flex-wrap: wrap` at 1024px or less).
+Use `\s('mode="vertical"')` to render a visible vertical menu at all viewport widths, or
+`\s('mode="horizontal"')` to keep a menu horizontal at all viewport widths (wrapping with
+`flex-wrap: wrap` at 1024px or less). Side panels still collapse on small screens.
 Studio keeps its own panel layout; its portal preview adapts independently.
 The Menus content supplies its own interaction and responsive script; observers
 and listeners are stopped when the last menu is removed.

@@ -7032,9 +7032,9 @@ t(' ')\a('role="status"')]]></text>
 										: ($info.connectionError
 											? "<p class='stwSpecial'>" & $esc($info.connectionError) & "</p>"
 											: ($hasMissing
-												? "<p>Missing tables: <code>" & $esc($missing) & "</code></p>"
+												? "<p>Missing tables or views: <code>" & $esc($missing) & "</code></p>"
 												: ($count($info.existingTables) > 0
-													? "<p>Tables ready: <code>" & $esc($existing) & "</code></p>"
+													? "<p>Tables and views ready: <code>" & $esc($existing) & "</code></p>"
 													: "")));
 									$ddl := ($canCfg and $info.ddl)
 										? "<details><summary>Preview " & $esc($info.dialect ?: "SQL") & " DDL</summary><pre>" & $esc($info.ddl) & "</pre></details>"
@@ -7049,7 +7049,7 @@ t(' ')\a('role="status"')]]></text>
 										"ddl": $ddl,
 										"executeddl": $hasMissing ? "true" : "false",
 										"controlsclass": ($canCfg and $hasSql) ? "" : "stwHide",
-										"nosqlmsg": ($canCfg and $not($hasSql)) ? "<p>No SQL connectors configured yet. Create one in Connectors first.</p>" : ""
+										"nosqlmsg": ($canCfg and $not($hasSql)) ? "<p>No PostgreSQL connectors configured yet. Create one in Connectors first.</p>" : ""
 									}
 								)
 							})
@@ -7123,7 +7123,7 @@ j('_stwStudioElementPickerInit("@stwpickertoken")')]]></text>
 				</content><content uuid="c3K5qDV2B2M7YXc4kUzTwll" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm stwStudioMetadata" sequence="0">
 					<name><text xml:lang="en" slug="edit-metadata">Element metadata</text><text xml:lang="it" slug="edit-metadata">Element metadata</text></name>
 					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$, {"metadatalocked": locked or metadataReadonly = true, "metadataencoded": $encodeUrlComponent(metadata ? metadata : ""), "footer": "<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-stw-editor-action='stwsave'" & (locked or metadataReadonly = true ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' data-stw-editor-action='stwupdate'" & (locked or metadataReadonly = true ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"}])]]></query>
-					<layout><text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
+					<layout><text xml:lang="en">\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
 h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')
 h('metadata;@@metadata')
 L('Purpose')e('text;manifest_purpose;')\a('data-stw-manifest-field="purpose" placeholder="Classify this element business purpose"')
@@ -7134,20 +7134,22 @@ L('Domain')e('text;manifest_domain;')\a('data-stw-manifest-field="domain" placeh
 L('Owner')e('text;manifest_owner;')\a('data-stw-manifest-field="owner" placeholder="Responsible team or owner"')
 t('')\a('class="stwStudioManifest" data-stw-metadata-manifest data-stw-readonly="@@metadatalocked" data-stw-metadata="@@metadataencoded"')
 b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')
-j('_stwStudioMetadataInit()')]]></text><text xml:lang="it"><![CDATA[\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
+j('_stwStudioMetadataInit()')</text><text xml:lang="it">\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
+
 h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')
 h('metadata;@@metadata')
-L('Purpose')e('text;manifest_purpose;')\a('data-stw-manifest-field="purpose" placeholder="Classify this element business purpose"')
-L('Privacy')D('manifest_privacy;;2;;Not set (0);0;0 - Public / Non-sensitive;1;1 - Internal operational;2;2 - Personal / Sensitive;3;3 - Regulated / PII;4;4 - Financial / Auth secrets;5;5 - Restricted / Secret')\a('data-stw-manifest-field="privacy"')
-L('Security')D('manifest_security;;2;;Not set (0);0;0 - Public / Unauthenticated;1;1 - Internal user;2;2 - Authenticated / RBV;3;3 - PII / Audited;4;4 - Privileged / Credentials;5;5 - Maximum / Critical')\a('data-stw-manifest-field="security"')
-L('Availability')D('manifest_availability;;2;;Not set (0);0;0 - Non-critical / Best-effort;1;1 - Convenience;2;2 - Standard business hours;3;3 - Business-critical;4;4 - High availability / SLA;5;5 - Mission-critical 24x7')\a('data-stw-manifest-field="availability"')
-L('Domain')e('text;manifest_domain;')\a('data-stw-manifest-field="domain" placeholder="e.g. commerce, finance, hr"')
-L('Owner')e('text;manifest_owner;')\a('data-stw-manifest-field="owner" placeholder="Responsible team or owner"')
+l('Purpose')e('text;manifest_purpose;')\a('data-stw-manifest-field="purpose" placeholder="Classify this element business purpose"')
+l('Privacy')D('manifest_privacy;;2;;Not set (0);0;0 - Public / Non-sensitive;1;1 - Internal operational;2;2 - Personal / Sensitive;3;3 - Regulated / PII;4;4 - Financial / Auth secrets;5;5 - Restricted / Secret')\a('data-stw-manifest-field="privacy"')
+l('Security')D('manifest_security;;2;;Not set (0);0;0 - Public / Unauthenticated;1;1 - Internal user;2;2 - Authenticated / RBV;3;3 - PII / Audited;4;4 - Privileged / Credentials;5;5 - Maximum / Critical')\a('data-stw-manifest-field="security"')
+l('Availability')D('manifest_availability;;2;;Not set (0);0;0 - Non-critical / Best-effort;1;1 - Convenience;2;2 - Standard business hours;3;3 - Business-critical;4;4 - High availability / SLA;5;5 - Mission-critical 24x7')\a('data-stw-manifest-field="availability"')
+l('Domain')e('text;manifest_domain;')\a('data-stw-manifest-field="domain" placeholder="e.g. commerce, finance, hr"')
+l('Owner')e('text;manifest_owner;')\a('data-stw-manifest-field="owner" placeholder="Responsible team or owner"')
 t('')\a('class="stwStudioManifest" data-stw-metadata-manifest data-stw-readonly="@@metadatalocked" data-stw-metadata="@@metadataencoded"')
+
 b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')
-j('_stwStudioMetadataInit()')]]></text></layout>
+j('_stwStudioMetadataInit()')</text></layout>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-04T08:23:14.876Z"
+	"modified": "2026-12-14T16:17:09.976Z"
 }</text></metadata></content><content uuid="c3b2jk7exuuvHmcEWoQwMNP" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
 					<name>
 						<text xml:lang="en" slug="portal-editor-form"><![CDATA[Portal general]]></text>

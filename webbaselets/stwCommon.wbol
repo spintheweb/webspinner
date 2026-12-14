@@ -535,19 +535,14 @@ b('.;stwupdate;wbol;/authentication')t('Save Authentication Settings')]]></text>
 	"purpose": "Portal issue, request, and feedback ticketing area backed by a portal-bound relational database connector.",
 	"domain": "support",
 	"requires": {
-		"connectors": {
-			"stw_tickets": {
+		"connector": {
+				"name": "stw_tickets",
 				"kind": "sql",
 				"description": "Relational database storing portal tickets",
 				"tables": [
 					"stw_tickets"
 				],
-				"ddl": {
-					"postgres": "CREATE TABLE IF NOT EXISTS stw_tickets (\n\tid SERIAL PRIMARY KEY,\n\ttype VARCHAR(24) NOT NULL DEFAULT 'other',\n\tstatus VARCHAR(24) NOT NULL DEFAULT 'open',\n\tsubject VARCHAR(200) NOT NULL,\n\tmessage TEXT NOT NULL,\n\turl VARCHAR(512),\n\tcreated_by VARCHAR(128) NOT NULL,\n\tcreated_by_name VARCHAR(200) NOT NULL,\n\tcreated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n\tmodified_at TIMESTAMP,\n\tmodified_by VARCHAR(128),\n\tread_by VARCHAR(128)\n);\nCREATE INDEX IF NOT EXISTS idx_stw_tickets_status_modified ON stw_tickets (status, modified_at DESC);\nCREATE INDEX IF NOT EXISTS idx_stw_tickets_type ON stw_tickets (type);",
-					"mysql": "CREATE TABLE IF NOT EXISTS stw_tickets (\n\tid INT AUTO_INCREMENT PRIMARY KEY,\n\ttype VARCHAR(24) NOT NULL DEFAULT 'other',\n\tstatus VARCHAR(24) NOT NULL DEFAULT 'open',\n\tsubject VARCHAR(200) NOT NULL,\n\tmessage TEXT NOT NULL,\n\turl VARCHAR(512) NULL,\n\tcreated_by VARCHAR(128) NOT NULL,\n\tcreated_by_name VARCHAR(200) NOT NULL,\n\tcreated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n\tmodified_at TIMESTAMP NULL,\n\tmodified_by VARCHAR(128) NULL,\n\tread_by VARCHAR(128) NULL,\n\tINDEX idx_stw_tickets_status_modified (status, modified_at),\n\tINDEX idx_stw_tickets_type (type)\n);",
-					"mssql": "IF OBJECT_ID('dbo.stw_tickets', 'U') IS NULL\nCREATE TABLE dbo.stw_tickets (\n\tid INT IDENTITY(1,1) NOT NULL PRIMARY KEY,\n\ttype NVARCHAR(24) NOT NULL CONSTRAINT DF_stw_tickets_type DEFAULT 'other',\n\tstatus NVARCHAR(24) NOT NULL CONSTRAINT DF_stw_tickets_status DEFAULT 'open',\n\tsubject NVARCHAR(200) NOT NULL,\n\tmessage NVARCHAR(MAX) NOT NULL,\n\turl NVARCHAR(512) NULL,\n\tcreated_by NVARCHAR(128) NOT NULL,\n\tcreated_by_name NVARCHAR(200) NOT NULL,\n\tcreated_at DATETIME2 NOT NULL CONSTRAINT DF_stw_tickets_created_at DEFAULT SYSUTCDATETIME(),\n\tmodified_at DATETIME2 NULL,\n\tmodified_by NVARCHAR(128) NULL,\n\tread_by NVARCHAR(128) NULL\n);\nIF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'idx_stw_tickets_status_modified' AND object_id = OBJECT_ID('dbo.stw_tickets'))\nCREATE INDEX idx_stw_tickets_status_modified ON dbo.stw_tickets (status, modified_at DESC);\nIF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'idx_stw_tickets_type' AND object_id = OBJECT_ID('dbo.stw_tickets'))\nCREATE INDEX idx_stw_tickets_type ON dbo.stw_tickets (type);"
-				}
-			}
+				"ddl": "CREATE TABLE IF NOT EXISTS stw_tickets (\n\tid SERIAL PRIMARY KEY,\n\ttype VARCHAR(24) NOT NULL DEFAULT 'other',\n\tstatus VARCHAR(24) NOT NULL DEFAULT 'open',\n\tsubject VARCHAR(200) NOT NULL,\n\tmessage TEXT NOT NULL,\n\turl VARCHAR(512),\n\tcreated_by VARCHAR(128) NOT NULL,\n\tcreated_by_name VARCHAR(200) NOT NULL,\n\tcreated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n\tmodified_at TIMESTAMP,\n\tmodified_by VARCHAR(128),\n\tread_by VARCHAR(128)\n);\nCREATE INDEX IF NOT EXISTS idx_stw_tickets_status_modified ON stw_tickets (status, modified_at DESC);\nCREATE INDEX IF NOT EXISTS idx_stw_tickets_type ON stw_tickets (type);"
 		}
 	},
 	"modified": "2026-12-12T09:29:59.976Z"
@@ -627,7 +622,7 @@ b('.;stwupdate;wbol;/authentication')t('Save Authentication Settings')]]></text>
 		$msg := canConfigure = false
 			? "<p>Tickets storage is not configured yet. Ask a portal administrator or lead developer to bind a relational database connector.</p>"
 			: ($hasSql = false
-				? "<p>No SQL database connectors are configured yet. Create a PostgreSQL, MySQL, or SQL Server connector in <strong>STW Studio → Connectors</strong>, then reload this page to bind it and create the <code>stw_tickets</code> table.</p>"
+				? "<p>No PostgreSQL connectors are configured yet. Create one in <strong>STW Studio → Connectors</strong>, then reload this page to bind it and create the <code>stw_tickets</code> table.</p>"
 				: ($info.connectionError
 					? "<p class=\"stwSpecial\">Connection error: " & $esc($info.connectionError) & "</p>"
 					: ($count($info.missingTables) > 0

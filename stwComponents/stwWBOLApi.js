@@ -1382,22 +1382,10 @@ async function handlePortalConnectorsRoute(request, portal, session) {
 }
 
 function readConnectorRequirements(element, session) {
-	const candidates = [];
-	const localized = resolveLocalizedValue(element.metadata, session);
-	if (localized) candidates.push(localized);
-	for (const raw of element.metadata.values()) {
-		if (raw && !candidates.includes(raw)) candidates.push(raw);
-	}
-	for (const raw of candidates) {
-		try {
-			const parsed = JSON.parse(raw);
-			if (parsed && typeof parsed === "object" && isRecord(parsed.requires?.connectors)) {
-				return parsed.requires.connectors;
-			}
-		} catch {
-			// Ignore malformed metadata when probing requirements.
-		}
-	}
+	if (!(element instanceof STWArea)) return {};
+	const spec = STWConnectors.areaRequirement(element, session);
+	if (isRecord(spec) && typeof spec.name === "string" && spec.name.trim())
+		return { [spec.name]: spec };
 	return {};
 }
 
@@ -1414,7 +1402,9 @@ async function handleElementRequirementsRoute(request, element, portal, session,
 		const requirements = readConnectorRequirements(element, session);
 		const requestedSlot = url.searchParams.get("slot") || "";
 		const previewConnector = url.searchParams.get("connector") || "";
-		const sqlConnectors = canConfigure ? await STWConnectors.listSqlConnectors() : [];
+		const sqlConnectors = canConfigure
+			? (await STWConnectors.listSqlConnectors()).filter((connector) => connector.type === "postgres")
+			: [];
 		if (url.searchParams.get("format") === "options") {
 			return jsonResponse(canConfigure
 				? sqlConnectors.map((c) => ({
@@ -1429,10 +1419,10 @@ async function handleElementRequirementsRoute(request, element, portal, session,
 		for (const [slot, spec] of Object.entries(requirements)) {
 			if (!isRecord(spec)) continue;
 			const kind = typeof spec.kind === "string" ? spec.kind.toLowerCase() : "sql";
-			const boundDirect = STWConnectors.connectors.has(slot) || STWConnectors.connectorConfigs.has(slot);
-			const mapped = portal?.connectors instanceof Map ? (portal.connectors.get(slot) || "") : "";
-			const boundTo = boundDirect ? slot : mapped;
-			const isBound = Boolean(boundTo && (STWConnectors.connectors.has(boundTo) || STWConnectors.connectorConfigs.has(boundTo)));
+			const boundDirect = false;
+			const boundTo = portal?.connectors instanceof Map ? (portal.connectors.get(element.uuid) || "") : "";
+			const boundType = STWConnectors.connectorConfigs.get(boundTo)?.type || STWConnectors.connectors.get(boundTo)?.type;
+			const isBound = Boolean(boundTo && boundType === "postgres");
 			if (!isBound) missingSlots.push(slot);
 
 			if (!canConfigure) {
@@ -1443,18 +1433,18 @@ async function handleElementRequirementsRoute(request, element, portal, session,
 			const target = (requestedSlot && requestedSlot !== slot)
 				? boundTo
 				: (previewConnector || boundTo);
-			const dialect = target ? await STWConnectors.getType(target, session) : null;
-			const declaredTables = Array.isArray(spec.tables)
-				? spec.tables.map((t) => String(t).trim()).filter(Boolean)
-				: [];
-			const ddlMap = isRecord(spec.ddl) ? spec.ddl : {};
-			const ddl = dialect && ddlMap[dialect] ? ddlMap[dialect] : "";
+			const dialect = target ? await STWConnectors.withContent(undefined, () => STWConnectors.getType(target, session)) : null;
+			const declaredTables = [...(Array.isArray(spec.tables) ? spec.tables : []),
+				...(Array.isArray(spec.views) ? spec.views : [])].map((t) => String(t).trim()).filter(Boolean);
+			const ddl = dialect === "postgres" && typeof spec.ddl === "string" ? spec.ddl : "";
 			let existingTables = [];
 			let missingTables = [...declaredTables];
 			let connectionError = "";
-			if (target && kind === "sql") {
+			if (target && dialect !== "postgres") {
+				connectionError = `Connector "${target}" must use PostgreSQL`;
+			} else if (target && kind === "sql") {
 				try {
-					const found = new Set(await STWConnectors.listTables(target, session));
+					const found = new Set(await STWConnectors.withContent(undefined, () => STWConnectors.listTables(target, session)));
 					existingTables = declaredTables.filter((t) => found.has(t.toLowerCase()));
 					missingTables = declaredTables.filter((t) => !found.has(t.toLowerCase()));
 				} catch (error) {
@@ -1476,7 +1466,7 @@ async function handleElementRequirementsRoute(request, element, portal, session,
 				missingTables,
 				ready,
 				ddl,
-				dialects: Object.keys(ddlMap),
+				dialects: ["postgres"],
 				...(connectionError ? { connectionError } : {})
 			});
 		}
@@ -1519,49 +1509,52 @@ async function handleElementBindConnectorRoute(request, element, portal, session
 		const kind = typeof spec.kind === "string" ? spec.kind.toLowerCase() : "sql";
 
 		await STWConnectors.initialize();
-		const dialect = await STWConnectors.getType(connector, session);
+		const dialect = await STWConnectors.withContent(undefined, () => STWConnectors.getType(connector, session));
 		if (!dialect) {
 			return jsonResponse({ error: `Connector "${connector}" is not configured` }, 400);
 		}
-		if (kind === "sql" && !["mysql", "postgres", "mssql"].includes(dialect)) {
-			return jsonResponse({ error: `Connector "${connector}" (${dialect}) is not a SQL database connector` }, 400);
+		if (kind !== "sql" || dialect !== "postgres") {
+			return jsonResponse({ error: `Area integration requires a PostgreSQL connector` }, 400);
 		}
 
 		let executedStatements = 0;
 		if (executeDdl) {
-			const ddlMap = isRecord(spec.ddl) ? spec.ddl : {};
-			const ddl = ddlMap[dialect];
+			const ddl = spec.ddl;
 			if (!ddl) {
 				return jsonResponse({ error: `No DDL defined for dialect "${dialect}" on slot "${slot}"` }, 400);
 			}
-			const result = await STWConnectors.executeDdl(connector, ddl, session);
+			const result = await STWConnectors.withContent(undefined, () => STWConnectors.executeDdl(connector, ddl, session));
 			executedStatements = result.executedStatements;
 		}
 
-		const declaredTables = Array.isArray(spec.tables)
-			? spec.tables.map((t) => String(t).trim()).filter(Boolean)
-			: [];
+		const declaredTables = [...(Array.isArray(spec.tables) ? spec.tables : []),
+			...(Array.isArray(spec.views) ? spec.views : [])].map((t) => String(t).trim()).filter(Boolean);
 		let existingTables = [];
 		let missingTables = [...declaredTables];
 		if (kind === "sql" && declaredTables.length) {
 			try {
-				const found = new Set(await STWConnectors.listTables(connector, session));
+				const found = new Set(await STWConnectors.withContent(undefined, () => STWConnectors.listTables(connector, session)));
 				existingTables = declaredTables.filter((t) => found.has(t.toLowerCase()));
 				missingTables = declaredTables.filter((t) => !found.has(t.toLowerCase()));
-			} catch {
-				// Best-effort post-DDL verification.
+			} catch (error) {
+				throw new Error("Could not verify connector tables", { cause: error });
 			}
 		}
 
-		portal.connectors.set(slot, connector);
+		if (missingTables.length)
+			return jsonResponse({ error: `Missing required tables: ${missingTables.join(", ")}` }, 400);
+		const previousBinding = portal.connectors.get(element.uuid);
+		portal.connectors.set(element.uuid, connector);
 		portal.markModified();
 		let saved = false;
 		if (shouldSave) {
 			try {
 				saveWebbase(portal);
 				saved = true;
-			} catch {
-				saved = false;
+			} catch (error) {
+				if (previousBinding === undefined) portal.connectors.delete(element.uuid);
+				else portal.connectors.set(element.uuid, previousBinding);
+				throw new Error(`Could not save connector binding${executedStatements ? "; database DDL was already executed" : ""}: ${error.message}`, { cause: error });
 			}
 		}
 		broadcastStudioTreeChange();

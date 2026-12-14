@@ -51,11 +51,12 @@ class STWMenus extends STWContent {
 		const body = items.map(item => item.html).join("");
 		const actionable = items.some(item => item.actionable);
 		const scripts = (actionable ? menuScript : "") + (firstRender.scripts || "");
-		if (isModal && vertical && actionable)
-			return `<nav><menu><li style="width:3rem"><div><i class="fa-light fa-bars"></i></div><menu>${body}</menu></li></menu></nav>${scripts}`;
-		if (!actionable || isModal)
+		if (isModal)
+			return `<nav${vertical ? ' class="stwModalVerticalMenu"' : ""}><menu>${body}</menu></nav>${scripts}`;
+		if (!actionable)
 			return `<nav><menu>${body}</menu></nav>${scripts}`;
-		return `<nav class="stwMenusNav${vertical ? " stwVerticalMenu" : ""}" data-stw-menu="${mode}"><menu><li class="stwMenuRoot"><div><button type="button" aria-label="Menu" aria-expanded="false" onclick="stwToggleMenu(event)"><i class="fa-light fa-bars" aria-hidden="true"></i></button></div><menu class="stwMenuItems">${body}</menu></li></menu></nav>${scripts}`;
+		const trigger = vertical ? "" : `<div><button type="button" aria-label="Menu" aria-expanded="false" onclick="stwToggleMenu(event)"><i class="fa-light fa-bars" aria-hidden="true"></i></button></div>`;
+		return `<nav class="stwMenusNav${vertical ? " stwVerticalMenu" : ""}" data-stw-menu="${mode}"><menu><li class="stwMenuRoot">${trigger}<menu class="stwMenuItems">${body}</menu></li></menu></nav>${scripts}`;
 
 		function subrender(option, iteration = false, inherited = false) {
 			const visible = optionIsVisible(option, session, inherited);

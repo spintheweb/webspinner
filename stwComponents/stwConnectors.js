@@ -24,8 +24,11 @@ import jsonata from "jsonata";
 import { isNotFoundError, runCommand } from "./stwNode.js";
 import { executeImapQuery, executeSmtpAction } from "./stwMailConnector.js";
 import { isDeployed } from "./stwWebbaselets.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { localizedValue } from "./stwLocalization.js";
 
 const reservedConnectorIds = new Set(["json", "node", "wbol", "assistant", "names", "reconnect"]);
+const connectorContext = new AsyncLocalStorage();
 const connectorLanguages = new Set(["text", "html", "css", "javascript", "json", "wbll", "sql"]);
 const CONNECTION_SCHEMES = new Map([
 	["http", "api"],
@@ -744,10 +747,58 @@ class STWConnectors {
 		return await this.execute(session, content, options);
 	}
 	static async command(session, content) {
-		return await this.execute(session, content, { throwOnError: true });
+		return await this.withContent(content, () => this.execute(session, content, { throwOnError: true }));
+	}
+	static withContent(content, callback) {
+		return connectorContext.run(content, callback);
+	}
+	static areaRequirement(area, session) {
+		if (!(area?.metadata instanceof Map)) return undefined;
+		const localized = localizedValue(area.metadata, session);
+		const values = localized ? [localized, ...area.metadata.values()] : [...area.metadata.values()];
+		for (const value of new Set(values)) {
+			if (!value) continue;
+			const spec = JSON.parse(value)?.requires?.connector;
+			if (spec === undefined) continue;
+			if (!spec || typeof spec !== "object" || Array.isArray(spec))
+				throw new TypeError(`Invalid connector requirement on area "${area.uuid}"`);
+			assertConnectorId(spec.name);
+			if (spec.kind !== "sql" || typeof spec.ddl !== "string" || !spec.ddl.trim() ||
+				!Array.isArray(spec.tables) || !spec.tables.length ||
+				spec.tables.some(name => typeof name !== "string" || !name.trim()) ||
+				(spec.views !== undefined && (!Array.isArray(spec.views) ||
+					spec.views.some(name => typeof name !== "string" || !name.trim()))))
+				throw new TypeError(`Invalid PostgreSQL connector requirement on area "${area.uuid}"`);
+			return spec;
+		}
+		return undefined;
 	}
 	static resolveConnectorId(connector, session) {
 		if (!connector || reservedConnectorIds.has(connector)) return connector;
+		let area = connectorContext.getStore();
+		while (area && area.type !== "Area") area = area.parent;
+		if (area) {
+			const requirement = this.areaRequirement(area, session);
+			if (requirement) {
+				if (requirement?.name === connector) {
+					const mapped = session?.portal?.connectors?.get(area.uuid);
+					if (typeof mapped !== "string" || !mapped.trim())
+						throw new Error(`Connector "${connector}" is not bound for area "${area.uuid}"`);
+					const target = mapped.trim();
+					const type = this.connectorConfigs.get(target)?.type || this.connectors.get(target)?.type;
+					if (type !== "postgres")
+						throw new Error(`Connector "${target}" for area "${area.uuid}" must be PostgreSQL`);
+					return target;
+				}
+				const directType = this.connectorConfigs.get(connector)?.type || this.connectors.get(connector)?.type;
+				if (SQL_CONNECTOR_TYPES.has(directType))
+					throw new Error(`Area "${area.uuid}" uses connector "${requirement.name}", not "${connector}"`);
+			}
+			for (let ancestor = area.parent; ancestor; ancestor = ancestor.parent) {
+				if (ancestor.type === "Area" && this.areaRequirement(ancestor, session)?.name === connector)
+					throw new Error(`Area "${area.uuid}" must declare its own connector "${connector}"`);
+			}
+		}
 		if (this.connectors.has(connector) || this.connectorConfigs.has(connector)) return connector;
 		const portal = session?.portal;
 		const mapped = portal?.connectors instanceof Map ? portal.connectors.get(connector) : undefined;
@@ -777,7 +828,7 @@ class STWConnectors {
 		const connection = requireSqlConnection(resolved, this.connectors.get(resolved));
 		let query;
 		if (connection.type === "postgres") {
-			query = "SELECT tablename AS table_name FROM pg_catalog.pg_tables WHERE schemaname = current_schema()";
+			query = "SELECT tablename AS table_name FROM pg_catalog.pg_tables WHERE schemaname = current_schema() UNION ALL SELECT viewname AS table_name FROM pg_catalog.pg_views WHERE schemaname = current_schema()";
 		} else if (connection.type === "mysql") {
 			query = "SELECT table_name AS table_name FROM information_schema.tables WHERE table_schema = DATABASE()";
 		} else {
@@ -803,7 +854,7 @@ class STWConnectors {
 			if (statement.includes(";")) {
 				throw new TypeError("DDL statements must not contain embedded semicolons");
 			}
-			if (!/^(?:CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|VIEW)|ALTER\s+TABLE|IF\s+(?:NOT\s+)?EXISTS|IF\s+OBJECT_ID\s*\()/i.test(statement)) {
+			if (!/^(?:CREATE\s+(?:(?:UNIQUE|OR\s+REPLACE)\s+)?(?:TABLE|INDEX|VIEW)|ALTER\s+TABLE|IF\s+(?:NOT\s+)?EXISTS|IF\s+OBJECT_ID\s*\()/i.test(statement)) {
 				throw new TypeError(`Unsupported DDL statement: ${statement.slice(0, 60)}`);
 			}
 			if (/^IF\b/i.test(statement) && /\b(?:DROP|DELETE|UPDATE|INSERT|TRUNCATE|EXEC|EXECUTE|GRANT|REVOKE)\b/i.test(statement)) {
@@ -901,7 +952,7 @@ class STWConnectors {
 				values.push(session.placeholders.get(name));
 				return sqlPlaceholder(configuration.type, values.length - 1);
 			});
-			return await this.executeBoundCommand(resolved, query, values, session);
+			return await this.withContent(undefined, () => this.executeBoundCommand(resolved, query, values, session));
 		}
 		if (!configuration) throw new TypeError(`Connector "${connector}" is not configured`);
 		if (configuration.type === "smtp") {
@@ -977,7 +1028,7 @@ class STWConnectors {
 			operation,
 			submittedFields,
 			keyField || "id",
-			(query, values) => this.executeBoundCommand(resolved, query, values, session)
+			(query, values) => this.withContent(undefined, () => this.executeBoundCommand(resolved, query, values, session))
 		);
 	}
 	static async execute(session, content, { throwOnError = false } = {}) {
