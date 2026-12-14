@@ -27,6 +27,74 @@ Notes:
 - Environment variables supported include `PORT`, `PORTAL_ROOT`, `WEBBASE`, `COMMON_WEBBASELET` and `ALLOW_ROOT`.
 - The standard Docker image supports SQL Server username/password connections but omits the native `msnodesqlv8` addon. SQL Server integrated authentication (`windowsAuth`) requires a custom image with that addon, a compatible ODBC driver, and the necessary authentication configuration.
 
+### Bundled AI Assistant
+
+The image includes the Assistant service, but AI remains disabled by default.
+Webspinner starts the bundled service on demand using its existing managed-service
+support. The service listens only on container loopback; do not publish port 11435.
+Interaction logs are saved in `/app/.data/assistant-interactions.jsonl`, alongside
+the other persistent application data. No training corpus or model is bundled.
+
+Local builds (`build-docker.sh`, `npm run dockerize`, and Compose) use the current
+files in the sibling `../assistant` checkout. Only the service modules, package
+metadata, license and README are copied, not its configuration or logs.
+Set `ASSISTANT_CONTEXT` to another checkout or a Git context URL to override it.
+CI uses `https://github.com/spintheweb/assistant.git#master`; a commit SHA can
+replace `master` when a pinned service version is required. Direct Docker builds
+must supply the named context:
+
+```bash
+docker build --build-context assistant=../assistant -f deployment/Dockerfile .
+```
+
+To enable AI, configure `ALLOW_DEV=true`, `ALLOW_AI=true`, and a randomly generated
+`STW_ASSISTANT_TOKEN` of at least 32 characters through the persisted Docker
+settings or runtime environment. For Gemini, also configure `GEMINI_API_KEY`,
+`STW_ASSISTANT_PROVIDER=gemini`, and `STW_ASSISTANT_CLOUD_OK=true`. Supply secrets
+at runtime, never as build arguments.
+
+Ollama is **not installed**. To use a separately managed Ollama server, configure
+`STW_ASSISTANT_PROVIDER=ollama`, `STW_ASSISTANT_MODEL` to an installed model,
+and `OLLAMA_HOST` to a URL reachable from inside the container. For Docker
+Desktop, this can be `http://host.docker.internal:11434`; on Linux the host alias
+may require `--add-host=host.docker.internal:host-gateway`. Ollama must listen on
+an interface reachable from the container; restrict access to trusted clients.
+Container `127.0.0.1` is not the Docker host. With Compose, pass `OLLAMA_HOST`
+through the service's `environment` section. Ollama models, storage and GPU access
+are managed outside this image.
+
+#### Mounting a private knowledge release
+
+Export a verified knowledge bundle in the sibling private `training` checkout
+with `npm run bundle -- beta-2026.12.14.1`. Then, from the Webspinner repository:
+
+```bash
+export STW_KNOWLEDGE_BUNDLE=../training/bundles/stw-knowledge-beta-2026.12.14.1.json
+docker compose -f docker-compose.yml -f deployment/compose.knowledge.yml up --build -d
+```
+
+In PowerShell, use
+`$env:STW_KNOWLEDGE_BUNDLE = '..\training\bundles\stw-knowledge-beta-2026.12.14.1.json'`
+instead of `export`. The override mounts only that file read-only and refuses
+to create a missing host path. It does not publish the corpus or copy it into
+the image. AI must still be enabled and configured separately.
+
+For `docker run`, add
+`--mount type=bind,source=<absolute-bundle-path>,target=/app/knowledge/bundle.json,readonly`
+and `-e STW_ASSISTANT_KNOWLEDGE=/app/knowledge/bundle.json`.
+Webspinner passes this setting to its managed Assistant process.
+
+The AI Assistant administration status shows the loaded knowledge version and
+verified-card count when the service is running. A source checkout reports
+`development`; an installation with no knowledge reports none loaded. Missing
+or invalid explicitly configured bundles prevent Assistant startup.
+
+For an update or rollback, select the desired bundle and recreate the container;
+for an externally managed Assistant, restart that service. The loader caches
+knowledge until restart. Keep previous bundles. No model retraining is involved.
+Verified cards can still be confidential: review them before distribution or
+cloud use, since Gemini receives loaded cards as prompt content.
+
 ## Developer WBOL API
 
 `DEPLOYED=true` (the default) hides the project-managed Studio webbaselet from the webbase tree and makes both Studio and Common read-only. Common remains visible in the tree. Set `DEPLOYED=false` only in development to view and edit both; installed project webbaselets are overwritten on updates. `ALLOW_DEV=false` prevents Studio from loading regardless of `DEPLOYED`. Changes require a restart.
@@ -111,7 +179,7 @@ In VS Code, you can also run the tasks:
 - "Docker: Compose Up" to start
 - "Docker: Compose Down" to stop and remove volumes
 
-The compose file builds using `deployment/Dockerfile` and accepts a `NODE_VERSION` build argument (defaults to Node.js 26). You can set an environment variable to override.
+The compose file builds using `deployment/Dockerfile` and accepts a `NODE_VERSION` build argument (defaults to Node.js 26). You can set an environment variable to override. Compose 2.17 or newer is required for the Assistant's additional build context.
 
 ## Native Linux server (optional)
 

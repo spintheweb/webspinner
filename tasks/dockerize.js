@@ -9,6 +9,7 @@
  *   --tag <image:tag>       Override the image name/tag
  *   --node-version <major>  Set the Node.js base image version (default: 26)
  *   --no-cache              Build without using Docker's build cache
+ *   ASSISTANT_CONTEXT      Assistant build context (default: ../assistant)
  *
  * @author Giancarlo Trevisan
  * @version 1.0.0
@@ -56,6 +57,7 @@ const buildArgs = [
 	"--file", "deployment/Dockerfile",
 	"--tag", image,
 	"--build-arg", `NODE_VERSION=${nodeVersion}`,
+	"--build-context", `assistant=${process.env.ASSISTANT_CONTEXT || "../assistant"}`,
 ];
 if (noCache)
 	buildArgs.push("--no-cache");

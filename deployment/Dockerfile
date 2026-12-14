@@ -14,6 +14,7 @@ COPY stwContents ./stwContents
 COPY stwElements ./stwElements
 COPY public ./public
 COPY webbaselets ./webbaselets
+COPY --from=assistant server.js assistant.js log.js package.json LICENSE README.md ./assistant/
 COPY deployment/entrypoint.sh deployment/docker.env ./deployment/
 COPY deployment/seed/connectors.json deployment/seed/users.json deployment/seed/webbase.wbol ./.data/
 COPY LICENSE README.md ./
@@ -31,6 +32,8 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
 ENV PORT=8080
 ENV ALLOW_ROOT=false
 ENV ALLOW_AI=false
+ENV STW_ASSISTANT_SCRIPT=/app/assistant/server.js
+ENV STW_ASSISTANT_LOG=/app/.data/assistant-interactions.jsonl
 ENV SPINNER_ENV=docker
 
 ENTRYPOINT ["/app/deployment/entrypoint.sh"]

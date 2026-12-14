@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: deployment/Dockerfile
+      additional_contexts:
+        assistant: ${ASSISTANT_CONTEXT:-../assistant}
       args:
         NODE_VERSION: ${NODE_VERSION:-26}
     image: "ghcr.io/spintheweb/webspinner:${WEBSPINNER_IMAGE_TAG:-latest}"

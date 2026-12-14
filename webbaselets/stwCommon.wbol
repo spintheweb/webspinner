@@ -421,7 +421,10 @@ t('&lt;button onclick="this.closest(`dialog`).close()"&gt;OK&lt;/button&gt;')</t
 		endpoint ? endpoint : "",
 		running and liveProvider ? (liveProvider & ": " & (liveModel ?: "default"))
 			: ($not(running) and isLoopback and $not(scriptFound) ? "local assistant/server.js not found"
-				: ($not(running) and canAutostart ? "auto-starts on first prompt" : ""))
+				: ($not(running) and canAutostart ? "auto-starts on first prompt" : "")),
+		running ? (knowledge.cardCount > 0
+			? "Knowledge: " & knowledge.version & " (" & $string(knowledge.cardCount) & " verified cards)"
+			: "Knowledge: none loaded") : ""
 	][$ != ""];
 	$meta := $count($metaParts) > 0 ? "· " & $join($metaParts, " · ") : "";
 	{

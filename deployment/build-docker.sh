@@ -3,6 +3,7 @@
 # Usage:
 #   ./build-docker.sh [--push] [--tag <vX.Y.Z|latest>] [--node <major>] [--platforms <list>]
 # Defaults: --tag from git tag if present else latest; --node 26; --platforms linux/amd64,linux/arm64
+# ASSISTANT_CONTEXT selects the Assistant build context (default: ../assistant).
 
 set -euo pipefail
 
@@ -51,6 +52,7 @@ BUILD_ARGS=(
   --platform "$PLATFORMS"
   -f deployment/Dockerfile
   --build-arg "NODE_VERSION=$NODE_VER"
+  --build-context "assistant=${ASSISTANT_CONTEXT:-../assistant}"
   -t "$IMAGE:$TAG"
   -t "$IMAGE:latest"
   .

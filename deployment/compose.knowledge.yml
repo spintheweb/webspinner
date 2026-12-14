@@ -1,0 +1,11 @@
+services:
+  webspinner:
+    environment:
+      - STW_ASSISTANT_KNOWLEDGE=/app/knowledge/bundle.json
+    volumes:
+      - type: bind
+        source: ${STW_KNOWLEDGE_BUNDLE:?Set STW_KNOWLEDGE_BUNDLE to an approved knowledge bundle}
+        target: /app/knowledge/bundle.json
+        read_only: true
+        bind:
+          create_host_path: false

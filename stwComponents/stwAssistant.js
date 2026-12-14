@@ -46,7 +46,8 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const ASSISTANT_ENV_PASS = [
 	"PATH", "SystemRoot", "WINDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "NODE_ENV",
 	"STW_ASSISTANT_PROVIDER", "STW_ASSISTANT_MODEL", "GEMINI_API_KEY", "GEMINI_API_BASE",
-	"STW_ASSISTANT_LOG", "STW_ASSISTANT_MAX_REQUEST_BYTES", "OLLAMA_HOST", "OLLAMA_NO_CLOUD"
+	"STW_ASSISTANT_LOG", "STW_ASSISTANT_MAX_REQUEST_BYTES", "OLLAMA_HOST", "OLLAMA_NO_CLOUD",
+	"STW_ASSISTANT_KNOWLEDGE", "STW_TRAINING_KNOWLEDGE_DIR"
 ];
 
 let managedAssistant = null;
@@ -189,6 +190,7 @@ async function probeAssistantHealth(fetchImpl = fetch) {
 			liveProvider: typeof data.provider === "string" ? data.provider : "",
 			liveModel: typeof data.model === "string" ? data.model : "",
 			ollamaUrl: typeof data.ollamaUrl === "string" ? data.ollamaUrl : "",
+			knowledge: data.knowledge,
 			error: ""
 		};
 	} catch (error) {

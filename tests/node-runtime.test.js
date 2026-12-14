@@ -3122,7 +3122,7 @@ test("assistant lazy auto-launch, endpoint resolution, and root /wbol/assistant/
 		"ALLOW_AI", "STW_ASSISTANT_TOKEN", "STW_ASSISTANT_PORT", "STW_ASSISTANT_URL",
 		"STW_ASSISTANT_PROVIDER", "STW_ASSISTANT_MODEL", "STW_ASSISTANT_AUTOSTART",
 		"STW_ASSISTANT_CLOUD_OK", "STW_ASSISTANT_MAX_CLOUD_PRIVACY", "GEMINI_API_KEY",
-		"OLLAMA_HOST", "MAIL_PASSWORD"
+		"OLLAMA_HOST", "MAIL_PASSWORD", "STW_ASSISTANT_KNOWLEDGE", "STW_TRAINING_KNOWLEDGE_DIR"
 	];
 	const oldEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
 	const origReadCfg = STWSecurity.readConfiguration;
@@ -3142,6 +3142,8 @@ test("assistant lazy auto-launch, endpoint resolution, and root /wbol/assistant/
 		Object.assign(process.env, storedEnv);
 		delete process.env.STW_ASSISTANT_URL;
 		process.env.MAIL_PASSWORD = "do-not-leak-mail-secret";
+		process.env.STW_ASSISTANT_KNOWLEDGE = "/mounted/knowledge.json";
+		process.env.STW_TRAINING_KNOWLEDGE_DIR = "/mounted/cards";
 
 		// Endpoint resolution: default loopback vs remote STW_ASSISTANT_URL
 		assert.deepEqual(resolveAssistantEndpoint(), {
@@ -3209,7 +3211,10 @@ test("assistant lazy auto-launch, endpoint resolution, and root /wbol/assistant/
 		};
 		const toggleFetch = async (url) => {
 			if (String(url).endsWith("/health") && running) {
-				return new Response(JSON.stringify({ ok: true, provider: "gemini", model: "gemini-4-hydrogen" }), { status: 200 });
+				return new Response(JSON.stringify({
+					ok: true, provider: "gemini", model: "gemini-4-hydrogen",
+					knowledge: { source: "bundle", version: "beta-1", cardCount: 3 }
+				}), { status: 200 });
 			}
 			throw new Error("ECONNREFUSED");
 		};
@@ -3223,6 +3228,8 @@ test("assistant lazy auto-launch, endpoint resolution, and root /wbol/assistant/
 		assert.equal(capturedEnv.STW_ASSISTANT_TOKEN, "a".repeat(64));
 		assert.equal(capturedEnv.GEMINI_API_KEY, "super-secret-gemini-key");
 		assert.equal(capturedEnv.MAIL_PASSWORD, undefined);
+		assert.equal(capturedEnv.STW_ASSISTANT_KNOWLEDGE, "/mounted/knowledge.json");
+		assert.equal(capturedEnv.STW_TRAINING_KNOWLEDGE_DIR, "/mounted/cards");
 
 		// /wbol/assistant/admin enforces root role and never leaks raw secrets
 		const devSession = { roles: ["developer"] };
@@ -3240,6 +3247,7 @@ test("assistant lazy auto-launch, endpoint resolution, and root /wbol/assistant/
 		assert.equal(adminData.managed, true);
 		assert.equal(adminData.config.hasApiKey, true);
 		assert.equal(adminData.config.hasToken, true);
+		assert.deepEqual(adminData.knowledge, { source: "bundle", version: "beta-1", cardCount: 3 });
 
 		// PATCH hot-applies config to process.env, persists, and restarts managed assistant
 		const patchRes = await handleAssistantApi(
