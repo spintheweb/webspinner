@@ -9,6 +9,7 @@
  *     GET /wbol/:uuid returns one locale-specific element, with `?fallback=false`
  *     suppressing fallback values for missing localized metadata.
  *   - POST/DELETE /wbol/:uuid/block reserves/releases one editor per session.
+ *   - POST /wbol/:uuid/verify confirms language review at a supplied modified timestamp.
  *   - GET /wbol/content-types lists registered content subtypes for developers.
  *   - POST /wbol creates a child from `{ parentId, element }`.
  *   - POST /wbol/save saves the local webbase for root or LeadDeveloper.
@@ -87,6 +88,7 @@ import { handleStudioFileTree } from "./stwStudioFiles.js";
 import { handleAuthenticationAdminApi } from "./stwOidc.js";
 import { handleAssistantApi } from "./stwAssistant.js";
 import { handleQueryBuilderRun, handleQueryBuilderSchema } from "./stwStudioQueryBuilder.js";
+import { invalidateLanguageReview, localizedReviewSnapshot } from "./stwLanguageReview.js";
 
 const MAX_BODY_SIZE = 2 * 1024 * 1024;
 const MAX_SEARCH_QUERY_LENGTH = 1000;
@@ -458,11 +460,37 @@ async function handleWbolApi(request, session) {
 		if (!hasDeveloperRole) return jsonResponse({ error: "Forbidden" }, 403);
 		const element = STWIndex.get(segments[1]);
 		if (!(element instanceof STWElement)) return jsonResponse({ error: "Element not found" }, 404);
-		if (!canDevelopElement(session, element)) return jsonResponse({ error: "Forbidden" }, 403);
+		if (!(segments[2] === "verify" ? canEditElement(session, element) : canDevelopElement(session, element)))
+			return jsonResponse({ error: "Forbidden" }, 403);
 		if (request.method !== "GET" && segments[2] !== "move" && isProtectedWebbaselet(element))
 			return jsonResponse({ error: "Webbaselet is read-only" }, 403);
 		if (segments[2] === "move") return handleMoveRoute(request, element, session);
 		if (segments[2] === "options") return handleOptionsRoute(request, element, session);
+		if (segments[2] === "verify") {
+			if (request.method !== "POST") return methodNotAllowed("POST");
+			if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
+				return jsonResponse({ error: "Content-Type must be application/json" }, 415);
+			const origin = request.headers.get("origin");
+			if (origin && origin !== url.origin) return jsonResponse({ error: "Forbidden" }, 403);
+			try {
+				const body = await readJson(request);
+				if (!isRecord(body) || !Number.isSafeInteger(body.modified) ||
+					Object.keys(body).some(key => key !== "modified"))
+					return jsonResponse({ error: "Expected the element's modified timestamp" }, 400);
+				if (blockedByOther(element, session))
+					return jsonResponse({ error: "Element is blocked by another session" }, 409);
+				if (element.modified !== body.modified)
+					return jsonResponse({ error: "Element changed; review it again before confirming" }, 409);
+				if (!element.verified) {
+					element.verified = true;
+					element.markModified();
+					broadcastStudioTreeChange();
+				}
+				return jsonResponse({ verified: element.verified, modified: element.modified });
+			} catch (error) {
+				return apiErrorResponse(error, "WBOL language verification failed:");
+			}
+		}
 		return jsonResponse({ error: "Not found" }, 404);
 	}
 	if (segments.length > 2) return jsonResponse({ error: "Not found" }, 404);
@@ -576,7 +604,7 @@ async function handleWbolApi(request, session) {
 			delete updates.parentId;
 			delete updates.position;
 			for (const field of ["name", "slug", "metadata"]) delete updates[field];
-			for (const field of ["uuid", "subtype", "icon", "children", "parent", "modified", "blocked"]) {
+			for (const field of ["uuid", "subtype", "icon", "children", "parent", "modified", "blocked", "verified"]) {
 				if (field in updates) return jsonResponse({ error: `${field} cannot be changed through PATCH` }, 400);
 			}
 			let replacement;
@@ -653,6 +681,7 @@ async function handleWbolApi(request, session) {
 				validateElementShortcutRef(element.type, element.ref, element, moveTo);
 			}
 			if (replacement) replacement.blocked = element.blocked;
+			const previousLocalized = localizedReviewSnapshot(element);
 			(replacement || element).update(localizedSession, updates);
 			if (replacement) {
 				const parent = element.parent;
@@ -661,6 +690,7 @@ async function handleWbolApi(request, session) {
 				element = replacement;
 			}
 			applyLocalizedUpdates(element, localizedUpdates);
+			invalidateLanguageReview(element, session.portal, previousLocalized);
 			if (localizedUpdates.length) element.markModified();
 			if (moveTo) {
 				moveElement(element, moveTo, movePosition);
@@ -1013,6 +1043,7 @@ function serializeSeoElement(element, session) {
 		name: localizedValue(element, "name", session),
 		...(element instanceof STWPortal ? {} : { slug: localizedValue(element, "slug", session) }),
 		metadata: localizedValue(element, "metadata", session),
+		verified: element.verified,
 		metadataReadonly: true
 	};
 }
@@ -1305,8 +1336,10 @@ async function handleOptionsRoute(request, element, session) {
 				}
 			}
 			if (!option) return jsonResponse({ error: "Option path not found" }, 404);
+			const previousLocalized = localizedReviewSnapshot(element);
 			if (!(option.name instanceof Map)) option.name = new Map(Object.entries(option.name || {}));
 			option.name.set(locale, patch.name);
+			invalidateLanguageReview(element, session.portal, previousLocalized);
 			element.markModified();
 			broadcastStudioTreeChange();
 			return jsonResponse(serializeOptions(element.options));
@@ -1353,7 +1386,9 @@ async function handleOptionsRoute(request, element, session) {
 		if (element.options !== previous || JSON.stringify(serializeOptions(previous)) !== previousSnapshot)
 			return jsonResponse({ error: "Options changed during update" }, 409);
 		if (blockedByOther(element, session)) return jsonResponse({ error: "Element is blocked by another session" }, 409);
+		const previousLocalized = localizedReviewSnapshot(element);
 		element.options = options;
+		invalidateLanguageReview(element, session.portal, previousLocalized);
 		element.markModified();
 		broadcastStudioTreeChange();
 		return jsonResponse(serializeOptions(element.options));

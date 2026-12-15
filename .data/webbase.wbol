@@ -23,16 +23,16 @@
 		
 		
 		
-	<content uuid="c3L56h3psyZNWRcV6hISjFv" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="0">
+	<content uuid="c3L56h3psyZNWRcV6hISjFv" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="0" verified="false">
 			<name><text xml:lang="en" slug="top-menu">Top menu</text><text xml:lang="it" slug="top-menu">Top menu</text></name>
-			<layout><text xml:lang="en"/><text xml:lang="it">\s('mode="horizontal" ')</text></layout>
+			<layout><text xml:lang="en">\s('mode="horizontal" ')</text><text xml:lang="it">\s('mode="horizontal" ')</text></layout>
 			<visibility>
 				<role id="guest" visibility="true"/>
 				<role id="user" visibility="true"/>
 			</visibility>
 			<options><option ref="c71FTIWQJ1oO1U7tbtJi1Gj"/><option/><option><text xml:lang="en">&lt;i class="fa-light fa-user" title="Log on" aria-label="Log on"&gt;&lt;/i&gt;</text><visibility><role id="guest" visibility="true"/><role id="user" visibility="false"/></visibility><options><option ref="c5NFNrQaPOxr4yZ4Po3oMwV"/></options></option><option ref="c3E8j7GKWTKU1z92E74cWfk"/></options>
 		<metadata><text xml:lang="en">{
-	"modified": "2026-12-11T01:43:52.027Z"
+	"modified": "2026-12-15T14:29:04.047Z"
 }</text></metadata></content><content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="1">
 			<name>
 				<text xml:lang="en" slug="menus"><![CDATA[Menus]]></text>
@@ -55,10 +55,10 @@
 				<role id="guest" visibility="true"/>
 				<role id="user" visibility="true"/>
 			</visibility>
-		</content><area uuid="a0BjSdqsQcOeixEnhQoYFXI" origin="w4xSP56cYx8n53DB5oxNXXH" inheritContents="true"><name><text xml:lang="en" slug="registry">Registry</text></name><metadata><text xml:lang="en">{
+		</content><area uuid="a0BjSdqsQcOeixEnhQoYFXI" origin="w4xSP56cYx8n53DB5oxNXXH" inheritContents="true" mainpage="p6v9TviSz2iiLu9StaJrhVk" verified="false"><name><text xml:lang="en" slug="registry">Registry</text><text xml:lang="it" slug="registry">Registry</text></name><metadata><text xml:lang="en">{
 	"created": "2026-12-10T19:01:24.380Z",
 	"author": "john.h",
-	"modified": "2026-12-13T08:32:23.459Z"
+	"modified": "2026-12-15T08:20:31.985Z"
 }</text></metadata><visibility><role id="user" visibility="true"/><role id="developer" visibility="true"/></visibility><children><page uuid="p6v9TviSz2iiLu9StaJrhVk" origin="w4xSP56cYx8n53DB5oxNXXH">
 			<name>
 				<text xml:lang="en" slug="customers"><![CDATA[Customers]]></text>
@@ -69,7 +69,7 @@
 				
 				
 				
-			<content uuid="c0Q2e9ncOHRr62VJWIKcZgb" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="1">
+			<content uuid="c0Q2e9ncOHRr62VJWIKcZgb" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="1" verified="false">
 					<name>
 						<text xml:lang="en" slug="list">Customers</text>
 						<text xml:lang="it" slug="list">Customers</text>
@@ -82,7 +82,13 @@ FROM
     [customername like '%@customerName%'] }
 { ORDER BY
     [@orderby] }</query>
-					<layout><text xml:lang="en">\s('caption="Customers @customernumber" rows="3" nodata="&lt;span&gt;No customer name found that includes &lt;b&gt;@txt&lt;/b&gt;&lt;/span&gt;"')
+					<layout><text xml:lang="en">\s('caption="Customers @customernumber" rows="30" nodata="&lt;span&gt;No customer name found that includes &lt;b&gt;@txt&lt;/b&gt;&lt;/span&gt;"')
+l('Name;1')a('/registry/customer')pe
+l('Contact last name;')f
+l('Contact name;')f
+lf
+
+b(';stwsearch')b(';stwreset')</text><text xml:lang="it">\s('caption="Customers @customernumber" rows="10" nodata="&lt;span&gt;No customer name found that includes &lt;b&gt;@txt&lt;/b&gt;&lt;/span&gt;"')
 l('Name;1')a('/registry/customer')pe
 l('Contact last name;')f
 l('Contact name;')f
@@ -93,16 +99,21 @@ b(';stwsearch')b(';stwreset')</text></layout>
 						<role id="guest" visibility="true"/>
 					</visibility>
 					<metadata><text xml:lang="en">{
-	"modified": "2026-12-13T07:44:24.077Z"
+	"modified": "2026-12-15T08:21:49.026Z"
 }</text></metadata>
 				</content></children>
 			
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-13T08:02:06.906Z"
-}</text></metadata></page><page uuid="p6J0NxukuNOpxjfvLNmV7XN" origin="w4xSP56cYx8n53DB5oxNXXH"><name><text xml:lang="it" slug="customer">Customer</text></name><children><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1">
+}</text></metadata></page><page uuid="p6J0NxukuNOpxjfvLNmV7XN" origin="w4xSP56cYx8n53DB5oxNXXH"><name><text xml:lang="it" slug="customer">Customer</text><text xml:lang="en" slug="customer">Customer</text></name><children><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1">
 					<name><text xml:lang="en" slug="customer">Customer</text><text xml:lang="it" slug="customer">Customer</text></name>
 					<query connector="mysqlsample">SELECT 
-    * 
+    customerNumber,
+    customerName,
+    phone,
+    contactLastName,
+    contactFirstName,
+    postalCode
 FROM 
     customers 
 WHERE 
@@ -111,16 +122,22 @@ WHERE
 					<layout><text xml:lang="en">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' ')&gt;&gt;
 l('Contact last name')\tf\n
 l('Contact name')\tf\n
-l\tf</text><text xml:lang="it">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' ')&gt;&gt;
-l('Contact last name')\tf\n
-l('Contact name')\tf\n
-l\tf</text></layout>
+l\tf</text><text xml:lang="it">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' key="customerNumber" ')
+h
+l\te\n
+l\tf\n
+l\tf\n
+l\tf\n
+l('Foo')\te(';foo')\a('placeholder="foo" ')\n
+l\tf\n
+
+b(';stwupdate;mysqlsample;select customerNumber, customerName from customers')p('customernumber;@@customernumber')</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-13T11:52:32.591Z"
-}</text></metadata></content><content uuid="c5ry3LEg6vXXTlJOzaAdsCM" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="2"><name><text xml:lang="it" slug="orders">Orders</text></name><query connector="mysqlsample">SELECT
+	"modified": "2026-12-15T02:58:36.180Z"
+}</text></metadata></content><content uuid="c5ry3LEg6vXXTlJOzaAdsCM" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="2"><name><text xml:lang="it" slug="orders">Orders</text><text xml:lang="en" slug="orders">Orders</text></name><query connector="mysqlsample">SELECT
     orderNumber,
     orderDate,
     requiredDate,
@@ -140,9 +157,15 @@ l('Order date')f
 l('Required date')f
 l('Shipped date')f
 l('Status')f
+l('Comments')f</text><text xml:lang="en">\s('caption="Orders @customerNumber" nodata="No orders found for this customer."')
+l('Order #')a('/registry/customer/order-details')p('ordernumber;@@ordernumber')f
+l('Order date')f
+l('Required date')f
+l('Shipped date')f
+l('Status')f
 l('Comments')f</text></layout><metadata><text xml:lang="en">{
-	"modified": "2026-12-13T08:05:05.238Z"
-}</text></metadata></content><content uuid="c0uyjZd9PkVnOtSsnXULW42" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="modal"><name><text xml:lang="it" slug="order-details">Order details</text></name><query connector="mysqlsample">SELECT
+	"modified": "2026-12-15T06:33:30.132Z"
+}</text></metadata></content><content uuid="c0uyjZd9PkVnOtSsnXULW42" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="modal" sequence="0"><name><text xml:lang="it" slug="order-details">Order details</text><text xml:lang="en" slug="order-details">Order details</text></name><query connector="mysqlsample">SELECT
     od.orderLineNumber,
     od.productCode,
     p.productName,
@@ -163,7 +186,18 @@ l('Product code')f
 l('Product')f
 l('Qty')f('#,##0')
 l('Unit price')f('#,##0.00')
-l('Line total')f('#,##0.00')</text></layout></content></children></page></children></area><area uuid="a47tXeNOmP2wM11l88YdWco" origin="w4xSP56cYx8n53DB5oxNXXH" mainpage="p34LnCIbs7sXTmCjdkaLn34">
+l('Line total')f('#,##0.00')</text><text xml:lang="en">\s('caption="Order details{ #@@ordernumber}" nodata="No line items found for this order."')
+l('#')f
+l('Product code')f
+l('Product')f
+l('Qty')f('#,##0')
+l('Unit price')f('#,##0.00')
+l('Line total')f('#,##0.00')
+</text></layout><metadata><text xml:lang="en">{
+	"modified": "2026-12-15T07:49:09.589Z"
+}</text></metadata></content></children><metadata><text xml:lang="en">{
+	"modified": "2026-12-15T06:33:23.619Z"
+}</text></metadata></page></children></area><area uuid="a47tXeNOmP2wM11l88YdWco" origin="w4xSP56cYx8n53DB5oxNXXH" mainpage="p34LnCIbs7sXTmCjdkaLn34">
 			<name>
 				<text xml:lang="en" slug="quality"><![CDATA[Quality]]></text>
 			</name>
@@ -737,7 +771,7 @@ l('Size;size')f</text></layout></content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i"
 						<role id="guest" visibility="true"/>
 						<role id="developer" visibility="true"/>
 					</visibility>
-				</content></children>
+				</content><content uuid="c4ixIiRryZsIaDe03jTQ2eJ" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="leftPanel" sequence="11"><name><text xml:lang="en" slug="menu">Menu</text></name><layout><text xml:lang="en">\s('caption="Menu" mode="vertical"')</text></layout><options><option ref="a0BjSdqsQcOeixEnhQoYFXI"><text xml:lang="en">Registry</text></option><option ref="a47tXeNOmP2wM11l88YdWco"><text xml:lang="en">Quality</text></option><option ref="p6tx8Vo7CQBgQzzkfzmwAXb"><text xml:lang="en">Contents</text></option></options></content></children>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-13T06:20:01.391Z"
 }</text></metadata></page><page uuid="p1A2qniQRLBnJMB0nkXiuse" origin="w4xSP56cYx8n53DB5oxNXXH">

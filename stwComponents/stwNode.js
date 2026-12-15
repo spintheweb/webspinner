@@ -98,7 +98,12 @@ function toRequest(incoming, secure, trustProxy = false) {
 
 async function serveFile(_request, requestedPath) {
 	const root = resolve("public");
-	const filePath = resolve(requestedPath);
+	let filePath;
+	try {
+		filePath = resolve(decodeURIComponent(requestedPath));
+	} catch {
+		return new Response("Bad Request", { status: 400 });
+	}
 	if (!isWithin(root, filePath)) {
 		return new Response("Forbidden", { status: 403 });
 	}

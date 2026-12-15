@@ -14,7 +14,19 @@ A Webbaselet is a reusable module, such as a mail or ERP client, that can be lin
 
 ## Database connectors and data actions
 
-Database connector types are adapters, not the connector model itself. The runtime supports MySQL (`mysql`), PostgreSQL (`postgres`), SQL Server (`mssql`), and MongoDB (`mongodb`), alongside API and Node connectors. The `stwinsert`, `stwupdate`, and `stwdelete` actions use the same CRUD action contract for these database connectors; SQL adapters handle their dialect-specific identifier quoting and parameter binding.
+Database connector types are adapters, not the connector model itself. The runtime supports MySQL (`mysql`), PostgreSQL (`postgres`), SQL Server (`mssql`), and MongoDB (`mongodb`), alongside API and Node connectors.
+
+SQL connector commands, including `stwsubmit`, are expanded with WBPL before execution. Quote and validate values according to the SQL dialect; unquoted placeholders insert raw SQL and must be restricted to trusted values.
+
+SQL `stwinsert`, `stwupdate`, and `stwdelete` buttons must specify a connector and command explicitly, and the layout must specify the key with `\s('key="..."')`. The command may be either:
+
+- A single-table `SELECT` with simple column names (or `*`). Webspinner executes it as a zero-row derived query to discover writable fields; the configured key is also allowed even if not selected. Submitted fields outside this set are ignored. Update and delete require a nonempty submitted key. Insert omits an empty key and lets the database apply its default; values are bound as strings and conversion errors come from the database.
+- A complete connector-specific stored-procedure invocation (`CALL` for MySQL/PostgreSQL, `EXEC` or `EXECUTE` for SQL Server). Submitted fields are available as WBPL placeholders in the command. Quote placeholders according to the SQL dialect; WBPL escapes values inside quoted placeholders. Update and delete still require a nonempty submitted key. Insert procedures must return the new key as the first column of the first result row.
+
+The SELECT used for field discovery must be valid as a derived query in the connector's dialect. Its WHERE clause does **not** constrain generated updates or deletes: those match only the configured key. Enforce row-level write authorization independently.
+
+For either SQL insert path, the resulting key is available to an action redirect parameter such as `p('id;@@stwkeyvalue')`. A keyed form with no result row shows its insert action; with a nonempty key it shows its update and delete actions.
+SQL tables do not generate an implicit bulk-update button; provide an explicit action button with its connector and command.
 
 SQL content uses native SQL. For MongoDB, content queries use JSON Extended JSON with a collection name and optional query options, for example:
 
@@ -36,6 +48,8 @@ npm start
 ```
 
 The server listens on port 8000 by default. Set `PORT`, `HOST`, and optionally `CERTFILE` and `KEYFILE` in the environment or `.env` file to configure the listener.
+
+`SESSION_TIMEOUT` is the inactivity timeout in hours (default `1`; fractional values of at least one millisecond are accepted). HTTP requests, WebSocket messages, and heartbeat responses keep a session active. Sessions without a WebSocket also expire; inactive sessions are swept at least every 30 seconds, and an expired session cannot be reused in the meantime. After the last WebSocket closes, the session is removed after 30 seconds unless it reconnects sooner or times out first. Expiration releases Studio locks and reservations; memory is reclaimed by the JavaScript garbage collector.
 
 Set `TRUST_PROXY=true` only behind a trusted reverse proxy that overwrites
 `X-Forwarded-Proto` and prevents clients from directly reaching Webspinner.

@@ -5,8 +5,8 @@
  * language and timezone preferences, linked portal, and development mode. It also
  * stores per-session placeholders populated from request query parameters, cookies,
  * headers, and rendered records; per-tab WebSocket connections; and stateful content
- * values. Sessions are removed after their final WebSocket closes and the grace
- * period expires, if no socket reconnects.
+ * values. Sessions expire after inactivity or after their final WebSocket
+ * closes and the grace period expires, if no socket reconnects.
  *
  * @author Giancarlo Trevisan
  * @version 1.0.0
@@ -34,6 +34,8 @@ class STWSession {
 	portal;
 	sockets = new Map(); // per-tab sockets
 	states;
+	lastActivity = Date.now();
+	cleanupTimer;
 
 	constructor(sessionId, remoteAddr, portal) {
 		this.sessionId = sessionId;

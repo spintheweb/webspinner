@@ -11,6 +11,7 @@
  * @license Apache-2.0
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
+import { STWConnectors } from "../stwComponents/stwConnectors.js";
 import { STWContent } from "../stwElements/stwContent.js";
 
 function escapeAttribute(value) {
@@ -35,12 +36,16 @@ class STWTable extends STWContent {
 		};
 		setRowPlaceholders(records.rows[0]);
 		const layout = this.getLayout(session, "lf".repeat(records.fields.length));
-		let { settings, HTML: body, insertRow = "" } = await layout.render(records.fields, placeholders, session, "thead", this.uuid);
+		const type = this.connector && !["json", "wbol", "node", "assistant"].includes(this.connector)
+			? await STWConnectors.withContent(this, () => STWConnectors.getType(this.connector, session))
+			: null;
+		const allowBulkEdit = !["mysql", "postgres", "mssql"].includes(type);
+		let { settings, HTML: body, insertRow = "" } = await layout.render(records.fields, placeholders, session, "thead", this.uuid, false, allowBulkEdit);
 		let row = 0, rows = Number(settings.get("rows"));
 		rows = rows > 0 ? rows : 25;
 		body = `<thead>${body}</thead><tbody>${insertRow}`;
 		while (row < records.rows.length) {
-			body += (await layout.render(records.fields, placeholders, session, "tbody", this.uuid)).HTML;
+			body += (await layout.render(records.fields, placeholders, session, "tbody", this.uuid, false, allowBulkEdit)).HTML;
 			if (++row >= records.rows.length || row >= rows)
 				break;
 			setRowPlaceholders(records.rows[row]);

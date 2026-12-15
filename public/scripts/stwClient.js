@@ -325,7 +325,58 @@ window.addEventListener("load", () => {
 	stwStartWebsocket();
 });
 
+function _stwBackgroundAlpha(color) {
+	if (color === "transparent") return 0;
+	const index = Math.max(color.lastIndexOf("/"), color.startsWith("rgba(") ? color.lastIndexOf(",") : -1);
+	if (index < 0) return 1;
+	const alpha = color.slice(index + 1, -1).trim();
+	return Number.parseFloat(alpha) / (alpha.endsWith("%") ? 100 : 1);
+}
+
+function _stwSectionBackground(section) {
+	const colors = [];
+	for (let element = section; element; element = element.parentElement)
+		colors.push(window.getComputedStyle(element).backgroundColor);
+	let background = "Canvas";
+	for (const color of colors.reverse()) {
+		const alpha = _stwBackgroundAlpha(color);
+		if (alpha === 1) background = color;
+		else if (alpha > 0)
+			background = `color-mix(in srgb, rgb(from ${color} r g b / 1) ${alpha * 100}%, ${background})`;
+	}
+	return background;
+}
+
+let _stwSectionBackgroundObserver;
+function _stwObserveSectionBackgrounds() {
+	if (_stwSectionBackgroundObserver) return;
+	let pending = false;
+	const schedule = () => {
+		if (pending) return;
+		pending = true;
+		requestAnimationFrame(() => {
+			pending = false;
+			for (const section of document.querySelectorAll("[data-section]")) {
+				const background = _stwSectionBackground(section);
+				if (section.style.getPropertyValue("--stw-section-background") !== background)
+					section.style.setProperty("--stw-section-background", background);
+			}
+		});
+	};
+	_stwSectionBackgroundObserver = new MutationObserver(records => {
+		if (records.some(record => record.type === "childList" ||
+			record.target.matches("[data-section]") || record.target.querySelector("[data-section]"))) schedule();
+	});
+	_stwSectionBackgroundObserver.observe(document.documentElement, {
+		childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"]
+	});
+	window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", schedule);
+	window.addEventListener("resize", schedule);
+	schedule();
+}
+
 function setup() {
+	_stwObserveSectionBackgrounds();
 	document.body.querySelectorAll("input[type=checkbox][data-stw-tristate]").forEach(checkbox => {
 		if (checkbox.tristate) return;
 		checkbox.tristate = checkbox.indeterminate ? 3 : checkbox.checked ? 1 : 2;

@@ -73,6 +73,7 @@
 			<xs:element name="children" type="ChildrenType" minOccurs="1" maxOccurs="1" />
 		</xs:all>
 		<xs:attribute name="uuid" type="WebbaseUuidType" use="required" />
+		<xs:attribute name="verified" type="xs:boolean" use="optional" default="true" />
 		<xs:attribute name="mainpage" type="PageUuidType" use="required" />
 		<xs:attribute name="protocol" type="ProtocolType" use="optional" default="https://" />
 		<xs:attribute name="langs" type="LangsType" use="required" />
@@ -257,6 +258,7 @@
 			</xs:element>
 		</xs:all>
 		<xs:attribute name="uuid" type="AreaUuidType" use="required" />
+		<xs:attribute name="verified" type="xs:boolean" use="optional" default="true" />
 		<xs:attribute name="origin" type="OriginUuidType" use="optional" />
 		<xs:attribute name="mainpage" type="PageUuidType" use="optional" />
 		<xs:attribute name="inheritContents" type="xs:boolean" use="optional" default="true" />
@@ -304,6 +306,7 @@
 			</xs:element>
 		</xs:all>
 		<xs:attribute name="uuid" type="AreaUuidType" use="required" />
+		<xs:attribute name="verified" type="xs:boolean" use="optional" default="true" />
 		<xs:attribute name="ref" type="AreaUuidType" use="optional" />
 		<xs:attribute name="origin" type="OriginUuidType" use="required" />
 		<xs:attribute name="mainpage" type="PageUuidType" use="optional" />
@@ -336,6 +339,7 @@
 			</xs:element>
 		</xs:all>
 		<xs:attribute name="uuid" type="AreaUuidType" use="required" />
+		<xs:attribute name="verified" type="xs:boolean" use="optional" default="true" />
 		<xs:attribute name="origin" type="OriginUuidType" use="required" />
 		<xs:attribute name="mainpage" type="PageUuidType" use="optional" />
 		<xs:attribute name="inheritContents" type="xs:boolean" use="optional" default="true" />
@@ -364,6 +368,7 @@
 			</xs:element>
 		</xs:all>
 		<xs:attribute name="uuid" type="AreaUuidType" use="required" />
+		<xs:attribute name="verified" type="xs:boolean" use="optional" default="true" />
 		<xs:attribute name="mainpage" type="PageUuidType" use="optional" />
 		<xs:attribute name="inheritContents" type="xs:boolean" use="optional" default="true" />
 		<xs:attribute name="src" type="xs:anyURI" use="optional" />
@@ -380,6 +385,7 @@
 			<xs:element name="children" type="PageChildrenType" minOccurs="0" />
 		</xs:all>
 		<xs:attribute name="uuid" type="PageUuidType" use="required" />
+		<xs:attribute name="verified" type="xs:boolean" use="optional" default="true" />
 		<xs:attribute name="ref" type="PageUuidType" use="optional" />
 		<xs:attribute name="origin" type="OriginUuidType" use="required" />
 		<xs:attribute name="template" type="xs:anyURI" use="optional" default="index.html" />
@@ -417,6 +423,7 @@
 			<xs:element name="visibility" type="VisibilityType" minOccurs="0" maxOccurs="1" />
 		</xs:all>
 		<xs:attribute name="uuid" type="ContentUuidType" use="required" />
+		<xs:attribute name="verified" type="xs:boolean" use="optional" default="true" />
 		<xs:attribute name="ref" type="ContentUuidType" use="optional" />
 		<xs:attribute name="origin" type="OriginUuidType" use="required" />
 		<xs:attribute name="type" type="ContentKindType" use="optional" default="text" />

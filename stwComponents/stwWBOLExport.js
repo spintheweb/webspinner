@@ -248,7 +248,7 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 		for (const [key, attr] of [
 			["mainpage", "mainpage"], ["template", "template"], ["inheritContents", "inheritContents"],
 			["section", "section"], ["sequence", "sequence"], ["cssClass", "class"],
-			["ref", "ref"]
+			["ref", "ref"], ["verified", "verified"]
 		]) {
 			if (changed(current, previous, key)) attribute(node, attr, current[key]);
 		}
@@ -378,6 +378,7 @@ function fragmentSizesFingerprint(portal, state) {
 		feed(element.type);
 		feed(element.subtype);
 		feed(element.modified);
+		feed(element.verified);
 		feed(element.children.length);
 		feed(element.cssClass);
 		feed(element.section);

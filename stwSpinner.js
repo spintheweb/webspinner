@@ -18,8 +18,9 @@ import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WebSocketServer } from "ws";
-import { getCookies, toRequest } from "./stwComponents/stwNode.js";
+import { getCookies, setCookie, toRequest } from "./stwComponents/stwNode.js";
 import { STWSession } from "./stwComponents/stwSession.js";
+import { cancelSessionCleanup, readSessionTimeout, startSessionCleanup, touchSession } from "./stwComponents/stwSessionLifecycle.js";
 import { STWPortal } from "./stwElements/stwPortal.js";
 import { handleHttp } from "./stwComponents/stwHttpHandler.js";
 import { handleWebSocket } from "./stwComponents/stwWebSocket.js";
@@ -89,7 +90,15 @@ const server = secure ? createHttpsServer({
 	key: readFileSync(envGet("KEYFILE"))
 }) : createHttpServer();
 const websocketServer = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+const upgradeCookies = new WeakMap();
 const stwSessions = new Map();
+const sessionTimeoutMs = readSessionTimeout();
+startSessionCleanup(stwSessions, sessionTimeoutMs);
+
+websocketServer.on("headers", (headers, incoming) => {
+	const cookie = upgradeCookies.get(incoming);
+	if (cookie) headers.push(`Set-Cookie: ${cookie}`);
+});
 
 server.on("request", async (incoming, outgoing) => {
 	try {
@@ -106,8 +115,17 @@ server.on("upgrade", async (incoming, socket, head) => {
 		const request = toRequest(incoming, secure, trustProxy);
 		const session = getSession(request, incoming);
 		session.setPlaceholders(request);
+		if (getCookies(request.headers).sessionId !== session.sessionId) {
+			const headers = new Headers();
+			setCookie(headers, {
+				name: "sessionId", value: session.sessionId, httpOnly: true,
+				secure: new URL(request.url).protocol === "https:", sameSite: "Lax"
+			});
+			upgradeCookies.set(incoming, headers.get("set-cookie"));
+		}
 		websocketServer.handleUpgrade(incoming, socket, head, (webSocket) => {
-			handleWebSocket(request, webSocket, session, stwSessions);
+			upgradeCookies.delete(incoming);
+			handleWebSocket(request, webSocket, session, stwSessions, Math.min(30_000, sessionTimeoutMs / 3), sessionTimeoutMs);
 		});
 	} catch (error) {
 		console.error("WebSocket upgrade failed:", error);
@@ -140,6 +158,8 @@ function getSession(request, incoming, sessionId = getCookies(request.headers).s
 		port: incoming.socket.remotePort || 0
 	};
 	let session = sessionId ? stwSessions.get(sessionId) : void 0;
+	if (session && session.remoteAddr.hostname === remoteAddr.hostname &&
+		!touchSession(session, stwSessions, sessionTimeoutMs)) session = undefined;
 	if (!session || session.remoteAddr.hostname !== remoteAddr.hostname) {
 		if (session) {
 			debugLog(
@@ -158,6 +178,7 @@ function getSession(request, incoming, sessionId = getCookies(request.headers).s
 }
 
 function rotateSession(session, preserveIdentity = false) {
+	cancelSessionCleanup(session);
 	releaseSessionBlocks(session);
 	const replacement = new STWSession(newId(), session.remoteAddr, session.portal);
 	replacement.baseurl = session.baseurl;

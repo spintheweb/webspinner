@@ -31,6 +31,7 @@ class STWElement {
 	name;
 	slug;
 	metadata; // Localized JSON object texts describing the element (purpose, author, dates...)
+	verified; // A multilanguage property has changed, alert to verify other languages
 	visibility;
 	parent;
 	children = [];
@@ -61,6 +62,10 @@ class STWElement {
 			}
 		}
 		this.metadata = new Map(Object.entries(element.metadata || {}));
+		if (element.verified !== undefined && ![true, false, "true", "false", "1", "0"].includes(element.verified))
+			throw new TypeError("verified must be a boolean");
+		this.verified = element.verified === undefined || element.verified === true ||
+			element.verified === "true" || element.verified === "1";
 		this.visibility = new Map(Object.entries(element.visibility || {}));
 		this.modified = element.modified || Date.now();
 		this.blocked = "";

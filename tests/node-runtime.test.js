@@ -14,7 +14,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer as createTcpServer } from "node:net";
 import { Readable } from "node:stream";
 import { EventEmitter } from "node:events";
 import { createHash, generateKeyPairSync, sign as cryptoSign } from "node:crypto";
@@ -23,6 +24,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
+import WebSocket from "ws";
 import { newId } from "../stwComponents/stwIds.js";
 import { getCookies, runCommand, serveFile, setCookie, toRequest } from "../stwComponents/stwNode.js";
 import { WBOL } from "../stwComponents/stwWBOL.js";
@@ -64,12 +66,14 @@ import { PlaceholderMap, WBPL } from "../stwComponents/stwWBPL.js";
 import { signAction, verifyAction } from "../stwComponents/stwActionToken.js";
 import { STWActionRouter } from "../stwComponents/stwActions.js";
 import { handleHttp } from "../stwComponents/stwHttpHandler.js";
+import { processUploads } from "../stwComponents/stwUploads.js";
 import { handleAuthenticationAdminApi, handleOidcRequest, resetOidcCache } from "../stwComponents/stwOidc.js";
 import { handleStudioFiles } from "../stwComponents/stwStudioFiles.js";
 import { STWConnectors, parseConnectorConnection, resolveApiUrl, resolveConnectorConfiguration } from "../stwComponents/stwConnectors.js";
 import { executeImapQuery, executeSmtpAction, parseImapCommand } from "../stwComponents/stwMailConnector.js";
 import { STWSecurity, resolveRoles } from "../stwComponents/stwSecurity.js";
 import { STWSession } from "../stwComponents/stwSession.js";
+import { readSessionTimeout, startSessionCleanup, touchSession } from "../stwComponents/stwSessionLifecycle.js";
 import { negotiateLanguage, parseAcceptLanguage } from "../stwComponents/stwLocalization.js";
 import { handleWebSocket } from "../stwComponents/stwWebSocket.js";
 import { registerStudioConnection } from "../stwComponents/stwStudioEvents.js";
@@ -2067,6 +2071,65 @@ test("menus use the 1024px viewport breakpoint and restore authored modes", asyn
 	assert.match(menusCss, /@media \(max-width: 1024px\)[\s\S]*\.stwMenusNav\.stwVerticalMenu\s+\.stwMenuItems\s+li\s*>\s*menu\s*\{[^}]*position:\s*static/);
 });
 
+test("section backgrounds resolve transparent and translucent colors for articles and menus", async () => {
+	const client = await readFile("./public/scripts/stwClient.js", "utf8");
+	const source = client.slice(client.indexOf("function _stwBackgroundAlpha"), client.indexOf("let _stwSectionBackgroundObserver"));
+	const context = { window: { getComputedStyle: element => ({ backgroundColor: element.color }) } };
+	runInNewContext(source, context);
+	const body = { color: "rgb(0, 0, 200)", parentElement: null };
+	const section = { color: "rgb(200, 0, 0)", parentElement: body };
+	assert.equal(context._stwSectionBackground(section), "rgb(200, 0, 0)");
+	section.color = "rgba(200, 0, 0, 0.5)";
+	assert.equal(context._stwSectionBackground(section), "color-mix(in srgb, rgb(from rgba(200, 0, 0, 0.5) r g b / 1) 50%, rgb(0, 0, 200))");
+	for (const transparent of ["rgba(0, 0, 0, 0)", "color(srgb 1 0 0 / 0)", "transparent"]) {
+		section.color = transparent;
+		assert.equal(context._stwSectionBackground(section), "rgb(0, 0, 200)");
+	}
+});
+
+test("section background updates follow section style and theme changes", async () => {
+	const client = await readFile("./public/scripts/stwClient.js", "utf8");
+	const source = client.slice(client.indexOf("function _stwBackgroundAlpha"), client.indexOf("function setup()"));
+	const frames = [], listeners = new Map();
+	let observer;
+	let background = "";
+	const section = {
+		color: "rgb(100, 0, 0)", parentElement: null,
+		style: {
+			getPropertyValue: () => background,
+			setProperty: (_name, value) => { background = value; }
+		},
+		matches: () => true
+	};
+	const context = {
+		window: {
+			getComputedStyle: element => ({ backgroundColor: element.color }),
+			matchMedia: () => ({ addEventListener: (_event, handler) => listeners.set("theme", handler) }),
+			addEventListener: (event, handler) => listeners.set(event, handler)
+		},
+		document: { documentElement: {}, querySelectorAll: () => [section] },
+		requestAnimationFrame: callback => frames.push(callback),
+		MutationObserver: class {
+			constructor(callback) { observer = callback; }
+			observe() {}
+		}
+	};
+	runInNewContext(source, context);
+	context._stwObserveSectionBackgrounds();
+	context._stwObserveSectionBackgrounds();
+	assert.equal(frames.length, 1);
+	frames.shift()();
+	assert.equal(background, "rgb(100, 0, 0)");
+	section.color = "rgba(0, 0, 0, 0)";
+	observer([{ type: "attributes", target: section }]);
+	frames.shift()();
+	assert.equal(background, "Canvas");
+	section.color = "rgb(0, 100, 0)";
+	listeners.get("theme")();
+	frames.shift()();
+	assert.equal(background, "rgb(0, 100, 0)");
+});
+
 test("menu scripts observe only while menu contents are present and restart without duplication", async () => {
 	const source = await menuClientSource();
 	const listeners = new Set(), observers = [], frames = [], updates = [];
@@ -3755,22 +3818,52 @@ test("table search and filter buttons reload only the table content over WebSock
 	assert.deepEqual(offlineResult.sent, []);
 });
 
-test("SQL action placeholders bind using lowercase names", async () => {
+test("SQL action commands use WBPL for both placeholder forms", async () => {
 	const initialize = STWConnectors.initialize;
 	const executeBoundCommand = STWConnectors.executeBoundCommand;
 	try {
 		STWConnectors.initialize = async () => {};
 		STWConnectors.connectors.set("case-sql", { type: "mysql" });
 		STWConnectors.executeBoundCommand = async (_connector, query, values) => ({ query, values });
-		const session = { placeholders: new Map([["@@customerid", "AbC"]]) };
+		const session = { placeholders: new Map([["@column", "customer_id"], ["@@customerid", "O'Brien"]]) };
 		assert.deepEqual(await STWConnectors.executeAction(session, "case-sql",
-			"UPDATE t SET id='@@CustomerID' WHERE id=@@CUSTOMERID", "POST"), {
-			query: "UPDATE t SET id=? WHERE id=?", values: ["AbC", "AbC"]
+			"UPDATE t SET @COLUMN='@@CustomerID' {, note='@missing'}", "POST"), {
+			query: "UPDATE t SET customer_id='O''Brien' ", values: []
 		});
 	} finally {
 		STWConnectors.initialize = initialize;
 		STWConnectors.executeBoundCommand = executeBoundCommand;
 		STWConnectors.connectors.delete("case-sql");
+	}
+});
+
+test("stwsubmit preprocesses SQL using request and submitted form placeholders", async () => {
+	const initialize = STWConnectors.initialize;
+	const executeBoundCommand = STWConnectors.executeBoundCommand;
+	try {
+		STWConnectors.initialize = async () => {};
+		STWConnectors.connectors.set("submit-sql", { type: "mssql" });
+		STWConnectors.executeBoundCommand = async (_connector, query, values) => ({ query, values });
+		const formData = new FormData();
+		formData.set("Fee", "O'Brien");
+		const session = {
+			sessionId: "submit-sql-session",
+			placeholders: new Map([["@what", "customer"], ["@@stwlanguage", "en"]])
+		};
+		const layout = new STWLayout("b(';stwsubmit;submit-sql;exec dbo.spFoo '@what', '@@fee' ')");
+		const html = (await layout.render([], session.placeholders, session, "", "submit-form")).HTML;
+		const token = /data-stw-action-token="([^"]+)"/.exec(html)?.[1];
+		const result = await new STWActionRouter().execute({
+			action: "stwsubmit",
+			args: verifyAction(token, session.sessionId).args,
+			formData, session, url: "http://localhost/", req: { url: "http://localhost/" }
+		});
+		assert.equal(result.ok, true);
+		assert.deepEqual(result.data, { query: "exec dbo.spFoo 'customer', 'O''Brien'", values: [] });
+	} finally {
+		STWConnectors.initialize = initialize;
+		STWConnectors.executeBoundCommand = executeBoundCommand;
+		STWConnectors.connectors.delete("submit-sql");
 	}
 });
 
@@ -6387,6 +6480,41 @@ test("POST action requests execute and return a GET redirect", async () => {
 	}
 });
 
+test("insert redirects resolve signed key parameters after the action", async () => {
+	const id = "insert-key-redirect";
+	const content = new STWContent({ uuid: id, subtype: "Form" });
+	content.visibility.set("user", true);
+	STWIndex.set(id, content);
+	const session = {
+		sessionId: "insert-key-session", portal: STWPortal.instance, roles: ["user"],
+		placeholders: new Map([["@@stwlanguage", "en"], ["@@stwkeyvalue", "old"], ["@@prefix", "customer"]]),
+		sockets: new Map()
+	};
+	const supportsCrud = STWConnectors.supportsCrud;
+	const executeCrud = STWConnectors.executeCrud;
+	STWConnectors.supportsCrud = async () => true;
+	STWConnectors.executeCrud = async () => ({ fields: {}, affectedRows: 1, keyValue: "42 & x" });
+	try {
+		const layout = new STWLayout("b('/customers;stwinsert;db;SELECT id FROM customers')p('id;@@prefix-@@stwkeyvalue')");
+		const html = (await layout.render([], session.placeholders, session, "", id)).HTML;
+		const token = /data-stw-action-token="([^"]+)"/.exec(html)?.[1];
+		const data = new FormData();
+		data.set("stwAction", "stwinsert");
+		data.set("stwActionToken", token);
+		data.set("stwOrigin", id);
+		data.set("stwRedirect", "http://localhost/customers?id=old");
+		const response = await handleHttp(
+			new Request("http://localhost/customers", { method: "PUT", body: data }), session, session.sessionId
+		);
+		assert.equal(response.status, 303);
+		assert.equal(new URL(response.headers.get("location")).searchParams.get("id"), "customer-42 & x");
+	} finally {
+		STWConnectors.supportsCrud = supportsCrud;
+		STWConnectors.executeCrud = executeCrud;
+		STWIndex.delete(id);
+	}
+});
+
 test("trusted TLS proxy accepts form actions and secures rotated cookies", async () => {
 	const id = `proxy-logout-${Date.now()}`;
 	const content = new STWContent({ uuid: id, slug: { en: "logout" } });
@@ -6465,6 +6593,165 @@ test("connector-backed form submission returns action errors to the client", asy
 		STWConnectors.executeAction = executeAction;
 		STWIndex.delete(id);
 	}
+});
+
+test("u saves multiple files to numbered public paths and submits their paths as JSON", async () => {
+	const id = `upload-${Date.now()}`;
+	const folder = `stw-upload-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+	const uploadDirectory = join("public", folder);
+	const content = new STWContent({ uuid: id, subtype: "Form" });
+	content.visibility.set("user", true);
+	STWIndex.set(id, content);
+	const session = {
+		sessionId: `${id}-session`,
+		portal: STWPortal.instance,
+		roles: ["user"],
+		placeholders: new Map([["@@stwlanguage", "en"]])
+	};
+	const executeAction = STWConnectors.executeAction;
+	const consoleError = console.error;
+	let submittedFields;
+	try {
+		console.error = () => {};
+		await mkdir(uploadDirectory, { recursive: true });
+		await writeFile(join(uploadDirectory, "record-42_Ref_1.pdf"), "old first");
+		await writeFile(join(uploadDirectory, "record-42_Ref_2.pdf"), "old second");
+		STWConnectors.executeAction = async (_session, _connector, _command, _method, fields) => {
+			submittedFields = fields;
+			return { accepted: true };
+		};
+		const placeholders = new Map(session.placeholders);
+		placeholders.set("@@id", "record-42");
+		const layout = new STWLayout(
+			`b('.;stwsubmit;upload-test;store')u('documents;/${folder}/{@@id}_Ref.pdf')\\a('multiple')`
+		);
+		const html = (await layout.render(["documents"], placeholders, session, "", id)).HTML;
+		assert.match(html, /type="file"[^>]*multiple/);
+		assert.doesNotMatch(html, /type="file"[^>]*value=/);
+		const token = /data-stw-action-token="([^"]+)"/.exec(html)?.[1];
+		assert.ok(token);
+		assert.deepEqual(verifyAction(token, session.sessionId).uploads, [
+			{ name: "documents", saveas: `/${folder}/record-42_Ref.pdf`, multiple: true }
+		]);
+
+		const formData = new FormData();
+		formData.set("stwAction", "stwsubmit");
+		formData.set("stwActionToken", token);
+		formData.set("stwOrigin", id);
+		formData.set("stwRedirect", "http://localhost/");
+		formData.append("documents", new File(["first image"], "IMG_001.jpg", { type: "image/jpeg" }));
+		formData.append("documents", new File(["second image"], "IMG_002.jpg", { type: "image/jpeg" }));
+		const response = await handleHttp(
+			new Request("http://localhost/upload", { method: "POST", body: formData }),
+			session,
+			session.sessionId
+		);
+		assert.equal(response.status, 303);
+		const paths = [
+			`/${folder}/record-42_Ref_1.pdf`,
+			`/${folder}/record-42_Ref_2.pdf`
+		];
+		assert.deepEqual(JSON.parse(submittedFields.documents), paths);
+		assert.equal(await readFile(join(uploadDirectory, "record-42_Ref_1.pdf"), "utf8"), "first image");
+		assert.equal(await readFile(join(uploadDirectory, "record-42_Ref_2.pdf"), "utf8"), "second image");
+	} finally {
+		console.error = consoleError;
+		STWConnectors.executeAction = executeAction;
+		STWIndex.delete(id);
+		await rm(uploadDirectory, { recursive: true, force: true });
+	}
+});
+
+test("u rejects upload paths outside the public directory", async () => {
+	const id = `upload-path-${Date.now()}`;
+	const content = new STWContent({ uuid: id, subtype: "Form" });
+	content.visibility.set("user", true);
+	STWIndex.set(id, content);
+	const session = {
+		sessionId: `${id}-session`,
+		portal: STWPortal.instance,
+		roles: ["user"],
+		placeholders: new Map([["@@stwlanguage", "en"]])
+	};
+	const consoleError = console.error;
+	try {
+		console.error = () => {};
+		const html = (await new STWLayout("u('document;/../outside.txt')b('.;stwsubmit;upload-test;store')")
+			.render(["document"], session.placeholders, session, "", id)).HTML;
+		const token = /data-stw-action-token="([^"]+)"/.exec(html)?.[1];
+		const formData = new FormData();
+		formData.set("stwAction", "stwsubmit");
+		formData.set("stwActionToken", token);
+		formData.set("stwOrigin", id);
+		formData.append("document", new File(["payload"], "report.txt"));
+		const response = await handleHttp(
+			new Request("http://localhost/upload", { method: "POST", body: formData }),
+			session,
+			session.sessionId
+		);
+		assert.equal(response.status, 400);
+		assert.equal(await response.text(), "Invalid upload destination.");
+	} finally {
+		console.error = consoleError;
+		STWIndex.delete(id);
+	}
+});
+
+test("u saves a single file by its original name and returns a usable public URL", async () => {
+	const id = `upload-single-${Date.now()}`;
+	const filename = `mobile photo ${id}.txt`;
+	const uploadedFile = join("public", filename);
+	const content = new STWContent({ uuid: id, subtype: "Form" });
+	content.visibility.set("user", true);
+	STWIndex.set(id, content);
+	const session = {
+		sessionId: `${id}-session`,
+		portal: STWPortal.instance,
+		roles: ["user"],
+		placeholders: new Map([["@@stwlanguage", "en"]])
+	};
+	const executeAction = STWConnectors.executeAction;
+	let submittedFields;
+	try {
+		STWConnectors.executeAction = async (_session, _connector, _command, _method, fields) => {
+			submittedFields = fields;
+			return { accepted: true };
+		};
+		const html = (await new STWLayout(
+			"u b('.;stwsubmit;upload-test;store')"
+		).render(["document"], session.placeholders, session, "", id)).HTML;
+		const token = /data-stw-action-token="([^"]+)"/.exec(html)?.[1];
+		const formData = new FormData();
+		formData.set("stwAction", "stwsubmit");
+		formData.set("stwActionToken", token);
+		formData.set("stwOrigin", id);
+		formData.append("document", new File(["document contents"], filename));
+		const response = await handleHttp(
+			new Request("http://localhost/upload", { method: "POST", body: formData }),
+			session,
+			session.sessionId
+		);
+		assert.equal(response.status, 303);
+		const publicPath = `/${filename.split(" ").map(encodeURIComponent).join("%20")}`;
+		assert.equal(submittedFields.document, publicPath);
+		const file = await serveFile(new Request("http://localhost"), `./public${publicPath}`);
+		assert.equal(file.status, 200);
+		assert.equal(await file.text(), "document contents");
+	} finally {
+		STWConnectors.executeAction = executeAction;
+		STWIndex.delete(id);
+		await rm(uploadedFile, { force: true });
+	}
+});
+
+test("u rejects repeated files unless multiple is enabled", async () => {
+	const formData = new FormData();
+	formData.append("document", new File(["first"], "first.txt"));
+	formData.append("document", new File(["second"], "second.txt"));
+	await assert.rejects(
+		processUploads(formData, [{ name: "document", saveas: "", multiple: false }]),
+		/does not allow multiple uploads/
+	);
 });
 
 test("form submission without a connector reports an error", async () => {
@@ -7389,7 +7676,7 @@ test("breadcrumbs include panel controls by default and omit them in none mode",
 	const session = {
 		roles: ["guest"],
 		placeholders: new Map([["@@stwlanguage", "en"]]),
-		portal: { find: (_session, path) => path === "/section/private/page" ? page : null }
+		portal: { find: (_session, path) => path === "/section/private/page" ? page : path === "/section" ? section : null }
 	};
 	const request = new Request("http://localhost/section/private/page");
 	const render = async options => {
@@ -7402,7 +7689,7 @@ test("breadcrumbs include panel controls by default and omit them in none mode",
 		assert.equal(result.error, false);
 		return result.body;
 	};
-	const trail = '/<a href="/section">Section</a>/<a href="/section/private/page">Page</a>';
+	const trail = '/<a href="/section">Section</a>/<span aria-current="page">Page</span>';
 	const defaultHtml = await render({});
 	assert.match(defaultHtml, /<button type="button" class="fa-light fa-sidebar" aria-label="Toggle left panel" aria-controls="leftPanel" onclick="toggleSidebar\(event\)"><\/button>/);
 	assert.match(defaultHtml, /<button type="button" class="fa-light fa-sidebar-flip" aria-label="Toggle right panel" aria-controls="rightPanel" onclick="toggleSidebar\(event\)"><\/button>/);
@@ -7434,6 +7721,33 @@ test("breadcrumbs include panel controls by default and omit them in none mode",
 
 	const direct = new STWBreadcrumbs({ uuid: "breadcrumb-direct", subtype: "Breadcrumbs", layout: { en: `\\s('mode="none"')` } });
 	assert.doesNotMatch(await direct.render(request, session, { fields: [], rows: [] }), /fa-sidebar|toggleSidebar/);
+	const single = await direct.render(new Request("http://localhost/section"), session, { fields: [], rows: [] });
+	assert.match(single, /\/<span aria-current="page">Section<\/span>/);
+	assert.doesNotMatch(single, /<a /);
+	const empty = await direct.render(new Request("http://localhost/"), session, { fields: [], rows: [] });
+	assert.doesNotMatch(empty, /aria-current|<a /);
+});
+
+test("breadcrumbs leave the last visible mounted entry unlinked", async () => {
+	const entry = (slug, name, visible = 1) => ({
+		node: {
+			localize: (_session, field) => field === "slug" ? slug : name,
+			isVisible: () => visible
+		},
+		target: { isVisible: () => visible }
+	});
+	const session = {
+		placeholders: new Map([["@@stwlanguage", "en"]]),
+		portal: { resolve: () => ({ trail: [
+			entry("support", "Support"),
+			entry("private", "Private", 0),
+			entry("list", "List")
+		] }) }
+	};
+	const content = new STWBreadcrumbs({ uuid: "breadcrumb-mounted", subtype: "Breadcrumbs" });
+	const html = await content.render(new Request("http://localhost/support/private/list"), session, { fields: [], rows: [] });
+	assert.match(html, /\/<a href="\/support">Support<\/a>\/<span aria-current="page">List<\/span>/);
+	assert.doesNotMatch(html, />Private<\/a>|href="\/support\/private\/list"/);
 });
 
 test("breadcrumb controls toggle only their own portal panels, including in the Studio preview", async () => {
@@ -10299,12 +10613,176 @@ test("SQL CRUD generates provider-specific commands for MySQL, PostgreSQL, and S
 			if (type === "mysql") assert.match(statement, /DELETE FROM `customers` WHERE `id` = \?/);
 			else if (type === "postgres") assert.match(statement, /DELETE FROM "customers" WHERE "id" = \$1/);
 			else assert.match(statement, /DELETE FROM \[customers\] WHERE \[id\] = @p0/);
+
+			const defaults = await STWConnectors.executeCrud(
+				{ placeholders: new Map() }, { connector: type, query: "SELECT * FROM customers" },
+				"insert", { id: "" }, "id"
+			);
+			assert.equal(defaults.keyValue, 42);
+			if (type === "mysql") assert.match(statement, /INSERT INTO `customers` \(\) VALUES \(\)/);
+			else if (type === "postgres") assert.match(statement, /DEFAULT VALUES RETURNING "id"/);
+			else assert.match(statement, /OUTPUT INSERTED\.\[id\] DEFAULT VALUES/);
 		}
 	} finally {
 		await STWConnectors.resetRuntime();
 		if (previousPath === undefined) delete process.env.CONNECTORS;
 		else process.env.CONNECTORS = previousPath;
 		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("keyed forms show insert for a missing record and update/delete for an existing record", async () => {
+	const form = new STWForm({
+		uuid: "cud-form",
+		layout: { en: "\\s('key=\"id\"')h e(';name') b(';stwinsert;db;SELECT id, name FROM people') b(';stwupdate;db;SELECT id, name FROM people') b(';stwdelete;db;SELECT * FROM people')" }
+	});
+	const session = { sessionId: "cud-form-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const empty = await form.render(null, session, { fields: ["id", "name"], rows: [] });
+	assert.match(empty, /value="stwinsert"/);
+	assert.doesNotMatch(empty, /value="stwupdate"|value="stwdelete"/);
+	const existing = await form.render(null, session, { fields: ["id", "name"], rows: [{ id: 0, name: "Ada" }] });
+	assert.doesNotMatch(existing, /value="stwinsert"/);
+	assert.match(existing, /value="stwupdate"/);
+	assert.match(existing, /value="stwdelete"/);
+});
+
+test("SQL tables do not generate an implicit update action without a connector and command", async () => {
+	const getType = STWConnectors.getType;
+	STWConnectors.getType = async () => "mysql";
+	try {
+		const table = new STWTable({
+			uuid: "cud-sql-table", connector: "db",
+			layout: { en: "\\s('key=\"id\"') l('Name')e(';name')" }
+		});
+		const session = { sessionId: "cud-table-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+		const html = await table.render(null, session, { fields: ["id", "name"], rows: [{ id: "1", name: "Ada" }] });
+		assert.doesNotMatch(html, /data-stw-bulk-actions|value="stwupdate"/);
+	} finally {
+		STWConnectors.getType = getType;
+	}
+});
+
+test("SQL CUD discovers fields from the supplied SELECT and uses the separately configured key", async () => {
+	const initialize = STWConnectors.initialize;
+	const calls = [];
+	STWConnectors.initialize = async () => {};
+	STWConnectors.connectors.set("cud-select", {
+		type: "mysql",
+		client: {
+			execute: async (query, values) => {
+				calls.push({ query, values });
+				return query.includes("WHERE 1 = 0")
+					? [[], [{ name: "name" }, { name: "age" }]]
+					: [{ affectedRows: 1, insertId: 37 }, []];
+			}
+		}
+	});
+	const session = { placeholders: new Map() };
+	const content = { connector: "cud-select", query: "SELECT name, age FROM people WHERE active = 1" };
+	try {
+		const inserted = await STWConnectors.executeCrud(session, content, "insert",
+			{ ID: "", name: "O'Brien", age: "", weight: "ignored" }, "id");
+		assert.equal(inserted.keyValue, 37);
+		assert.match(calls[0].query, /FROM \(SELECT name, age FROM people WHERE active = 1\) AS stw_cud_fields WHERE 1 = 0/);
+		assert.match(calls[1].query, /INSERT INTO `people` \(`name`, `age`\)/);
+		assert.deepEqual(calls[1].values, ["O'Brien", ""]);
+		await STWConnectors.executeCrud(session, content, "update",
+			{ ID: "12", name: "Fred", weight: "ignored" }, "id");
+		assert.match(calls.at(-1).query, /UPDATE `people` SET `name` = \? WHERE `id` = \?/);
+		assert.deepEqual(calls.at(-1).values, ["Fred", "12"]);
+		await STWConnectors.executeCrud(session, content, "delete", { ID: "12", name: "Fred" }, "id");
+		assert.match(calls.at(-1).query, /DELETE FROM `people` WHERE `id` = \?/);
+		assert.deepEqual(calls.at(-1).values, ["12"]);
+		await assert.rejects(STWConnectors.executeCrud(session, content, "update", { id: "", name: "Fred" }, "id"), /Missing key/);
+		await assert.rejects(STWConnectors.executeCrud(session, content, "delete", { name: "Fred" }, "id"), /Missing key/);
+	} finally {
+		STWConnectors.initialize = initialize;
+		STWConnectors.connectors.delete("cud-select");
+	}
+});
+
+test("SQL CUD stored procedures use form WBPL values and return the first insert result column", async () => {
+	const initialize = STWConnectors.initialize;
+	const calls = [];
+	STWConnectors.initialize = async () => {};
+	STWConnectors.connectors.set("cud-procedure", {
+		type: "mysql",
+		client: {
+			execute: async (query) => {
+				calls.push(query);
+				return query.startsWith("CALL create_customer")
+					? [[[{ generated: 73 }], { affectedRows: 1 }], [[{ name: "generated" }], undefined]]
+					: [[{ affectedRows: 1 }], [undefined]];
+			}
+		}
+	});
+	const session = { placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const content = { layout: new Map([["en", new STWLayout("\\s('caption='<i>Customer</i>' key=\"customerNumber\"')")]]) };
+	const formData = new FormData();
+	formData.set("customerNumber", "12");
+	formData.set("Name", "O'Brien");
+	const router = new STWActionRouter();
+	const context = {
+		content, formData, session, url: "http://localhost/", req: { url: "http://localhost/" },
+		args: ["cud-procedure", "CALL update_customer('@@customerNumber', '@@Name')"]
+	};
+	try {
+		assert.equal((await router.execute({ ...context, action: "stwupdate" })).ok, true);
+		assert.equal(calls[0], "CALL update_customer('12', 'O''Brien')");
+		const inserted = await router.execute({
+			...context, action: "stwinsert",
+			args: ["cud-procedure", "CALL create_customer('@@Name')"]
+		});
+		assert.equal(inserted.ok, true);
+		assert.equal(session.placeholders.get("@@stwkeyvalue"), 73);
+		formData.set("customerNumber", "");
+		const failed = await router.execute({ ...context, action: "stwdelete" });
+		assert.equal(failed.ok, false);
+		assert.match(failed.error.message, /Missing key field/);
+		assert.equal(calls.length, 2);
+		const missingResult = await router.execute({
+			...context, action: "stwinsert",
+			args: ["cud-procedure", "CALL no_key()"]
+		});
+		assert.equal(missingResult.ok, false);
+		assert.match(missingResult.error.message, /executed but did not return the new key/);
+		const missingArguments = await router.execute({
+			...context, action: "stwinsert", args: [],
+			content: { ...content, connector: "cud-procedure", query: "CALL create_customer('@@Name')" }
+		});
+		assert.equal(missingArguments.ok, false);
+		assert.match(missingArguments.error.message, /explicit connector and command/);
+	} finally {
+		STWConnectors.initialize = initialize;
+		STWConnectors.connectors.delete("cud-procedure");
+	}
+});
+
+test("SQL Server and PostgreSQL procedure inserts expose their first result column", async () => {
+	const initialize = STWConnectors.initialize;
+	STWConnectors.initialize = async () => {};
+	STWConnectors.connectors.set("cud-pg", {
+		type: "postgres",
+		client: { query: async () => ({ rowCount: 1, rows: [{ created: 9 }], fields: [{ name: "created" }] }) }
+	});
+	STWConnectors.connectors.set("cud-ms", {
+		type: "mssql",
+		client: { request: () => ({ query: async () => ({ recordset: [{ created: 10 }], rowsAffected: [1] }) }) }
+	});
+	try {
+		for (const [connector, query, expected] of [
+			["cud-pg", "CALL create_customer()", 9],
+			["cud-ms", "EXEC create_customer", 10]
+		]) {
+			const result = await STWConnectors.executeCrud(
+				{ placeholders: new Map() }, { connector, query }, "insert", {}, "id"
+			);
+			assert.equal(result.keyValue, expected);
+		}
+	} finally {
+		STWConnectors.initialize = initialize;
+		STWConnectors.connectors.delete("cud-pg");
+		STWConnectors.connectors.delete("cud-ms");
 	}
 });
 
@@ -11600,10 +12078,10 @@ test("Area and Page shortcuts resolve mounted routes, inheritance, breadcrumbs, 
 		// 5. Breadcrumbs follow the mounted trail without leaking /stwc
 		const breadcrumbs = new STWBreadcrumbs({ uuid: "cAreaPageShortcutBrd001", subtype: "Breadcrumbs" });
 		const crumbsEn = await breadcrumbs.render(new Request("http://localhost/support/tickets/list"), enSession, { fields: [], rows: [] });
-		assert.match(crumbsEn, /href="\/support">Support<\/a>\/<a href="\/support\/tickets">Tickets<\/a>\/<a href="\/support\/tickets\/list">List<\/a>/);
+		assert.match(crumbsEn, /href="\/support">Support<\/a>\/<a href="\/support\/tickets">Tickets<\/a>\/<span aria-current="page">List<\/span>/);
 		assert.doesNotMatch(crumbsEn, /stwc|STW Commons/);
 		const crumbsIt = await breadcrumbs.render(new Request("http://localhost/assistenza/segnalazioni/elenco"), itSession, { fields: [], rows: [] });
-		assert.match(crumbsIt, /href="\/assistenza">Assistenza<\/a>\/<a href="\/assistenza\/segnalazioni">Segnalazioni<\/a>\/<a href="\/assistenza\/segnalazioni\/elenco">Elenco<\/a>/);
+		assert.match(crumbsIt, /href="\/assistenza">Assistenza<\/a>\/<a href="\/assistenza\/segnalazioni">Segnalazioni<\/a>\/<span aria-current="page">Elenco<\/span>/);
 
 		// 6. WBLL a() and b() resolve UUIDs using active mount first, then host shortcut, then canonical fallback
 		const opsList = portal.resolve(enSession, "/ops-tickets/list");
@@ -12226,6 +12704,187 @@ test("STWConnectors.executeDdl rejects multi-statement smuggling and destructive
 	}
 });
 
+test("session timeout validates hours and expires HTTP-only sessions and their locks", async (t) => {
+	const previous = process.env.SESSION_TIMEOUT;
+	try {
+		delete process.env.SESSION_TIMEOUT;
+		assert.equal(readSessionTimeout(), 60 * 60 * 1000);
+		process.env.SESSION_TIMEOUT = "0.5";
+		assert.equal(readSessionTimeout(), 30 * 60 * 1000);
+		for (const value of ["", "0", "-1", "invalid"]) {
+			process.env.SESSION_TIMEOUT = value;
+			assert.throws(readSessionTimeout, /SESSION_TIMEOUT/);
+		}
+	} finally {
+		if (previous === undefined) delete process.env.SESSION_TIMEOUT;
+		else process.env.SESSION_TIMEOUT = previous;
+	}
+
+	t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 1_000 });
+	const portal = new STWPortal({ uuid: "timeout-portal", langs: ["en"] });
+	const area = new STWArea({ uuid: "timeout-area", visibility: { developer: true } });
+	const page = new STWPage({ uuid: "timeout-page" });
+	area.parent = portal;
+	page.parent = area;
+	portal.children.push(area);
+	area.children.push(page);
+	STWIndex.set(area.uuid, area);
+	STWIndex.set(page.uuid, page);
+	const session = new STWSession("timeout-http", { hostname: "127.0.0.1", port: 0 }, portal);
+	session.user = "alice";
+	session.roles = ["developer"];
+	const sessions = new Map([[session.sessionId, session]]);
+	const timer = startSessionCleanup(sessions, 100);
+	try {
+		const response = await handleWbolApi(new Request(`http://localhost/wbol/${page.uuid}/block`, { method: "POST" }), session);
+		assert.equal(response.status, 200);
+		assert.equal(page.blocked, "alice");
+		t.mock.timers.tick(80);
+		assert.equal(touchSession(session, sessions, 100), true);
+		t.mock.timers.tick(20);
+		assert.equal(sessions.has(session.sessionId), true);
+		t.mock.timers.tick(100);
+		assert.equal(sessions.has(session.sessionId), false);
+		assert.equal(page.blocked, "");
+	} finally {
+		clearInterval(timer);
+		releaseSessionBlocks(session);
+		STWIndex.delete(area.uuid);
+		STWIndex.delete(page.uuid);
+	}
+});
+
+test("session heartbeat keeps a responsive socket alive and rejects late activity", (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 1_000 });
+	const session = new STWSession("timeout-heartbeat", { hostname: "127.0.0.1", port: 0 }, STWPortal.instance);
+	const sessions = new Map([[session.sessionId, session]]);
+	const socket = new EventEmitter();
+	socket.readyState = 1;
+	socket.send = () => {};
+	socket.ping = () => socket.emit("pong");
+	socket.terminate = () => socket.emit("close");
+	const timer = startSessionCleanup(sessions, 90);
+	handleWebSocket(new Request("http://localhost/?tab=heartbeat"), socket, session, sessions, 30, 90);
+	for (let i = 0; i < 6; i++) t.mock.timers.tick(30);
+	assert.equal(sessions.has(session.sessionId), true);
+	clearInterval(timer);
+	socket.ping = () => {};
+	t.mock.timers.tick(90);
+	assert.equal(touchSession(session, sessions, 90), false);
+	assert.equal(sessions.has(session.sessionId), false);
+	assert.equal(session.sockets.size, 0);
+});
+
+test("session reconnect restarts the final socket grace period", (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
+	const session = new STWSession("timeout-reconnect", { hostname: "127.0.0.1", port: 0 }, STWPortal.instance);
+	const sessions = new Map([[session.sessionId, session]]);
+	const connect = tab => {
+		const socket = new EventEmitter();
+		socket.readyState = 1;
+		socket.send = () => {};
+		handleWebSocket(new Request(`http://localhost/?tab=${tab}`), socket, session, sessions);
+		return socket;
+	};
+	const first = connect("first");
+	const other = connect("other");
+	first.emit("close");
+	t.mock.timers.tick(30_000);
+	assert.equal(sessions.has(session.sessionId), true);
+	other.emit("close");
+	t.mock.timers.tick(20_000);
+	connect("replacement").emit("close");
+	t.mock.timers.tick(10_000);
+	assert.equal(sessions.has(session.sessionId), true);
+	t.mock.timers.tick(20_000);
+	assert.equal(sessions.has(session.sessionId), false);
+});
+
+test("server expires HTTP sessions and reconnects WebSockets with the replacement cookie", { timeout: 20_000 }, async () => {
+	const probe = createTcpServer();
+	await new Promise((resolve, reject) => probe.once("error", reject).listen(0, "127.0.0.1", resolve));
+	const port = probe.address().port;
+	await new Promise((resolve, reject) => probe.close(error => error ? reject(error) : resolve()));
+	const server = spawn(process.execPath, ["stwSpinner.js"], {
+		cwd: new URL("..", import.meta.url),
+		env: {
+			...process.env,
+			HOST: "127.0.0.1",
+			PORT: String(port),
+			SESSION_TIMEOUT: "0.0002777778",
+			WEBBASE: join("deployment", "seed", "webbase.wbol"),
+			COMMON_WEBBASELET: join("webbaselets", "stwCommon.wbol"),
+			PORTAL_URL: "",
+			CERTFILE: "",
+			KEYFILE: "",
+			TRUST_PROXY: "false",
+			ALLOW_DEV: "false",
+			ALLOW_AI: "false",
+			ALLOW_ROOT: "false",
+			SPINNER_ENV: ""
+		},
+		stdio: ["ignore", "pipe", "pipe"]
+	});
+	const sockets = [];
+	let errors = "";
+	server.stderr.on("data", data => { errors += data; });
+	try {
+		await new Promise((resolve, reject) => {
+			let output = "";
+			const finish = error => {
+				clearTimeout(timer);
+				server.off("error", onError);
+				server.off("exit", onExit);
+				server.stdout.off("data", onData);
+				if (error) reject(error);
+				else resolve();
+			};
+			const onError = error => finish(error);
+			const onExit = code => finish(new Error(`Server exited (${code}): ${errors}`));
+			const onData = data => {
+				output += data;
+				if (output.includes("listening on")) finish();
+			};
+			const timer = setTimeout(() => finish(new Error("Server startup timed out")), 15_000);
+			server.once("error", onError);
+			server.once("exit", onExit);
+			server.stdout.on("data", onData);
+		});
+		const url = `http://127.0.0.1:${port}/`;
+		const connect = cookie => new Promise((resolve, reject) => {
+			const socket = new WebSocket(`ws://127.0.0.1:${port}/?tab=test`, cookie ? { headers: { Cookie: cookie } } : {});
+			sockets.push(socket);
+			let setCookieHeader;
+			socket.on("upgrade", response => { setCookieHeader = response.headers["set-cookie"]?.[0]; });
+			socket.once("open", () => resolve(setCookieHeader));
+			socket.once("error", reject);
+		});
+		const activeCookie = (await connect())?.split(";")[0];
+		assert.ok(activeCookie);
+		const oldCookie = (await fetch(url)).headers.get("set-cookie")?.split(";")[0];
+		assert.ok(oldCookie);
+		await new Promise(resolve => setTimeout(resolve, 1_500));
+		const activeResponse = await fetch(url, { headers: { cookie: activeCookie } });
+		assert.equal(activeResponse.headers.get("set-cookie"), null);
+		const expiredResponse = await fetch(url, { headers: { cookie: oldCookie } });
+		assert.notEqual(expiredResponse.headers.get("set-cookie")?.split(";")[0], oldCookie);
+		assert.ok(expiredResponse.headers.get("set-cookie"));
+		const replacementCookie = (await connect(oldCookie))?.split(";")[0];
+		assert.ok(replacementCookie);
+		assert.notEqual(replacementCookie, oldCookie);
+		const replacementResponse = await fetch(url, { headers: { cookie: replacementCookie } });
+		assert.equal(replacementResponse.headers.get("set-cookie"), null);
+	} finally {
+		for (const socket of sockets) socket.terminate();
+		if (server.pid && server.exitCode === null && server.signalCode === null) {
+			await new Promise(resolve => {
+				server.once("exit", resolve);
+				server.kill();
+			});
+		}
+	}
+});
+
 test("WebSocket ignores malformed JSON frames without throwing unhandled errors", async () => {
 	const socket = new EventEmitter();
 	socket.readyState = 1;
@@ -12831,7 +13490,7 @@ function createFakeSqlClient(type, capture) {
 		return {
 			execute: async (query, values) => {
 				capture(query, values);
-				if (query.includes("LIMIT 0")) return [[], [{ name: "id" }, { name: "name" }]];
+				if (query.includes("WHERE 1 = 0")) return [[], [{ name: "id" }, { name: "name" }]];
 				return [{ affectedRows: 1, insertId: 42 }, []];
 			},
 			end: async () => {}
@@ -12841,7 +13500,7 @@ function createFakeSqlClient(type, capture) {
 		return {
 			query: async (query, values) => {
 				capture(query, values);
-				if (query.endsWith("LIMIT 0")) {
+				if (query.endsWith("WHERE 1 = 0")) {
 					return { rowCount: 0, rows: [], fields: [{ name: "id" }, { name: "name" }] };
 				}
 				return { rowCount: 1, rows: [{ id: 42 }], fields: [{ name: "id" }] };
@@ -12860,9 +13519,9 @@ function createFakeSqlClient(type, capture) {
 				query: async (query) => {
 					capture(query, values.map(([, value]) => value));
 					const recordset = [];
-					recordset.columns = query.includes("TOP 0") ? { id: {}, name: {} } : { id: {} };
-					if (!query.includes("TOP 0")) recordset.push({ id: 42 });
-					return { recordset, rowsAffected: [query.includes("TOP 0") ? 0 : 1] };
+					recordset.columns = query.includes("WHERE 1 = 0") ? { id: {}, name: {} } : { id: {} };
+					if (!query.includes("WHERE 1 = 0")) recordset.push({ id: 42 });
+					return { recordset, rowsAffected: [query.includes("WHERE 1 = 0") ? 0 : 1] };
 				}
 			};
 		},

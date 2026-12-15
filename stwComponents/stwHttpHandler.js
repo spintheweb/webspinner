@@ -16,7 +16,6 @@ import { STWIndex } from "../stwElements/stwIndex.js";
 import { STWContent } from "../stwElements/stwContent.js";
 import { resolveAPIContent } from "../stwContents/stwAPI.js";
 import { secureResponse } from "./stwResponse.js";
-import { envGet } from "./stwConfig.js";
 import { actionRouter } from "./stwActions.js";
 import { handleWbolApi } from "./stwWBOLApi.js";
 import { handleStudioFiles } from "./stwStudioFiles.js";
@@ -27,6 +26,7 @@ import { handleOidcRequest } from "./stwOidc.js";
 import { serveAiAgentContract } from "./stwAgentContract.js";
 import { PlaceholderMap } from "./stwWBPL.js";
 import { negotiateLanguage, parseAcceptLanguage } from "./stwLocalization.js";
+import { processUploads, UploadError } from "./stwUploads.js";
 
 function elementBelongsToPortal(element, portal) {
 	let current = element;
@@ -219,50 +219,13 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 		return response;
 	} else if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) || request.method === "GET" && new URL(request.url).searchParams.has("stwActionToken")) {
 		try {
-			const maxupload = parseInt(envGet("MAX_UPLOADSIZE") || "2") * 1024 * 1024;
 			const formData = request.method === "GET"
 				? new FormData()
 				: await request.formData();
 			if (request.method === "GET") {
 				new URL(request.url).searchParams.forEach((value, key) => formData.append(key, value));
 			}
-			const fieldMap = {};
-			for (const [key, value] of formData.entries()) {
-				if (!fieldMap[key]) fieldMap[key] = [];
-				if (value instanceof File) {
-					fieldMap[key].push({
-						name: value.name,
-						type: value.type,
-						size: value.size,
-						content: value.size < maxupload ? await value.text() : null
-					});
-				} else {
-					fieldMap[key].push(value);
-				}
-			}
-			const numRows = Math.max(...Object.values(fieldMap).map((arr) => arr.length), 1);
-			const rows = [];
-			for (let i = 0; i < numRows; i++) {
-				const row = {};
-				for (const key in fieldMap) {
-					row[key] = fieldMap[key].length === 1 ? fieldMap[key][0] : fieldMap[key][i] ?? fieldMap[key][fieldMap[key].length - 1];
-				}
-				rows.push(row);
-			}
-			if (rows.length > 1) rows.shift();
-			const fields = Object.keys(fieldMap).filter((name) => !name.startsWith("stw")).map((name) => ({ name }));
-			const stwOrigin = rows[0]?.stwOrigin;
-			const stwAction = rows[0]?.stwAction;
-			for (const row of rows)
-				for (const name of Object.keys(row))
-					if (name.startsWith("stw")) delete row[name];
-			const records = {
-				fields,
-				rows,
-				affectedRows: rows.length,
-				stwOrigin,
-				stwAction
-			};
+			const submittedOrigin = formData.get("stwOrigin")?.toString();
 			if (formData.has("stwAction")) {
 				const actionValue = formData.get("stwAction").toString();
 				const token = formData.get("stwActionToken")?.toString();
@@ -277,7 +240,7 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 				if (method !== request.method) {
 					return secureResponse("Action method does not match the button", { status: 405 });
 				}
-				const originId = payload?.origin || records.stwOrigin || "";
+				const originId = payload?.origin || submittedOrigin || "";
 				if (payload?.origin && formData.get("stwOrigin")?.toString() !== payload.origin) {
 					return secureResponse("Action origin does not match the button", { status: 400 });
 				}
@@ -292,11 +255,13 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 				if (redirect.origin !== new URL(request.url).origin) {
 					return secureResponse("Redirect must remain on this site", { status: 400 });
 				}
+				const allowsUploads = ["stwinsert", "stwupdate", "stwsubmit"].includes(payload.action);
+				const actionFormData = await processUploads(formData, payload.uploads ?? [], allowsUploads);
 				const ctx = {
 					req: request,
 					session,
 					content: actionContent,
-					formData,
+					formData: actionFormData,
 					action: payload?.action || actionValue,
 					args: payload?.args || [],
 					url: redirect.href
@@ -319,6 +284,12 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 				}
 				if (result.redirect || payload) {
 					const destination = new URL(result.redirect || redirect.href, request.url);
+					if (result.ok && Array.isArray(payload.deferredParams)) {
+						for (const [name, value] of payload.deferredParams) {
+							destination.searchParams.set(name, value.replace(/@@stwkeyvalue\b/gi, () =>
+								String(session.placeholders.get("@@stwkeyvalue") ?? "")));
+						}
+					}
 					if (destination.origin !== new URL(request.url).origin) {
 						return secureResponse("Redirect must remain on this site", { status: 400 });
 					}
@@ -339,7 +310,9 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 			return secureResponse(null, { status: 204 });
 		} catch (error) {
 			console.error("Error processing form action:", error);
-			return secureResponse("Error processing form data", { status: 400 });
+			return secureResponse(error instanceof UploadError ? error.message : "Error processing form data", {
+				status: error instanceof UploadError ? error.status : 400
+			});
 		}
 	}
 	return response;

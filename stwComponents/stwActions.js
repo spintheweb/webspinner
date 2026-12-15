@@ -15,6 +15,8 @@
 import { STWConnectors } from "./stwConnectors.js";
 import { STWSecurity } from "./stwSecurity.js";
 import { localizedValue } from "./stwLocalization.js";
+import { readSettings } from "./stwWBLL.js";
+import { WBPL } from "./stwWBPL.js";
 
 /**
  * @typedef {object} ActionContext
@@ -166,15 +168,17 @@ class STWActionRouter {
 		try {
 			const batch = operation === "update" ? submittedRows(formData) : null;
 			const supportsCrud = await STWConnectors.supportsCrud(connector, ctx.session);
+			if ((!ctx.args?.[0] || !ctx.args?.slice(1).join(";").trim()) &&
+				["mysql", "postgres", "mssql"].includes(await STWConnectors.getType(connector, ctx.session))) {
+				throw new TypeError("SQL CUD actions require an explicit connector and command");
+			}
 			let key;
 			if (supportsCrud) {
 				key = content?.key;
 				if (!key) {
 					const wbll = localizedValue(content?.layout, ctx.session)?.wbll || "";
-					const settings = /\\s\('([^']*)'\)/.exec(wbll)?.[1] || "";
-					const keyMatch = /\bkey=(?:"([^"]+)"|([^\s>]+))/.exec(settings);
-					key = keyMatch?.[1] || keyMatch?.[2] ||
-						/\bWHERE\s+(?:[A-Za-z0-9_$]+\s*\.\s*)?`?([A-Za-z0-9_$]+)`?\s*=/i.exec(query)?.[1];
+					const settings = /\\s\('([\s\S]*?)'\)/.exec(wbll)?.[1] || "";
+					key = readSettings(WBPL(settings, ctx.session.placeholders)).get("key");
 				}
 			}
 			if (batch) {

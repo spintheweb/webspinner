@@ -22,6 +22,7 @@ import { STWPortal } from "../stwElements/stwPortal.js";
 import { STWArea } from "../stwElements/stwArea.js";
 import { STWPage } from "../stwElements/stwPage.js";
 import { STWContent } from "../stwElements/stwContent.js";
+import { invalidateLanguageReview, localizedReviewSnapshot } from "./stwLanguageReview.js";
 
 const localized = ["name", "slug", "metadata", "layout"];
 const contentOnly = new Set(["query", "params", "cssClass", "layout", "section", "sequence"]);
@@ -210,7 +211,10 @@ function prepareEditPlan(element, locale, rawChanges, expectedElementHash = null
 	}
 	const changes = stampMetadata(rawChanges);
 	const shadow = validateChanges(element, locale, changes);
-	return { uuid: element.uuid, element, changes, shadow };
+	let portal = element;
+	while (portal.parent) portal = portal.parent;
+	const reviewInvalidated = invalidateLanguageReview(shadow, portal, localizedReviewSnapshot(element));
+	return { uuid: element.uuid, element, changes, shadow, reviewInvalidated };
 }
 
 function assertDomEditMatchesRunning(sourceParsed, { element, changes }, locale) {
@@ -260,7 +264,7 @@ function applyEditToDomNode(document, node, changes, locale) {
 	}
 }
 
-function applyEditToRuntime({ element, changes, shadow }, locale) {
+function applyEditToRuntime({ element, changes, shadow, reviewInvalidated }, locale) {
 	for (const field of Object.keys(changes)) {
 		if (field === "query") element.query = shadow.query;
 		else if (field === "params") element.params = shadow.params;
@@ -269,8 +273,9 @@ function applyEditToRuntime({ element, changes, shadow }, locale) {
 		else if (field === "sequence") element.sequence = changes.sequence === "" ? 0 : shadow.sequence;
 		else element[field] = shadow[field];
 	}
+	element.verified = shadow.verified;
 	element.modified = Date.now();
-	markWebbaseletPersisted(element, locale, changes);
+	markWebbaseletPersisted(element, locale, changes, reviewInvalidated);
 }
 
 function applyPersistentChanges(element, locale, changes, revision, { webbaseOnly = false } = {}) {
@@ -281,6 +286,8 @@ function applyPersistentChanges(element, locale, changes, revision, { webbaseOnl
 	}
 	assertDomEditMatchesRunning(WBOL(source.source), plan, locale);
 	applyEditToDomNode(source.document, source.node, plan.changes, locale);
+	if (plan.reviewInvalidated)
+		source.node.setAttribute("verified", "false");
 	const xml = new XMLSerializer().serializeToString(source.document);
 	const updated = findDefinition(WBOL(xml), element.uuid);
 	if (!updated || Object.entries(plan.changes).some(([field, value]) => definitionValue(updated, field, locale) !== value)) {
@@ -729,6 +736,8 @@ function applyPersistentProposal(portal, locale, { edits = [], creates = [], mov
 	for (const editPlan of editPlans) {
 		const node = locateSingle(editPlan.uuid);
 		applyEditToDomNode(document, node, editPlan.changes, locale);
+		if (editPlan.reviewInvalidated)
+			node.setAttribute("verified", "false");
 	}
 
 	// Round-trip verify entire document before touching disk.

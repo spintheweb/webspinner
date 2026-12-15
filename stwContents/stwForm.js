@@ -22,13 +22,15 @@ class STWForm extends STWContent {
 		let hasEmbeddedContent = false;
 		let hasFormFields = false;
 		const placeholders = new Map(session.placeholders);
-		for (const row of records.rows) {
+		const emptyInsert = !records.rows.length && /\bb\('[^;']*;\s*stwinsert(?:;|'\))/i.test(layout.wbll);
+		for (const row of emptyInsert ? [{}] : records.rows) {
 			records.fields.forEach((field) => {
 				const value = row[field];
 				placeholders.set(`@@${field.toLowerCase()}`, value === 0 ? "0" : value || "");
 			});
 			placeholders.set("@@stworigin", this.uuid);
-			const rendered = await layout.render(records.fields, placeholders, session, "", this.uuid);
+			const rendered = await layout.render(records.fields, placeholders, session, "", this.uuid, true);
+			if (emptyInsert && !rendered.settings.has("key")) continue;
 			body += rendered.HTML;
 			hasEmbeddedContent ||= rendered.hasEmbeddedContent;
 			hasFormFields ||= rendered.formFields > 0;

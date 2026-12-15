@@ -213,7 +213,7 @@ class STWLayout {
 		this.renderer = new AsyncFunction("WBLL", "WBPL", "runtime", code.join("").replaceAll(/(\n|\r|\t)/g, ""));
 	}
 
-	async render(fields, placeholders, session = { placeholders: new Map([["@@stwlanguage", "en"], ...placeholders]), baseurl: "", tz: "UTC" }, renderIn = "", contentId = "") {
+	async render(fields, placeholders, session = { placeholders: new Map([["@@stwlanguage", "en"], ...placeholders]), baseurl: "", tz: "UTC" }, renderIn = "", contentId = "", keyedForm = false, allowBulkEdit = true) {
 		const runtime = {
 			Session: session,
 			Fields: fields,
@@ -230,6 +230,9 @@ class STWLayout {
 			Scripts: [],
 			Actions: "", // Filtering, CRUD, Summary
 			ContentId: contentId,
+			KeyedForm: keyedForm,
+			AllowBulkEdit: allowBulkEdit,
+			Uploads: [],
 			Cols: 0,
 			Index: 0,
 			Downgrade: false, // From table to form
@@ -246,7 +249,7 @@ class STWLayout {
 			const hasKey = hasTableKey(runtime);
 			const hasInsert = !isDisabled && hasKey && Boolean(runtime.Flags & FLAGS.stwinsert);
 			const hasRowEdit = !isDisabled && hasKey && Boolean(runtime.Flags & ROW_EDIT_FLAGS);
-			const hasBulkEdit = !isDisabled && hasKey && !(runtime.Flags & FLAGS.stwcud);
+			const hasBulkEdit = runtime.AllowBulkEdit && !isDisabled && hasKey && !(runtime.Flags & FLAGS.stwcud);
 			const keyColumn = hasInsert || hasRowEdit;
 			let insertRow = "";
 			if (renderIn === "thead" && keyColumn) {
@@ -366,8 +369,8 @@ class STWLayout {
 			const scripts = runtime.Scripts.join("");
 			return {
 				settings: runtime.Settings,
-				HTML: runtime.HTML + scripts,
-				insertRow,
+				HTML: bindUploadDefinitions(runtime.HTML + scripts, runtime.Uploads, session.sessionId),
+				insertRow: bindUploadDefinitions(insertRow, runtime.Uploads, session.sessionId),
 				scripts,
 				chartAxes: runtime.ChartAxes,
 				hasEmbeddedContent: runtime.HasEmbeddedContent,
@@ -449,6 +452,10 @@ class BaseSymbol extends RootSymbol {
 		for (const pair of attrs.matchAll(/([A-Za-z0-9:\-.]+)(?:="([^"]*)")?/g)) {
 			const [, key, value] = pair;
 			this.attrs.set(key, value ?? true);
+		}
+		if (this instanceof FormSymbol && this.attrs.get("type") === "file") {
+			const upload = runtime.Uploads?.find((entry) => entry.name === this.attrs.get("name"));
+			if (upload) upload.multiple = this.attrs.has("multiple");
 		}
 		return this;
 	}
@@ -808,6 +815,7 @@ class ButtonSymbol extends FormSymbol {
 	relativeUrl;
 	relativePath = "";
 	params = new Map();
+	deferredParams = new Map();
 	constructor(args, tagName = "button", runtime) {
 		super(args, tagName, runtime);
 		this.attrs.set("type", "submit");
@@ -833,7 +841,8 @@ class ButtonSymbol extends FormSymbol {
 			currentUrl: this.currentUrl,
 			redirect: this.urlValue(),
 			origin: runtime.ContentId,
-			params: []
+			params: [],
+			...(runtime.Uploads?.length ? { uploads: runtime.Uploads } : {})
 		}, runtime.Session.sessionId);
 		this.attrs.set("name", "stwAction");
 		this.attrs.set("value", actionName);
@@ -877,9 +886,21 @@ class ButtonSymbol extends FormSymbol {
 		if (args === ".")
 			return this.q(args, index, runtime);
 		runtime.Index = index;
+		let deferred = null;
+		if (/@@stwkeyvalue\b/i.test(args)) {
+			const placeholders = new Map(runtime.Placeholders);
+			placeholders.set("@@stwkeyvalue", "@@stwkeyvalue");
+			deferred = WBPL(args, placeholders);
+		}
 		args = WBPL(args, runtime.Placeholders);
 		const search = `${args};;`.split(";");
 		this.params.set(search[0] ?? "", search[1] ?? "");
+		if (deferred !== null) {
+			const deferredValue = `${deferred};;`.split(";")[1];
+			this.deferredParams.set(search[0] ?? "", deferredValue);
+		} else {
+			this.deferredParams.delete(search[0] ?? "");
+		}
 		this.url.searchParams.set(search[0] ?? "", search[1] ?? "");
 		this.updateActionToken();
 		this.attrs.set("formaction", this.urlValue());
@@ -898,6 +919,8 @@ class ButtonSymbol extends FormSymbol {
 				this.url.searchParams.set(k2, v2);
 			for (const [k2, v2] of params.entries())
 				this.params.set(k2, v2);
+			for (const [k2] of params.entries())
+				this.deferredParams.delete(k2);
 			this.updateActionToken();
 			this.attrs.set("formaction", this.urlValue());
 		} catch {
@@ -912,6 +935,13 @@ class ButtonSymbol extends FormSymbol {
 	toString() {
 		if (isDisabledSetting(this.runtime.Settings))
 			return "";
+		if (this.runtime.KeyedForm && hasTableKey(this.runtime) && (this.action & FLAGS.stwcud)) {
+			const key = this.runtime.Settings.get("key").trim().toLowerCase();
+			const value = this.runtime.Placeholders.get(`@@${key}`);
+			const hasKey = value !== undefined && value !== null && String(value) !== "";
+			if (hasKey ? Boolean(this.action & FLAGS.stwinsert) : Boolean(this.action & ROW_EDIT_FLAGS))
+				return "";
+		}
 		const fragment = super.toString();
 		if (["thead", "tbody", "tfoot"].includes(this.runtime.RenderIn)) {
 			if (isSearchFilterMode(this.runtime)) {
@@ -934,6 +964,10 @@ class ButtonSymbol extends FormSymbol {
 	updateActionToken() {
 		const payload = JSON.parse(Buffer.from(this.attrs.get("data-stw-action-token").split(".")[0], "base64url").toString("utf8"));
 		payload.params = [...this.params.entries()];
+		if (this.runtime.Uploads?.length) payload.uploads = this.runtime.Uploads;
+		else delete payload.uploads;
+		if (this.deferredParams.size) payload.deferredParams = [...this.deferredParams.entries()];
+		else delete payload.deferredParams;
 		this.attrs.set("data-stw-params", JSON.stringify(payload.params));
 		this.attrs.set("data-stw-action-token", signAction(payload, this.runtime.Session.sessionId));
 	}
@@ -1394,11 +1428,35 @@ function t(args, index, runtime) {
 	const symbol = new TextSymbol(args, void 0, runtime);
 	return symbol;
 }
+function bindUploadDefinitions(html, uploads, sessionId) {
+	if (!uploads.length || !html.includes("data-stw-action-token="))
+		return html;
+	return html.replace(/data-stw-action-token="([^"]+)"/g, (_match, token) => {
+		const payload = JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8"));
+		payload.uploads = uploads;
+		return `data-stw-action-token="${signAction(payload, sessionId)}"`;
+	});
+}
 function u(args, index, runtime) {
 	runtime.Index = index;
-	args = WBPL(args, runtime.Placeholders);
-	const symbol = new FormSymbol(`;${args}`, void 0, runtime);
+	const parsedArgs = new BaseSymbol(`;${args ?? ""}`).args;
+	if (parsedArgs.length > 3)
+		throw new TypeError("u() accepts only a field name and save path");
+	const name = WBPL(parsedArgs[1] ?? "", runtime.Placeholders);
+	const saveas = WBPL(parsedArgs[2] ?? "", runtime.Placeholders);
+	const symbol = new FormSymbol(`;${name ?? ""}`, void 0, runtime);
 	symbol.attrs.set("type", "file");
+	symbol.attrs.delete("value");
+	const upload = {
+		name: String(symbol.attrs.get("name") ?? ""),
+		saveas: String(saveas ?? ""),
+		multiple: false
+	};
+	const existing = runtime.Uploads.find((entry) => entry.name === upload.name);
+	if (existing && (existing.saveas !== upload.saveas || existing.multiple !== upload.multiple))
+		throw new TypeError(`File field "${upload.name}" has conflicting save paths`);
+	if (!existing) runtime.Uploads.push(upload);
+	runtime.AllowBulkEdit = false;
 	return symbol;
 }
 function v(args, index, runtime) {
@@ -1451,8 +1509,12 @@ function $s(attrs, index, runtime) {
 	runtime.Index = index;
 	attrs = WBPL(attrs, runtime.Placeholders);
 	runtime.Settings.set("rows", 25);
+	readSettings(attrs, runtime.Settings);
+}
+function readSettings(attrs, settings = new Map()) {
 	for (const [, key, dq, sq, bare] of attrs.matchAll(/(?:^|\s+)([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g))
-		runtime.Settings.set(key, dq ?? sq ?? bare ?? true);
+		settings.set(key, dq ?? sq ?? bare ?? true);
+	return settings;
 }
 function $A(attrs, index, runtime) {
 	return WBLL.$n(attrs, index, runtime);
@@ -1597,5 +1659,6 @@ export {
 	FLAGS,
 	STWLayout,
 	numberFormatSpec,
-	parseSettingBoolean
+	parseSettingBoolean,
+	readSettings
 };

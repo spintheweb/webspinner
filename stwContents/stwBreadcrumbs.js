@@ -17,7 +17,7 @@ class STWBreadcrumbs extends STWContent {
 	icon = "chevrons-right";
 	async render(request, session, records, placeholders = session.placeholders, _ref, settings) {
 		settings ??= (await this.getLayout(session).render(records.fields, placeholders, session, "", this.uuid)).settings;
-		let body = "";
+		const crumbs = [];
 		const pathname = new URL(request.url).pathname;
 		const resolved = session.portal.resolve?.(session, pathname);
 		if (resolved?.trail) {
@@ -27,13 +27,16 @@ class STWBreadcrumbs extends STWContent {
 				href += `/${slug}`;
 				const visible = (entry.node.isVisible(session) & 1) && (entry.target.isVisible(session) & 1);
 				if (visible && slug)
-					body += `/<a href="${href}">${entry.node.localize(session, "name")}</a>`;
+					crumbs.push({ href, name: entry.node.localize(session, "name") });
 			}
 		} else {
 			for (let element = session.portal.find(session, pathname); element; element = element.parent)
 				if ((element.isVisible(session) & 1) && element.pathname(session))
-					body = `/<a href="${element.pathname(session)}">${element.localize(session, "name")}</a>` + body;
+					crumbs.unshift({ href: element.pathname(session), name: element.localize(session, "name") });
 		}
+		const body = crumbs.map(({ href, name }, index) => index === crumbs.length - 1
+			? `/<span aria-current="page">${name}</span>`
+			: `/<a href="${href}">${name}</a>`).join("");
 		const trail = `<span>${body}</span>`;
 		if (settings.get("mode") === "none")
 			return `<nav class="stwBreadcrumbsNav">${trail}</nav>`;

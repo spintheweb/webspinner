@@ -21,7 +21,7 @@ services:
       # - KEYFILE=/app/.cert/key.pem
       
       # Session Configuration
-      - SESSION_TIMEOUT=24
+      - SESSION_TIMEOUT=1
       - MAX_USERS=0
       
       # Portal Configuration

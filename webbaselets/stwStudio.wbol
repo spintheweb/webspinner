@@ -47,6 +47,7 @@ let stwStudioPreviewFocusObserver;
 let stwStudioPreviewFocusTimer;
 let stwStudioPreviewFocusGeneration = 0;
 let stwStudioPreviewFocusRequest;
+let stwStudioLanguageSwitchPending = false;
 
 class STWStudioAccessDenied extends Error {}
 
@@ -115,12 +116,51 @@ function _stwStudioSyncUrl(loaded = false) {
 		frame.dataset.url = url;
 		window.stwStudioPreviewUrl = url;
 		if (input) input.value = url;
+		if (loaded && stwStudioLanguageSwitchPending) {
+			const destination = new URL(url);
+			if (destination.origin !== window.location.origin || _isStudioUrl(destination) ||
+				/^\/stw\/language\//.test(destination.pathname))
+				throw new Error("The portal language change did not return to a portal page.");
+			sessionStorage.setItem(stwStudioReturnUrlKey, url);
+			stwStudioLanguageSwitchPending = false;
+			window.location.reload();
+			return;
+		}
 		if (loaded && stwStudioPreviewFocusPending) {
 			stwStudioPreviewFocusPending.loaded = true;
 			_stwStudioSendPreviewFocus();
 		}
 	} catch (error) {
-		if (!(error instanceof DOMException && error.name === "SecurityError")) throw error;
+		if (stwStudioLanguageSwitchPending) {
+			stwStudioLanguageSwitchPending = false;
+			_stwStudioReportError(error);
+		} else if (!(error instanceof DOMException && error.name === "SecurityError")) throw error;
+	}
+}
+
+function _stwStudioChangeLanguage(url) {
+	const frame = _stwStudioFrame();
+	if (stwStudioLanguageSwitchPending) return;
+	if (!frame?.contentWindow || !URL.canParse(url, window.location.origin)) {
+		_stwStudioMessage("The portal language change is unavailable.", "error");
+		return;
+	}
+	const destination = new URL(url, window.location.origin);
+	if (destination.origin !== window.location.origin || !/^\/stw\/language\/[A-Za-z0-9_-]+$/.test(destination.pathname)) {
+		_stwStudioMessage("Invalid portal language change.", "error");
+		return;
+	}
+	const openWork = document.querySelector("dialog[open], dt[data-stw-file]") ||
+		document.querySelector("[data-ai-input]")?.value.trim() ||
+		document.querySelector('[data-ai-action="stop"]') ||
+		stwStudioOpeningEditors.size;
+	if (openWork && !window.confirm("Switching language refreshes Studio and closes open editors and files. Unsaved changes will be lost. Continue?")) return;
+	stwStudioLanguageSwitchPending = true;
+	try {
+		frame.contentWindow.postMessage({ type: "stwStudio:changeLanguage", url: destination.href }, window.location.origin);
+	} catch (error) {
+		stwStudioLanguageSwitchPending = false;
+		_stwStudioReportError(error);
 	}
 }
 
@@ -3575,6 +3615,11 @@ async function _stwStudioTreeAction(action, anchor) {
 			if (!window.confirm("Allow all developers to modify this linked webbaselet?")) return;
 			await _stwStudioFetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/approve-development`, "POST", {});
 		}
+		else if (action === "verify") {
+			if (!window.confirm("Have you checked that this element is coherent in all portal languages?")) return;
+			await _stwStudioFetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/verify`, "POST",
+				{ modified: Number(anchor.dataset.stwModified) });
+		}
 		else if (action === "export") await _stwStudioExport(anchor);
 		else if (action === "import") _stwStudioImport(anchor);
 		else if (action === "link") _stwStudioSend("/stws/edit/webbaselet-link");
@@ -3640,6 +3685,7 @@ function _stwStudioTreeActionsEnabled(anchor, roles) {
 	return {
 		portal: true,
 		approve: canTransfer && anchor.dataset.stwLinkedRoot === "true" && anchor.dataset.stwApproved !== "true",
+		verify: canDevelop && !readonly && anchor.dataset.stwReview === "true" && (type !== "Portal" || canTransfer),
 		export: canTransfer,
 		import: canTransfer && container && !readonly,
 		link: canTransfer && type === "Portal" && !readonly,
@@ -3685,7 +3731,7 @@ function _stwStudioPrepareTreeMenu() {
 			link.setAttribute("aria-keyshortcuts", key === "Delete" ? "Delete" : `Control+${key} Meta+${key}`);
 		}
 		if (!enabled[action]) {
-			if (action === "approve" || action === "link" || anchor.dataset.stwReadonly === "true") {
+			if (action === "approve" || action === "verify" || action === "link" || anchor.dataset.stwReadonly === "true") {
 				link.closest("li").remove();
 				continue;
 			}
@@ -3817,6 +3863,18 @@ async function _stwStudioFocusPreview(id) {
 
 window.addEventListener("message", (event) => {
 	if (_isStudioPreview() && event.origin === window.location.origin && event.source === window.parent &&
+		event.data?.type === "stwStudio:changeLanguage" && typeof event.data.url === "string") {
+		if (!URL.canParse(event.data.url, window.location.origin)) {
+			console.error("Invalid portal language change URL.");
+			return;
+		}
+		const destination = new URL(event.data.url, window.location.origin);
+		if (destination.origin === window.location.origin && /^\/stw\/language\/[A-Za-z0-9_-]+$/.test(destination.pathname))
+			window.location.assign(destination.href);
+		else console.error("Invalid portal language change URL.");
+		return;
+	}
+	if (_isStudioPreview() && event.origin === window.location.origin && event.source === window.parent &&
 		event.data?.type === "stwStudio:focusPreview" &&
 		typeof event.data.id === "string" && typeof event.data.request === "string") {
 		window.parent.postMessage({ type: "stwStudio:previewFocusAccepted", request: event.data.request }, window.location.origin);
@@ -3841,6 +3899,8 @@ window.addEventListener("message", (event) => {
 		_stwOpenContentEditor(message.uuid);
 	} else if (message?.type === "stwStudio:navigate" && typeof message.url === "string") {
 		_stwStudioNavigate(message.url);
+	} else if (message?.type === "stwStudio:changeLanguage" && typeof message.url === "string") {
+		_stwStudioChangeLanguage(message.url);
 	}
 });
 
@@ -4065,6 +4125,12 @@ function _stwHandleNavClick(event) {
 	if (_isStudioPreview() && _isStudioUrl(target)) {
 		event.preventDefault();
 		window.parent.postMessage({ type: "stwStudio:navigate", url: target.href }, window.location.origin);
+		return;
+	}
+	if (_isStudioPreview() && target.origin === window.location.origin &&
+		/^\/stw\/language\/[A-Za-z0-9_-]+$/.test(target.pathname)) {
+		event.preventDefault();
+		window.parent.postMessage({ type: "stwStudio:changeLanguage", url: target.href }, window.location.origin);
 		return;
 	}
 	if (stwIsEmbedded && target.origin !== window.location.origin) {
@@ -6706,6 +6772,7 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 					<query connector="wbol" parameters="/">(
 $lang := "@@stwlanguage";
 $defaultlang := "@@stwdefaultlanguage";
+$multilingual := $count(langs) &gt; 1;
 $escape := function($value) {
 	$replace($replace($replace($replace($replace($string($value), "&amp;", "&amp;amp;"), "&lt;", "&amp;lt;"), "&gt;", "&amp;gt;"), '"', "&amp;quot;"), "'", "&amp;#39;")
 };
@@ -6743,8 +6810,10 @@ $tree := function($node, $parentpath) {(
 		$node.visibility = 1 ? "&lt;span data-stw-visibility class='fa-light fa-fw fa-eye' aria-label='Visible'&gt;&lt;/span&gt;" :
 		$node.visibility = 2 ? "&lt;span data-stw-visibility class='fa-thin fa-fw fa-eye-slash' aria-label='Hidden by inheritance'&gt;&lt;/span&gt;" :
 		$node.visibility = 3 ? "&lt;span data-stw-visibility class='fa-thin fa-fw fa-eye' aria-label='Visible by inheritance'&gt;&lt;/span&gt;" : "";
+	$review := $multilingual and $node.verified = false;
+	$language := $review ? "&lt;span class='fa-light fa-fw fa-language' title='Language review needed' aria-label='Language review needed'&gt;&lt;/span&gt;" : "";
 	$actions := "&lt;i class='fa-light fa-fw fa-ellipsis stwStudioMenuIcon' role='button' tabindex='0' title='Element actions' aria-label='Element actions' aria-haspopup='dialog' onclick='_stwStudioTreeMenuClick(event)' onkeydown='_stwStudioIconKey(event)'&gt;&lt;/i&gt;";
-	$badges := $lock &amp; $section &amp; $visibility &amp; $actions;
+	$badges := $lock &amp; $section &amp; $language &amp; $visibility &amp; $actions;
 	$editorurl := "/stws/edit/edit";
 	{
 		"icon": ($badges ? "&lt;span class='stwStudioTreeBadges'&gt;" &amp; $badges &amp; "&lt;/span&gt;" : "") &amp; $nodeIcon,
@@ -6761,16 +6830,18 @@ $tree := function($node, $parentpath) {(
 		"approved": $node.developmentApproved ? "true" : "false",
 		"referencewritable": $node.referenceWritable ? "true" : "false",
 		"unsaved": $node.unsaved ? "true" : "false",
+		"review": $review ? "true" : "false",
+		"modified": $string($node.modified),
 		"size": $exists($node.size) ? $string($node.size) : "",
 		"sectionless": $node.type = "Content" and $node.section = "" ? "data-stw-sectionless" : "",
 		"children": $node.children ? [$map($order($node.children), function($child) { $tree($child, $path) })] : []
 	}
 )};
 $tree($, "/"))</query>
-					<layout><text xml:lang="en">\s('closable="false"')ft(' ')apf\a('data-stw-name data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-shortcut="@@shortcut" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" data-stw-size="@@size" @@sectionless draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." onclick="_stwStudioEditTreeElement(event)"')</text><text xml:lang="it">\s('closable="false"')
-ft(' ')apf\a('data-stw-name data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-shortcut="@@shortcut" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" data-stw-size="@@size" @@sectionless draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." onclick="_stwStudioEditTreeElement(event)"')</text></layout>
+					<layout><text xml:lang="en">\s('closable="false"')ft(' ')apf\a('data-stw-name data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-shortcut="@@shortcut" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" data-stw-review="@@review" data-stw-modified="@@modified" data-stw-size="@@size" @@sectionless draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." onclick="_stwStudioEditTreeElement(event)"')</text><text xml:lang="it">\s('closable="false"')
+ft(' ')apf\a('data-stw-name data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-shortcut="@@shortcut" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" data-stw-review="@@review" data-stw-modified="@@modified" data-stw-size="@@size" @@sectionless draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." onclick="_stwStudioEditTreeElement(event)"')</text></layout>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-13T09:48:22.385Z"
+	"modified": "2026-12-15T07:21:41.314Z"
 }</text></metadata></content><content uuid="c3yHmo0bcieKXdrs7oi5WU1" origin="a1SbDf6uzrOfBICdIgscZx4" type="list" class="stwList stwStudioVisibilityRoles">
 					<name>
 						<text xml:lang="en" slug="visibility"><![CDATA[Visibility preview]]></text>
@@ -6942,6 +7013,7 @@ t(' ')\a('role="status"')]]></text>
 					<options>
 						<option ref="#stw-tree-portal"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-arrow-up-right-from-square" aria-hidden="true"></i><span>Open in Portal</span>]]></text></option>
 						<option ref="#stw-tree-approve"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-code-fork" aria-hidden="true"></i><span>Approve development</span>]]></text></option>
+						<option ref="#stw-tree-verify"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-language" aria-hidden="true"></i><span>Confirm language review</span>]]></text></option>
 						<option/>
 						<option ref="#stw-tree-export"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-file-export" aria-hidden="true"></i><span>Export...</span><span class="stwStudioTreeShortcut stwStudioTreeSize" title="WBOL fragment size" hidden></span>]]></text></option>
 						<option ref="#stw-tree-import"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-file-import" aria-hidden="true"></i><span>Import...</span>]]></text></option>

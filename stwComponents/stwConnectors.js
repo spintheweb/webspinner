@@ -945,14 +945,8 @@ class STWConnectors {
 			if (configuration.type === "mongodb") {
 				throw new TypeError("MongoDB writes must use stwinsert, stwupdate, or stwdelete");
 			}
-			const values = [];
-			const query = command.replace(/(['"])(@@[A-Za-z0-9_$.]+)\1|(@@[A-Za-z0-9_$.]+)/g, (match, quote, quoted, plain) => {
-				const name = (quoted || plain).toLowerCase();
-				if (!session.placeholders.has(name)) return match;
-				values.push(session.placeholders.get(name));
-				return sqlPlaceholder(configuration.type, values.length - 1);
-			});
-			return await this.withContent(undefined, () => this.executeBoundCommand(resolved, query, values, session));
+			const query = WBPL(command, session.placeholders);
+			return await this.withContent(undefined, () => this.executeBoundCommand(resolved, query, [], session));
 		}
 		if (!configuration) throw new TypeError(`Connector "${connector}" is not configured`);
 		if (configuration.type === "smtp") {
@@ -1022,12 +1016,34 @@ class STWConnectors {
 		if (connection.type === "mongodb") {
 			return await executeMongoCrud(connection, command, operation, submittedFields, keyField || "_id");
 		}
+		if (!keyField) throw new TypeError("SQL CUD actions require a configured key field");
+		if (!/^\s*SELECT\b/i.test(command)) {
+			const procedure = connection.type === "mssql" ? /^\s*EXEC(?:UTE)?\b/i : /^\s*CALL\b/i;
+			if (!procedure.test(command)) {
+				throw new TypeError("SQL CUD actions require a SELECT or a connector-specific stored-procedure call");
+			}
+			const recordKey = Object.entries(submittedFields).find(([name]) => name.toLowerCase() === keyField.toLowerCase())?.[1];
+			if (operation !== "insert" && (recordKey === undefined || recordKey === "")) {
+				throw new TypeError(`Missing key field: ${keyField}`);
+			}
+			const result = await this.withContent(undefined, () => this.executeBoundCommand(resolved, command, [], session));
+			const firstRow = result.rows[0];
+			const insertedKey = firstRow && firstRow[result.fields[0]];
+			if (operation === "insert" && (insertedKey === undefined || insertedKey === null || insertedKey === "")) {
+				throw new TypeError("Insert procedure executed but did not return the new key in the first column of its first row");
+			}
+			return {
+				fields: submittedFields,
+				affectedRows: result.affectedRows,
+				keyValue: operation === "insert" ? insertedKey : recordKey
+			};
+		}
 		return await executeSqlCrud(
 			connection,
 			command,
 			operation,
 			submittedFields,
-			keyField || "id",
+			keyField,
 			(query, values) => this.withContent(undefined, () => this.executeBoundCommand(resolved, query, values, session))
 		);
 	}
@@ -1219,11 +1235,16 @@ async function closeDatabaseConnection(connection) {
 async function executeSql(connection, query, values = []) {
 	if (connection.type === "mysql") {
 		const [result, fields] = await connection.client.execute(query, values);
-		const rows = Array.isArray(result) ? result : [];
+		const procedureResult = Array.isArray(result) &&
+			(Array.isArray(result[0]) || Array.isArray(fields?.[0]) ||
+				result.length === 1 && result[0]?.affectedRows !== undefined && !fields?.[0]);
+		const rows = procedureResult ? (Array.isArray(result[0]) ? result[0] : []) : Array.isArray(result) ? result : [];
+		const resultFields = procedureResult ? (Array.isArray(fields?.[0]) ? fields[0] : []) : fields;
+		const status = procedureResult ? result.at(-1) : result;
 		return {
-			affectedRows: Array.isArray(result) ? rows.length : Number(result.affectedRows ?? 0),
-			insertId: Array.isArray(result) ? 0 : result.insertId ?? 0,
-			fields: (fields ?? []).map((field) => field.name),
+			affectedRows: Array.isArray(status) ? rows.length : Number(status?.affectedRows ?? rows.length),
+			insertId: Array.isArray(status) ? 0 : status?.insertId ?? 0,
+			fields: (resultFields ?? []).map((field) => field.name),
 			rows
 		};
 	}
@@ -1249,15 +1270,13 @@ async function executeSql(connection, query, values = []) {
 }
 async function executeSqlCrud(connection, command, operation, submittedFields, keyField, execute = executeSql) {
 	const table = getTableFromQuery(command);
-	const metadataQuery = connection.type === "mssql"
-		? `SELECT TOP 0 * FROM ${quoteIdentifier(table, connection.type)}`
-		: `SELECT * FROM ${quoteIdentifier(table, connection.type)} LIMIT 0`;
+	if (!/^[A-Za-z0-9_$]+$/.test(keyField)) throw new TypeError("Invalid SQL key field");
+	const select = command.trim().replace(/;+\s*$/, "");
+	const metadataQuery = `SELECT * FROM (${select}) AS stw_cud_fields WHERE 1 = 0`;
 	const tableInfo = await execute(metadataQuery);
 	const columns = new Map(tableInfo.fields.map((column) => [column.toLowerCase(), column]));
-	const canonicalKey = columns.get(keyField.toLowerCase());
-	if (operation !== "insert" && !canonicalKey) {
-		throw new TypeError(`Key field is not a column in ${table}: ${keyField}`);
-	}
+	const canonicalKey = columns.get(keyField.toLowerCase()) ?? keyField;
+	columns.set(keyField.toLowerCase(), canonicalKey);
 	const fields = {};
 	for (const [name, value] of Object.entries(submittedFields)) {
 		const column = columns.get(name.toLowerCase());
@@ -1270,12 +1289,15 @@ async function executeSqlCrud(connection, command, operation, submittedFields, k
 		recordKey = canonicalKey ? fields[canonicalKey] : void 0;
 		if (recordKey === "") delete fields[canonicalKey];
 		const names = Object.keys(fields);
-		if (!names.length) throw new TypeError("No submitted fields match columns in the connector table");
 		const placeholders = names.map((_, index) => sqlPlaceholder(connection.type, index));
 		const output = connection.type === "mssql" && canonicalKey
 			? ` OUTPUT INSERTED.${quoteIdentifier(canonicalKey, connection.type)}`
 			: "";
-		query = `INSERT INTO ${quoteIdentifier(table, connection.type)} (${names.map((name) => quoteIdentifier(name, connection.type)).join(", ")})${output} VALUES (${placeholders.join(", ")})`;
+		query = names.length
+			? `INSERT INTO ${quoteIdentifier(table, connection.type)} (${names.map((name) => quoteIdentifier(name, connection.type)).join(", ")})${output} VALUES (${placeholders.join(", ")})`
+			: connection.type === "mysql"
+				? `INSERT INTO ${quoteIdentifier(table, connection.type)} () VALUES ()`
+				: `INSERT INTO ${quoteIdentifier(table, connection.type)}${output} DEFAULT VALUES`;
 		if (connection.type === "postgres" && canonicalKey) {
 			query += ` RETURNING ${quoteIdentifier(canonicalKey, connection.type)}`;
 		}

@@ -529,6 +529,97 @@ L('Link by Verified Email')D('OIDC_LINK_BY_EMAIL;@@oidc_link_by_email;1;true;fal
 \nc('clearClientSecret;;2;true;Clear stored client secret')
 b('.;stwupdate;wbol;/authentication')t('Save Authentication Settings')]]></text></layout>
 						</content></children>
+				</page><page uuid="pr1TjXGiVOsRzdFXEo2pZYs" origin="a5HkpiOOQZesbwiQfOyF7hB">
+					<name>
+						<text xml:lang="en" slug="appearance"><![CDATA[Appearance]]></text>
+						<text xml:lang="it" slug="appearance"><![CDATA[Aspetto]]></text>
+					</name>
+					<metadata>
+						<text xml:lang="en"><![CDATA[{
+	"purpose": "Portal appearance page for finding and editing editable Style content CSS without changing the portal structure.",
+	"domain": "design"
+}]]></text>
+					</metadata>
+					<visibility>
+						<role id="developer" visibility="true"/>
+						<role id="leaddeveloper" visibility="true"/>
+						<role id="root" visibility="true"/>
+					</visibility>
+					<children>
+						
+						
+					<content uuid="cqEZ90ECPWqgXljkbi6PkUu" origin="a5HkpiOOQZesbwiQfOyF7hB" type="text" section="main" sequence="0">
+							<name>
+								<text xml:lang="en" slug="appearance-intro"><![CDATA[Appearance]]></text>
+								<text xml:lang="it" slug="appearance-intro"><![CDATA[Aspetto]]></text>
+							</name>
+							<layout>
+								<text xml:lang="en"><![CDATA[Choose an editable Style resource to customize fonts, colors, borders, spacing, backgrounds, and animation with CSS. This editor changes stylesheet content only; portal sections and contents stay unchanged.]]></text>
+								<text xml:lang="it"><![CDATA[Scegli un foglio di stile modificabile per personalizzare caratteri, colori, bordi, spaziature, sfondi e animazioni con CSS. Questo editor modifica solo il foglio di stile; sezioni e contenuti del portale restano invariati.]]></text>
+							</layout>
+							<metadata>
+								<text xml:lang="en"><![CDATA[{
+	"purpose": "Explains the scope of the reusable portal appearance editor.",
+	"domain": "design"
+}]]></text>
+							</metadata>
+						</content><content uuid="c8Sj4ZClNW4yu1kMk7YLQSF" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main" sequence="1" verified="false">
+							<name>
+								<text xml:lang="en" slug="style-resources"><![CDATA[Style resources]]></text>
+								<text xml:lang="it" slug="style-resources"><![CDATA[Fogli di stile]]></text>
+							</name>
+							<query connector="wbol" parameters="/">(
+	$locale := $stwplaceholder("\@\@stwlanguage");
+	$filter(**, function($node) {
+		$node.subtype = "Style" and $node.readonly = false
+	}).{"uuid": uuid, "name": $lookup(name, $locale) ?: uuid}
+)</query>
+							<layout><text xml:lang="en">\s('caption="Editable stylesheets" nodata="No editable Style resources found in this portal"')
+l('Stylesheet')a('/stwc/admin/edit')p('style;@@uuid')t('@@name')\a('title="Edit stylesheet CSS"')</text><text xml:lang="it">\s('caption="Fogli di stile modificabili" nodata="Nessun foglio di stile modificabile trovato nel portale"')l('Foglio di stile')a('/stwc/admin/edit?style=@@uuid')t('@@name')\a('title="Modifica il CSS"')</text></layout>
+							<metadata><text xml:lang="en">{
+	"purpose": "Lists editable Style resources in the current portal and opens the CSS editor for a selected resource.",
+	"domain": "design",
+	"modified": "2026-12-15T16:59:13.821Z"
+}</text></metadata>
+						</content></children>
+				</page><page uuid="pe35gHhXFAhx1cPO8nQKp8E" origin="a5HkpiOOQZesbwiQfOyF7hB">
+					<name>
+						<text xml:lang="en" slug="edit"><![CDATA[Edit stylesheet]]></text>
+						<text xml:lang="it" slug="edit"><![CDATA[Modifica foglio di stile]]></text>
+					</name>
+					<metadata>
+						<text xml:lang="en"><![CDATA[{
+	"purpose": "Edits the CSS layout of one editable Style content in the current portal.",
+	"domain": "design"
+}]]></text>
+					</metadata>
+					<visibility>
+						<role id="developer" visibility="true"/>
+						<role id="leaddeveloper" visibility="true"/>
+						<role id="root" visibility="true"/>
+					</visibility>
+					<children>
+						
+					<content uuid="c1KVW5IOzEd67zhIwTThQ7t" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main" sequence="0">
+							<name>
+								<text xml:lang="en" slug="stylesheet-css"><![CDATA[Stylesheet CSS]]></text>
+								<text xml:lang="it" slug="stylesheet-css"><![CDATA[CSS del foglio di stile]]></text>
+							</name>
+							<query connector="wbol" parameters="/@style"><![CDATA[(
+	$style := $;
+	$style.subtype = "Style" and $not($exists($style.readonly) and $style.readonly) ? $style : []
+)]]></query>
+							<layout>
+								<text xml:lang="en"><![CDATA[\s('caption="Edit stylesheet CSS" header="Changes are saved to this Style content for the current language."')L('Stylesheet')v(';;@@name')\nL('CSS')m(';layout;@@layout')\a('rows="28" spellcheck="false" autocapitalize="off"')\nb('.;stwupdate;wbol;/@style')t('Save CSS')t(' ')a('/stwc/admin/appearance')t('Back to Appearance')]]></text>
+								<text xml:lang="it"><![CDATA[\s('caption="Modifica il CSS" header="Le modifiche vengono salvate in questo contenuto Style per la lingua corrente."')L('Foglio di stile')v(';;@@name')\nL('CSS')m(';layout;@@layout')\a('rows="28" spellcheck="false" autocapitalize="off"')\nb('.;stwupdate;wbol;/@style')t('Salva CSS')t(' ')a('/stwc/admin/appearance')t('Torna ad Aspetto')]]></text>
+							</layout>
+							<metadata>
+								<text xml:lang="en"><![CDATA[{
+	"purpose": "Edits only the localized CSS layout of an editable Style resource through the existing WBOL API.",
+	"domain": "design"
+}]]></text>
+							</metadata>
+						</content></children>
 				</page></children>
 		</area><area uuid="a2fh5wQ6whAJHSwLEXLuMoI" origin="a5HkpiOOQZesbwiQfOyF7hB" mainpage="p4VkNh6Lu04fsSumWdBZdSd">
 			<name>
@@ -740,7 +831,7 @@ ORDER BY
 FROM stw_tickets
 WHERE CONCAT('', id) = '@id']]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> Ticket'')l('Code')h('id;@@id')v('000000;;@@id')\rl('Type')D('type;@@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')\rl('Status')D('status;@@status;2;open;Open;in_progress;In progress;suspended;Suspended;closed;Closed')\rl('Subject')e(';subject;@@subject')\a('required maxlength="200"')\rl('Description')m(';message;@@message')\a('required rows="12"')\rl('URL')a('@@url')v(';;@@url')\rt('<i>Created by ')v(';;@@created_by_name')t(' on ')v(';;@@created_at')t('</i>')h('modified_by;@@stwlogin')h('read_by;@@stwlogin')\rb('p4e8c3RdyF4ZkysLwFrouyA;stwupdate')p('id;@@id')t('Save')t(' ')b('p4VkNh6Lu04fsSumWdBZdSd;stwdelete')t('Delete')]]></text>
+								<text xml:lang="en"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> Ticket'')l('Code')h('id;@@id')v('000000;;@@id')\rl('Type')D('type;@@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')\rl('Status')D('status;@@status;2;open;Open;in_progress;In progress;suspended;Suspended;closed;Closed')\rl('Subject')e(';subject;@@subject')\a('required maxlength="200"')\rl('Description')m(';message;@@message')\a('required rows="12"')\rl('URL')a('@@url')v(';;@@url')\rt('<i>Created by ')v(';;@@created_by_name')t(' on ')v(';;@@created_at')t('</i>')h('modified_by;@@stwlogin')h('read_by;@@stwlogin')\rb('p4e8c3RdyF4ZkysLwFrouyA;stwupdate;stw_tickets;SELECT id, type, status, subject, message, modified_by, read_by FROM stw_tickets')p('id;@@id')t('Save')t(' ')b('p4VkNh6Lu04fsSumWdBZdSd;stwdelete;stw_tickets;SELECT id FROM stw_tickets')t('Delete')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{

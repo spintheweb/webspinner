@@ -21,20 +21,19 @@ import { STWArea } from "../stwElements/stwArea.js";
 import { STWPage } from "../stwElements/stwPage.js";
 import { resolveAPIContent } from "../stwContents/stwAPI.js";
 import { newId } from "./stwIds.js";
-import { debugLog } from "./stwConfig.js";
 import { PlaceholderMap } from "./stwWBPL.js";
 import { WebSocket } from "ws";
 import { registerStudioConnection } from "./stwStudioEvents.js";
-import { releaseSessionBlocks } from "./stwWBOLApi.js";
+import { DEFAULT_SESSION_TIMEOUT_MS, cancelSessionCleanup, scheduleSessionCleanup, touchSession } from "./stwSessionLifecycle.js";
 import { negotiateLanguage } from "./stwLocalization.js";
 
-const SESSION_CLEANUP_GRACE_PERIOD_MS = 3e4;
 const WS_HEARTBEAT_INTERVAL_MS = 3e4;
 
-function handleWebSocket(request, socket, session, stwSessions, heartbeatIntervalMs = WS_HEARTBEAT_INTERVAL_MS) {
+function handleWebSocket(request, socket, session, stwSessions, heartbeatIntervalMs = WS_HEARTBEAT_INTERVAL_MS, timeoutMs = DEFAULT_SESSION_TIMEOUT_MS) {
 	const url = new URL(request.url);
 	const tabId = url.searchParams.get("tab") || newId();
 	const prev = session.sockets.get(tabId);
+	cancelSessionCleanup(session);
 	session.sockets.set(tabId, socket);
 	const unregisterStudioConnection = registerStudioConnection(socket, session);
 
@@ -42,6 +41,7 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 	if (typeof socket.ping === "function" && typeof socket.terminate === "function") {
 		let isAlive = true;
 		socket.on("pong", () => {
+			if (!touchSession(session, stwSessions, timeoutMs)) return;
 			isAlive = true;
 		});
 		heartbeat = setInterval(() => {
@@ -68,6 +68,7 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 
 	socket.on("message", async (message) => {
 		try {
+			if (!touchSession(session, stwSessions, timeoutMs)) return;
 			const data = JSON.parse(message.toString());
 			if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.resource !== "string") {
 				return;
@@ -212,13 +213,7 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 		unregisterStudioConnection();
 		if (session.sockets.get(tabId) === socket) {
 			session.sockets.delete(tabId);
-			setTimeout(() => {
-				if (session.sockets.size === 0 && stwSessions.get(session.sessionId) === session) {
-					releaseSessionBlocks(session);
-					stwSessions.delete(session.sessionId);
-					debugLog(`${(new Date()).toISOString()}: Session timed out and removed: [${session.sessionId}]`);
-				}
-			}, SESSION_CLEANUP_GRACE_PERIOD_MS);
+			if (session.sockets.size === 0) scheduleSessionCleanup(session, stwSessions);
 		}
 	});
 }

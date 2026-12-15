@@ -66,10 +66,11 @@ function changedWebbaselets(portal) {
 		.map(({ kind }) => kind);
 }
 
-function markWebbaseletPersisted(element, locale, changes) {
+function markWebbaseletPersisted(element, locale, changes, reviewInvalidated = false) {
 	const baseline = webbaseletEntry(element)?.elements.get(element.uuid);
 	if (!baseline) return;
 	const current = webbaseletSnapshot(element);
+	if (reviewInvalidated) baseline.verified = current.verified;
 	for (const field of Object.keys(changes)) {
 		if (field === "query") baseline.query = current.query;
 		else {

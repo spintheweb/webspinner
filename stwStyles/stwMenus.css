@@ -28,7 +28,7 @@ dialog[data-stw-modal-menu] .stwMenus nav>menu,
 	margin: 0;
 	padding: var(--padding) 0;
 	cursor: pointer;
-	background-color: var(--bg-faint);
+	background: var(--stw-section-background, Canvas);
 	color: var(--text);
 }
 
@@ -66,7 +66,6 @@ dialog[data-stw-modal-menu] .stwMenus nav>menu,
 .stwMenus menu li>menu {
 	display: none;
 	position: absolute;
-	background-color: var(--bg-faint);
 	padding: var(--padding) 0;
 	z-index: 500;
 	border: thin solid;
