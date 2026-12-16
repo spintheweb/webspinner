@@ -101,6 +101,27 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 			let resourcesToProcess = [];
 			let resolved = STWPortal.instance.resolve(requestSession, data.resource);
 			let element = resolved?.element || null;
+			let studioActivated = false, studioPreviewUrl;
+			if (data.method === "HEAD" && options.activateStudio === true &&
+				url2.origin === url.origin && /^\/stws(?:\/|$)/.test(url2.pathname) &&
+				session.roles.some(role => ["leaddeveloper", "developer", "seo"].includes(role)) &&
+				(element instanceof STWPage || element instanceof STWArea) && resolved.isVisible(requestSession)) {
+				let preview, previewPage;
+				if (typeof options.studioPreviewUrl === "string" && URL.canParse(options.studioPreviewUrl, request.url)) {
+					preview = new URL(options.studioPreviewUrl, request.url);
+					if (preview.origin === url.origin && !/^\/stws(?:\/|$)/.test(preview.pathname))
+						previewPage = STWPortal.instance.resolve(requestSession, preview.pathname);
+				}
+				session.setLanguage(session.placeholders.get("@@stwdefaultlanguage"), true);
+				requestSession.setLanguage(session.placeholders.get("@@stwlanguage"), true);
+				if (previewPage && ["Page", "Area"].includes(previewPage.element?.type)) {
+					preview.pathname = previewPage.pathname(requestSession);
+					studioPreviewUrl = preview.href;
+				}
+				studioActivated = true;
+				resolved = STWPortal.instance.resolve(requestSession, data.resource);
+				element = resolved?.element || null;
+			}
 			if (resolved && element instanceof STWArea) {
 				if (!resolved.isVisible(requestSession)) {
 					socket.send(JSON.stringify({ method: "REDIRECT", url: "/" }));
@@ -128,7 +149,12 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 				socket.send(JSON.stringify({
 					method: "AUTH",
 					canStudio,
-					...(canStudio && element instanceof STWPage ? { pageId: resolved.node.uuid } : {})
+					...(studioActivated ? { studioActivated, ...(studioPreviewUrl ? { studioPreviewUrl } : {}) } : {}),
+					...(element instanceof STWPage ? {
+						pageName: element.localize(requestSession, "name"),
+						portalName: STWPortal.instance.localize(requestSession, "name"),
+						...(canStudio ? { pageId: resolved.node.uuid } : {})
+					} : {})
 				}));
 				resourcesToProcess = element instanceof STWPage ? element.contents(contentSession, true, mountTrail) : [];
 			}

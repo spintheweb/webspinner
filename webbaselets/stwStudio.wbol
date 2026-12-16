@@ -2842,13 +2842,14 @@ function _stwStudioQueryBuilderInit(token) {
 	const heading = article.querySelector(":scope > h1");
 	if (heading) {
 		const closeIcon = heading.querySelector("i.fa-xmark");
+		const expandButton = heading.querySelector(":scope > button.stwDialogExpand");
 		const icon = document.createElement("i");
 		icon.className = "fa-light fa-fw fa-database";
 		icon.setAttribute("aria-hidden", "true");
 		const title = context.connector
 			? `${context.connectorLabel || context.connector} (${context.language})`
 			: "Query (No connector selected)";
-		heading.replaceChildren(icon, " ", title, ...(closeIcon ? [" ", closeIcon] : []));
+		heading.replaceChildren(icon, " ", title, ...(closeIcon ? [" ", closeIcon] : []), ...(expandButton ? [" ", expandButton] : []));
 	}
 
 	editorField.value = context.initialCommand;
@@ -6754,7 +6755,7 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 					</options>
 				<metadata><text xml:lang="en">{
 	"modified": "2026-12-13T11:40:27.102Z"
-}</text></metadata></content><content uuid="c0eBz1gqITmDJFQJBPWWqsk" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion" sequence="0">
+}</text></metadata></content><content uuid="c0eBz1gqITmDJFQJBPWWqsk" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion" sequence="0" verified="false">
 					<name><text xml:lang="en" slug="structure">Structure</text><text xml:lang="it" slug="structure">Structure</text></name>
 					<query connector="wbol" parameters="/session">{
 						"icons": "&lt;span class='stwStudioHeaderIcons'&gt;" &amp;
@@ -6763,10 +6764,10 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 								"&lt;i class='fa-light fa-floppy-disk stwStudioIconBtn' role='button' tabindex='0' title='Save webbase' aria-label='Save webbase' onclick='_stwStudioSaveWebbase(event)' onkeydown='_stwStudioIconKey(event)'&gt;&lt;/i&gt;" : "") &amp;
 							"&lt;/span&gt;"
 					}</query>
-					<layout><text xml:lang="en">\s('header="WEBBASE"')</text><text xml:lang="it">\s('header='WEBBASE &lt;span style="float:right"&gt;(webspinner v@@stwversion)&lt;/span&gt;' ')</text></layout>
+					<layout><text xml:lang="en">\s('header='WEBBASE &lt;span style="float:right"&gt;(webspinner v@@stwversion)&lt;/span&gt;'')</text><text xml:lang="it">\s('header='WEBBASE &lt;span style="float:right"&gt;(webspinner v@@stwversion)&lt;/span&gt;' ')</text></layout>
 					<options><option ref="c4dbQEFRScZngYaMWKoW8em"><text xml:lang="en">@@icons</text></option><option ref="c3yHmo0bcieKXdrs7oi5WU1"><text xml:lang="en"/></option></options>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-13T11:41:19.793Z"
+	"modified": "2026-12-15T18:26:11.782Z"
 }</text></metadata></content><content uuid="c4dbQEFRScZngYaMWKoW8em" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree stwStudioWebbaseTree" sequence="0">
 					<name><text xml:lang="en" slug="webbase">Webbase</text><text xml:lang="it" slug="webbase">Webbase</text></name>
 					<query connector="wbol" parameters="/">(

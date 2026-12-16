@@ -2442,6 +2442,7 @@ test("Studio and preview responses reuse the same top-level content dialog", asy
 	for (const section of ["modal", "modeless"]) {
 		for (const previewFirst of [false, true]) {
 			const dialogs = [];
+			const prepared = [];
 			const topDocument = {
 				addEventListener() {},
 				getElementById: id => dialogs.map(dialog => dialog.article).find(article => article.id === id),
@@ -2482,6 +2483,7 @@ test("Studio and preview responses reuse the same top-level content dialog", asy
 				const context = { window, document, WebSocket: FakeWebSocket, sessionStorage: { getItem: () => "x1" } };
 				runInNewContext(source, context);
 				context._stwSetupContent = async () => {};
+				context._stwPrepareModalExpansion = dialog => prepared.push(dialog);
 				context.stwStartWebsocket();
 				return socket;
 			});
@@ -2495,6 +2497,7 @@ test("Studio and preview responses reuse the same top-level content dialog", asy
 			assert.equal(dialogs.length, 1, `${section}, previewFirst=${previewFirst}`);
 			assert.equal(dialogs[0].open, true);
 			assert.match(dialogs[0].article.html, /Response 1/);
+			assert.equal(prepared.length, section === "modal" ? 2 : 0);
 		}
 	}
 });
@@ -2553,6 +2556,7 @@ test("dialog headings drag within the viewport without intercepting controls", a
 		addEventListener: (type, handler) => { handlers[type] = handler; },
 		getBoundingClientRect: () => ({ left: 100, top: 80, width: 300, height: 200 }),
 		ownerDocument: { defaultView: { innerWidth: 1000, innerHeight: 700 } },
+		classList: { contains: name => name === "stwDialogExpanded" && dialog.expanded },
 		style: {}
 	};
 	heading.parentElement = { localName: "article", parentElement: dialog };
@@ -2587,8 +2591,69 @@ test("dialog headings drag within the viewport without intercepting controls", a
 	assert.ok(!classes.has("stwDragging"));
 	handlers.pointermove(event(0, 0));
 	assert.equal(dialog.style.left, "700px");
+	dialog.expanded = true;
+	heading.captured = undefined;
+	handlers.pointerdown(event(400, 300));
+	assert.equal(heading.captured, undefined, "expanded dialogs do not start dragging");
 	handlers.pointerdown(event(0, 0, { target: { closest: () => null } }));
 	assert.ok(!classes.has("stwDragging"));
+});
+
+test("captioned modal dialogs expand and restore without losing their dragged position", async () => {
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
+	const classes = new Set(), iconClasses = new Set();
+	const classList = set => ({
+		contains: name => set.has(name),
+		toggle(name, force) {
+			const enabled = force ?? !set.has(name);
+			if (enabled) set.add(name); else set.delete(name);
+			return enabled;
+		}
+	});
+	let button, click;
+	const close = {
+		classList: classList(new Set(["fa-xmark"])),
+		insertAdjacentElement(position, element) { assert.equal(position, "afterend"); button = element; }
+	};
+	const heading = { lastElementChild: close };
+	const dialog = {
+		classList: classList(classes),
+		style: { left: "200px", top: "150px" },
+		querySelector: () => heading,
+		ownerDocument: { createElement: () => ({
+			firstElementChild: { classList: classList(iconClasses) },
+			setAttribute(name, value) { this[name] = value; },
+			addEventListener(type, handler) { if (type === "click") click = handler; }
+		}) }
+	};
+	const window = { addEventListener() {} };
+	window.self = window.top = window;
+	const context = {
+		window, document: { addEventListener() {} }, sessionStorage: { getItem: () => "x1" }
+	};
+	runInNewContext(source, context);
+	context._stwPrepareModalExpansion(dialog);
+	assert.equal(button.type, "button");
+	assert.equal(button["aria-label"], "Expand dialog");
+	assert.ok(iconClasses.has("fa-expand"));
+	let stopped = false;
+	click({ stopPropagation() { stopped = true; } });
+	assert.ok(stopped);
+	assert.ok(classes.has("stwDialogExpanded"));
+	assert.equal(button["aria-label"], "Restore dialog");
+	assert.ok(iconClasses.has("fa-compress"));
+	click({ stopPropagation() {} });
+	assert.equal(classes.has("stwDialogExpanded"), false);
+	assert.equal(button["aria-label"], "Expand dialog");
+	assert.deepEqual(dialog.style, { left: "200px", top: "150px" });
+
+	classes.add("stwDialogExpanded");
+	context._stwPrepareModalExpansion(dialog);
+	assert.equal(button["aria-label"], "Restore dialog", "replacement captions reflect the dialog state");
+	heading.lastElementChild = null;
+	button = undefined;
+	context._stwPrepareModalExpansion(dialog);
+	assert.equal(button, undefined, "captions without a close icon are unchanged");
 });
 
 test("studio pages cannot be framed, including when requested by UUID", async () => {
@@ -4195,6 +4260,61 @@ test("WebSocket language negotiation synchronizes the session language placehold
 	}
 });
 
+test("Studio activation resets the session language once and localizes the preview URL", async () => {
+	const portal = STWPortal.instance;
+	const previousLanguages = portal.langs;
+	const previousResolve = portal.resolve;
+	const hadOwnResolve = Object.hasOwn(portal, "resolve");
+	const session = new STWSession("studio-language", {}, portal);
+	const handlers = new Map(), messages = [];
+	const socket = { on: (event, handler) => handlers.set(event, handler), send: message => messages.push(JSON.parse(message)) };
+	const studio = new STWPage({ uuid: "studio-language-page", type: "Page" });
+	studio.contents = () => [];
+	const preview = new STWPage({ uuid: "studio-preview-page", type: "Page" });
+	try {
+		portal.langs = ["en", "it"];
+		portal.resolve = (_session, path) => {
+			if (path === "/stws") return { element: studio, node: studio, isVisible: () => true };
+			if (path === "/articoli") return {
+				element: preview, node: preview, isVisible: () => true,
+				pathname: current => current.placeholders.get("@@stwlanguage") === "en" ? "/articles" : "/articoli"
+			};
+			return null;
+		};
+		session.roles = ["developer"];
+		session.setLanguage("it", true);
+		handleWebSocket(new Request("http://localhost/?tab=studio-language"), socket, session, new Map());
+		const head = options => handlers.get("message")(Buffer.from(JSON.stringify({
+			method: "HEAD", resource: "/stws", options: { langs: ["it"], ...options }
+		})));
+		await head({ activateStudio: true, studioPreviewUrl: "http://localhost/articoli?item=1#detail" });
+		assert.equal(session.placeholders.get("@@stwlanguage"), "en");
+		assert.equal(session.languageExplicit, true);
+		assert.equal(messages[0].studioActivated, true);
+		assert.equal(messages[0].studioPreviewUrl, "http://localhost/articles?item=1#detail");
+
+		session.setLanguage("it", true);
+		await head({});
+		assert.equal(session.placeholders.get("@@stwlanguage"), "it");
+		assert.equal(messages[1].studioActivated, undefined);
+
+		session.roles = ["guest"];
+		await head({ activateStudio: true });
+		assert.equal(session.placeholders.get("@@stwlanguage"), "it");
+		assert.equal(messages[2].studioActivated, undefined);
+		session.roles = ["developer"];
+		await handlers.get("message")(Buffer.from(JSON.stringify({
+			method: "HEAD", resource: "/articoli", options: { activateStudio: true }
+		})));
+		assert.equal(session.placeholders.get("@@stwlanguage"), "it");
+		assert.equal(messages[3].studioActivated, undefined);
+	} finally {
+		portal.langs = previousLanguages;
+		if (hadOwnResolve) portal.resolve = previousResolve;
+		else delete portal.resolve;
+	}
+});
+
 test("WebSocket reports studio access only for development roles", async () => {
 	for (const [roles, expected] of [
 		[["leaddeveloper"], true],
@@ -4225,17 +4345,17 @@ test("WebSocket identifies the resolved preview page for Studio users", async ()
 	const portal = STWPortal.instance;
 	const previousFind = portal.find;
 	const hadOwnFind = Object.hasOwn(portal, "find");
-	const page = new STWPage({ uuid: "preview-page" });
+	const page = new STWPage({ uuid: "preview-page", name: { en: "Preview page" } });
 	const area = new STWArea({ uuid: "preview-area", mainpage: page.uuid });
 	page.isVisible = area.isVisible = () => 1;
 	page.contents = () => [];
 	STWIndex.set(page.uuid, page);
 	portal.find = (_session, path) => path === "/area" ? area : page;
 	try {
-		for (const [roles, resource, expected] of [
-			[["developer"], "/", { method: "AUTH", canStudio: true, pageId: page.uuid }],
-			[["developer"], "/area", { method: "AUTH", canStudio: true, pageId: page.uuid }],
-			[["guest"], "/area", { method: "AUTH", canStudio: false }]
+		for (const [roles, resource, canStudio, hasPageId] of [
+			[["developer"], "/", true, true],
+			[["developer"], "/area", true, true],
+			[["guest"], "/area", false, false]
 		]) {
 			const session = new STWSession(`preview-${roles[0]}-${resource}`, {}, portal);
 			session.roles = roles;
@@ -4248,13 +4368,45 @@ test("WebSocket identifies the resolved preview page for Studio users", async ()
 			await handlers.get("message")(Buffer.from(JSON.stringify({
 				method: "HEAD", resource, options: { lang: "en", langs: ["en"], tz: "UTC" }
 			})));
-			assert.deepEqual(messages, [expected]);
+			assert.deepEqual(messages, [{
+				method: "AUTH",
+				canStudio,
+				pageName: "Preview page",
+				portalName: portal.localize(session, "name"),
+				...(hasPageId ? { pageId: page.uuid } : {})
+			}]);
 		}
 	} finally {
 		STWIndex.delete(page.uuid);
 		if (hadOwnFind) portal.find = previousFind;
 		else delete portal.find;
 	}
+});
+
+test("shared client sets the document title from the loaded page and portal names", async () => {
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
+	let socket;
+	const window = {
+		addEventListener() {},
+		location: { protocol: "http:", host: "localhost", origin: "http://localhost", pathname: "/page", href: "http://localhost/page", search: "" }
+	};
+	window.self = window.top = window;
+	class FakeWebSocket {
+		static OPEN = 1;
+		static CONNECTING = 0;
+		constructor() { socket = this; }
+	}
+	const document = { title: "Initial title", location: window.location, addEventListener() {}, querySelectorAll: () => [] };
+	const context = {
+		window, document, WebSocket: FakeWebSocket, URL,
+		sessionStorage: { getItem: () => "x1" }
+	};
+	runInNewContext(source, context);
+	context.stwStartWebsocket();
+	await socket.onmessage({ data: JSON.stringify({
+		method: "AUTH", canStudio: false, pageName: "About", portalName: "Spin the Web"
+	}) });
+	assert.equal(document.title, "About | Spin the Web");
 });
 
 test("WebSocket page renders preserve query placeholders across concurrent session resets", async () => {
@@ -7912,6 +8064,59 @@ test("content resource loads skip replaced scripts and continue after failures",
 	resources[1].listeners.error();
 	await Promise.all([rejection, next]);
 	assert.deepEqual(calls, ["stylesheet", "replacement", "after-failure"]);
+});
+
+test("shared client requests Studio activation only on entry", async () => {
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
+	const storage = new Map([["stwStudioReturnUrl", "http://localhost/articoli?item=1"]]);
+	const listeners = new Map(), messages = [];
+	let socket, smallScreen = false;
+	const window = {
+		addEventListener: (name, listener) => listeners.set(name, listener),
+		matchMedia: () => ({ matches: smallScreen }),
+		location: { protocol: "http:", host: "localhost", origin: "http://localhost", pathname: "/stws", href: "http://localhost/stws", search: "" }
+	};
+	window.self = window.top = window;
+	class FakeWebSocket {
+		static OPEN = 1;
+		static CONNECTING = 0;
+		constructor() { socket = this; }
+		send(message) { messages.push(JSON.parse(message)); }
+	}
+	const context = {
+		window, document: { location: window.location, addEventListener() {}, querySelectorAll: () => [] },
+		WebSocket: FakeWebSocket, navigator: { language: "it", languages: ["it"] }, URL,
+		sessionStorage: {
+			getItem: key => storage.get(key) ?? null,
+			setItem: (key, value) => storage.set(key, value),
+			removeItem: key => storage.delete(key)
+		},
+		crypto
+	};
+	runInNewContext(source, context);
+	context._stwLoadStyle = context._stwLoadScript = async () => {};
+	listeners.get("load")();
+	socket.onopen();
+	assert.equal(messages[0].options.activateStudio, true);
+	assert.equal(messages[0].options.studioPreviewUrl, "http://localhost/articoli?item=1");
+	await socket.onmessage({ data: JSON.stringify({
+		method: "AUTH", canStudio: true, studioActivated: true,
+		studioPreviewUrl: "http://localhost/articles?item=1"
+	}) });
+	assert.equal(storage.get("stwStudioReturnUrl"), "http://localhost/articles?item=1");
+	assert.equal(storage.get("stwStudioActive"), "true");
+	context.stwStartWebsocket();
+	socket.onopen();
+	assert.equal(messages[1].options.activateStudio, undefined);
+
+	window.location.pathname = "/articles";
+	listeners.get("pageshow")();
+	assert.equal(storage.has("stwStudioActive"), false);
+	window.location.pathname = "/stws";
+	smallScreen = true;
+	context.stwStartWebsocket();
+	socket.onopen();
+	assert.equal(messages[2].options.activateStudio, undefined);
 });
 
 test("shared client waits for Studio resources before dispatching Studio events", async () => {

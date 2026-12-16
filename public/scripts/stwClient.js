@@ -15,6 +15,7 @@ let stwWS;
 let stwCanStudio = false;
 const stwIsEmbedded = window.self !== window.top;
 const stwStudioReturnUrlKey = "stwStudioReturnUrl";
+const stwStudioActiveKey = "stwStudioActive";
 const stwPendingStudioBlocks = new Map();
 const stwPendingStudioDeletions = new Set();
 let stwPendingStudioTreeChange = false;
@@ -109,6 +110,7 @@ function _disableStudio() {
 	stwPendingStudioDeletions.clear();
 	stwPendingStudioTreeChange = false;
 	sessionStorage.removeItem(stwStudioReturnUrlKey);
+	sessionStorage.removeItem(stwStudioActiveKey);
 	if (wasEnabled) {
 		window.location.assign(destination);
 	}
@@ -322,7 +324,12 @@ document.addEventListener("submit", async (event) => {
 });
 
 window.addEventListener("load", () => {
+	if (!stwIsEmbedded && !_isStudioPage()) sessionStorage.removeItem(stwStudioActiveKey);
 	stwStartWebsocket();
+});
+
+window.addEventListener("pageshow", () => {
+	if (!stwIsEmbedded && !_isStudioPage()) sessionStorage.removeItem(stwStudioActiveKey);
 });
 
 function _stwBackgroundAlpha(color) {
@@ -482,7 +489,7 @@ function _stwMakeDialogDraggable(dialog) {
 			drag.heading.classList.remove("stwDragging");
 			drag = undefined;
 		}
-		if (event.button !== 0 || drag) return;
+		if (event.button !== 0 || drag || dialog.classList?.contains("stwDialogExpanded")) return;
 		const heading = event.target.closest("h1");
 		if (!heading || heading.parentElement?.localName !== "article" || heading.parentElement.parentElement !== dialog) return;
 		const control = event.target.closest("button, a, input, select, textarea, [onclick], [role=button]");
@@ -513,6 +520,31 @@ function _stwMakeDialogDraggable(dialog) {
 	dialog.addEventListener("pointerup", finish);
 	dialog.addEventListener("pointercancel", finish);
 	dialog.addEventListener("lostpointercapture", finish);
+}
+
+function _stwPrepareModalExpansion(dialog) {
+	const heading = dialog.querySelector?.(":scope > article > h1");
+	const close = heading?.lastElementChild;
+	if (!close?.classList.contains("fa-xmark")) return;
+	const button = dialog.ownerDocument.createElement("button");
+	button.type = "button";
+	button.className = "stwDialogExpand";
+	button.innerHTML = '<i class="fa-light" aria-hidden="true"></i>';
+	const icon = button.firstElementChild;
+	const update = () => {
+		const expanded = dialog.classList.contains("stwDialogExpanded");
+		icon.classList.toggle("fa-expand", !expanded);
+		icon.classList.toggle("fa-compress", expanded);
+		button.title = expanded ? "Restore dialog" : "Expand dialog";
+		button.setAttribute("aria-label", button.title);
+	};
+	button.addEventListener("click", event => {
+		event.stopPropagation();
+		dialog.classList.toggle("stwDialogExpanded");
+		update();
+	});
+	update();
+	close.insertAdjacentElement("afterend", button);
 }
 
 function _newId(uuid, type = "x") {
@@ -550,6 +582,8 @@ function stwStartWebsocket() {
 	stwWS = new WebSocket(wsUrl);
 
 	stwWS.onopen = () => {
+		const activateStudio = !stwIsEmbedded && _isStudioPage() &&
+			!sessionStorage.getItem(stwStudioActiveKey) && !window.matchMedia("(max-width: 1024px)").matches;
 		stwWS.send(JSON.stringify({
 			method: "HEAD",
 			resource: document.location.pathname,
@@ -558,6 +592,7 @@ function stwStartWebsocket() {
 				langs: navigator.languages,
 				tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
 				placeholder: "",
+				...(activateStudio ? { activateStudio: true, studioPreviewUrl: _stwStudioReturnUrl() } : {}),
 			},
 			search: window.location.search
 		}));
@@ -579,8 +614,14 @@ function stwStartWebsocket() {
 		}
 
 		if (data.method === "AUTH") {
+			if (typeof data.pageName === "string" && typeof data.portalName === "string")
+				document.title = `${data.pageName} | ${data.portalName}`;
 			stwCanStudio = data.canStudio === true;
 			window.stwCurrentPageId = typeof data.pageId === "string" ? data.pageId : "";
+			if (data.studioActivated && !stwIsEmbedded && _isStudioPage()) {
+				if (typeof data.studioPreviewUrl === "string") sessionStorage.setItem(stwStudioReturnUrlKey, data.studioPreviewUrl);
+				sessionStorage.setItem(stwStudioActiveKey, "true");
+			}
 			if (!stwCanStudio) {
 				stwPendingStudioBlocks.clear();
 				stwPendingStudioDeletions.clear();
@@ -696,8 +737,10 @@ function stwStartWebsocket() {
 				? (existing?.closest?.("dialog") ? existing : null)
 				: existing;
 			if (element) {
+				const dialog = dialogSection ? element.closest("dialog") : null;
 				element.insertAdjacentHTML("afterend", data.body);
 				element.remove();
+				if (dialog && data.section === "modal") _stwPrepareModalExpansion(dialog);
 			} else if (data.section === "modal" || data.section === "modeless") {
 				if (window.self !== window.top && data.pathname?.startsWith("/stws/")) return;
 
@@ -709,6 +752,7 @@ function stwStartWebsocket() {
 					dialog?.showModal();
 				else
 					dialog?.show();
+				if (dialog && data.section === "modal") _stwPrepareModalExpansion(dialog);
 				if (dialog && data.section === "modal" && data.modalMenu === true)
 					dialog.focus();
 				if (dialog && data.section === "modal" && data.menuPosition !== undefined)

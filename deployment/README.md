@@ -234,7 +234,7 @@ The installer:
 - Installs and activates Node.js 26 (`C:\Program Files\nodejs\node.exe`) on Machine `PATH`
 - Keeps `msnodesqlv8` installed so SQL Server Windows Integrated Authentication (`windowsAuth: true`) is available
 - Can optionally compile and register a restricted `NODE_LAUNCHER` executable (`webspinner-node-launcher.exe`) using Node's `--permission` model
-- Can optionally install and configure Microsoft SQL Server (Express or Developer, SQL or Windows Integrated Auth), IIS (with WebSockets, URL Rewrite 2.1, ARR 3.0, and optional `win-acme` automatic Let's Encrypt HTTPS) as the default reverse proxy, and the local AI Assistant (Ollama with `OLLAMA_NO_CLOUD=1` + `spintheweb/assistant`)
+- Can optionally install and configure Microsoft SQL Server (Express or Developer, SQL or Windows Integrated Auth), IIS (with WebSockets, URL Rewrite 2.1, ARR 3.0, and optional `win-acme` automatic Let's Encrypt HTTPS) as the default reverse proxy, and the AI Assistant using either Gemini or local Ollama (`OLLAMA_NO_CLOUD=1`). Gemini's API key is optional during setup and can be added later by root in Studio's AI Assistant settings; without it, the installer skips the separate Assistant Windows service.
 - Runs `Webspinner` (and optionally `WebspinnerAssistant`) as Windows Services via WinSW
 - Supports in-place upgrades (`.\server.ps1`) that preserve `.env`, `.data`, `.cert`, and `assistant\.env`, refresh `/assistant` when present, and offer to add `NODE_LAUNCHER`, MSSQL, or the AI Assistant if not yet configured.
 

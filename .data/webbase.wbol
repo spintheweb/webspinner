@@ -105,7 +105,7 @@ b(';stwsearch')b(';stwreset')</text></layout>
 			
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-13T08:02:06.906Z"
-}</text></metadata></page><page uuid="p6J0NxukuNOpxjfvLNmV7XN" origin="w4xSP56cYx8n53DB5oxNXXH"><name><text xml:lang="it" slug="customer">Customer</text><text xml:lang="en" slug="customer">Customer</text></name><children><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1">
+}</text></metadata></page><page uuid="p6J0NxukuNOpxjfvLNmV7XN" origin="w4xSP56cYx8n53DB5oxNXXH"><name><text xml:lang="it" slug="customer">Customer</text><text xml:lang="en" slug="customer">Customer</text></name><children><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1" verified="false">
 					<name><text xml:lang="en" slug="customer">Customer</text><text xml:lang="it" slug="customer">Customer</text></name>
 					<query connector="mysqlsample">SELECT 
     customerNumber,
@@ -124,19 +124,19 @@ l('Contact last name')\tf\n
 l('Contact name')\tf\n
 l\tf</text><text xml:lang="it">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' key="customerNumber" ')
 h
-l\te\n
-l\tf\n
-l\tf\n
-l\tf\n
-l('Foo')\te(';foo')\a('placeholder="foo" ')\n
-l\tf\n
+le
+le\a('disabled')
+le\a('disabled')
+le\a('disabled')
+l('Foo')e(';foo')\a('placeholder="foo" ')
+le\a('disabled')\n
 
 b(';stwupdate;mysqlsample;select customerNumber, customerName from customers')p('customernumber;@@customernumber')</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-15T02:58:36.180Z"
+	"modified": "2026-12-16T02:17:22.601Z"
 }</text></metadata></content><content uuid="c5ry3LEg6vXXTlJOzaAdsCM" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="2"><name><text xml:lang="it" slug="orders">Orders</text><text xml:lang="en" slug="orders">Orders</text></name><query connector="mysqlsample">SELECT
     orderNumber,
     orderDate,
@@ -771,7 +771,9 @@ l('Size;size')f</text></layout></content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i"
 						<role id="guest" visibility="true"/>
 						<role id="developer" visibility="true"/>
 					</visibility>
-				</content><content uuid="c4ixIiRryZsIaDe03jTQ2eJ" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="leftPanel" sequence="11"><name><text xml:lang="en" slug="menu">Menu</text></name><layout><text xml:lang="en">\s('caption="Menu" mode="vertical"')</text></layout><options><option ref="a0BjSdqsQcOeixEnhQoYFXI"><text xml:lang="en">Registry</text></option><option ref="a47tXeNOmP2wM11l88YdWco"><text xml:lang="en">Quality</text></option><option ref="p6tx8Vo7CQBgQzzkfzmwAXb"><text xml:lang="en">Contents</text></option></options></content></children>
+				</content><content uuid="c4ixIiRryZsIaDe03jTQ2eJ" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="leftPanel" sequence="11" verified="false"><name><text xml:lang="en" slug="menu">Menu</text></name><layout><text xml:lang="en">\s('mode="vertical"')</text></layout><options><option ref="a0BjSdqsQcOeixEnhQoYFXI"><text xml:lang="en">Registry</text></option><option ref="a47tXeNOmP2wM11l88YdWco"><text xml:lang="en">Quality</text></option><option ref="p6tx8Vo7CQBgQzzkfzmwAXb"><text xml:lang="en">Contents</text></option></options><metadata><text xml:lang="en">{
+	"modified": "2026-12-16T02:11:42.686Z"
+}</text></metadata></content></children>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-13T06:20:01.391Z"
 }</text></metadata></page><page uuid="p1A2qniQRLBnJMB0nkXiuse" origin="w4xSP56cYx8n53DB5oxNXXH">
@@ -881,5 +883,5 @@ l('Title;3')f</text></layout>
 				</content></children>
 		</page></children>
 <metadata><text xml:lang="en">{
-	"modified": "2026-12-13T17:35:38.352Z"
+	"modified": "2026-12-16T02:10:09.172Z"
 }</text></metadata><connectors><connector id="stw_tickets" queryLanguage="sql" connection-string="data"/></connectors></webbase>

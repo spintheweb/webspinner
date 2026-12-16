@@ -7,7 +7,7 @@
 .EXAMPLE
     .\deployment\build-windows.ps1
 .EXAMPLE
-    .\deployment\build-windows.ps1 -Version v0.5.4 -NonInteractive
+    .\deployment\build-windows.ps1 -Version v1.0.0 -NonInteractive
 #>
 [CmdletBinding()]
 param(
@@ -364,6 +364,24 @@ function Prompt-AiModel {
     }
 }
 
+function Prompt-AiConfiguration {
+    Write-Host "Select AI Assistant provider:"
+    Write-Host "  1) Gemini API (cloud; API key can be set by root later)"
+    Write-Host "  2) Ollama (local) [default]"
+    $Choice = Read-Host "Choice [2]"
+    if (-not $Choice) { $Choice = "2" }
+    switch ($Choice) {
+        "1" {
+            $ApiKey = Read-PlainPassword "Gemini API key (leave blank to configure later)"
+            return @{ Provider = "gemini"; Model = "gemini-4-hydrogen"; ApiKey = $ApiKey }
+        }
+        "2" {
+            return @{ Provider = "ollama"; Model = (Prompt-AiModel); ApiKey = "" }
+        }
+        default { throw "Invalid AI Assistant provider choice: $Choice" }
+    }
+}
+
 function Fetch-AssistantFiles {
     Write-Host "Fetching Spin the Web AI Assistant from GitHub..."
     $AssistantDir = Join-Path $InstallDir "assistant"
@@ -437,9 +455,27 @@ function Install-AiAssistant([string]$Model, [int]$AssistantPort) {
     $Token = New-RandomHex 32
     $AssistantEnv = Join-Path $InstallDir "assistant\.env"
     Set-EnvVar $AssistantEnv "STW_ASSISTANT_TOKEN" $Token
+    Set-EnvVar $AssistantEnv "STW_ASSISTANT_PROVIDER" "ollama"
     Set-EnvVar $AssistantEnv "STW_ASSISTANT_MODEL" $Model
     Set-EnvVar $AssistantEnv "STW_ASSISTANT_PORT" "$AssistantPort"
     Write-Host "AI Assistant installed in $(Join-Path $InstallDir 'assistant') (model: $Model)"
+    return $Token
+}
+
+function Install-GeminiAssistant([string]$Model, [string]$ApiKey, [int]$AssistantPort) {
+    Fetch-AssistantFiles
+
+    $Token = New-RandomHex 32
+    $AssistantEnv = Join-Path $InstallDir "assistant\.env"
+    Set-EnvVar $AssistantEnv "STW_ASSISTANT_TOKEN" $Token
+    Set-EnvVar $AssistantEnv "STW_ASSISTANT_PROVIDER" "gemini"
+    if (-not [string]::IsNullOrWhiteSpace($ApiKey)) {
+        Set-EnvVar $AssistantEnv "GEMINI_API_KEY" $ApiKey
+    }
+    Set-EnvVar $AssistantEnv "STW_ASSISTANT_MODEL" $Model
+    Set-EnvVar $AssistantEnv "STW_ASSISTANT_PORT" "$AssistantPort"
+    $KeyStatus = if ([string]::IsNullOrWhiteSpace($ApiKey)) { "API key pending root configuration" } else { "Gemini: $Model" }
+    Write-Host "AI Assistant installed in $(Join-Path $InstallDir 'assistant') ($KeyStatus)"
     return $Token
 }
 
@@ -811,6 +847,7 @@ $UpgradeMode = $false
 $RestartWebspinner = $false
 $RestartAssistant = $false
 $UpdateAssistant = $false
+$AssistantServiceExists = $false
 
 $IncompleteMarker = Join-Path $InstallDir ".install-incomplete"
 if (Test-Path $IncompleteMarker) {
@@ -843,6 +880,7 @@ if ((Test-Path $InstallDir) -and (Test-Path (Join-Path $InstallDir "stwSpinner.j
         $RestartWebspinner = $true
     }
     $AstSvc = Get-Service -Name "WebspinnerAssistant" -ErrorAction SilentlyContinue
+    $AssistantServiceExists = $null -ne $AstSvc
     if ($AstSvc -and $AstSvc.Status -eq "Running") {
         Stop-Service -Name "WebspinnerAssistant" -Force
         $RestartAssistant = $true
@@ -862,7 +900,9 @@ $NodeLauncherPath = ""
 $InstallMssql = $false
 $MssqlInfo = $null
 $InstallAiAssistant = $false
+$AiProvider = "ollama"
 $AiModel = "gemma3:12b"
+$GeminiApiKey = ""
 $AssistantPort = 11435
 $AssistantToken = ""
 
@@ -897,10 +937,13 @@ if ($UpgradeMode) {
         $UpdateAssistant = $true
     } else {
         Write-Host ""
-        $Ans = Read-Host "Install Spin the Web AI Assistant (Ollama)? (y/n) [n]"
+        $Ans = Read-Host "Install Spin the Web AI Assistant? (y/n) [n]"
         if ($Ans -match "^[Yy]$") {
             $InstallAiAssistant = $true
-            $AiModel = Prompt-AiModel
+            $AiConfig = Prompt-AiConfiguration
+            $AiProvider = $AiConfig.Provider
+            $AiModel = $AiConfig.Model
+            $GeminiApiKey = $AiConfig.ApiKey
         }
     }
 } else {
@@ -956,10 +999,13 @@ if ($UpgradeMode) {
     }
 
     Write-Host ""
-    $Ans = Read-Host "Install Spin the Web AI Assistant (Ollama)? (y/n) [n]"
+    $Ans = Read-Host "Install Spin the Web AI Assistant? (y/n) [n]"
     if ($Ans -match "^[Yy]$") {
         $InstallAiAssistant = $true
-        $AiModel = Prompt-AiModel
+        $AiConfig = Prompt-AiConfiguration
+        $AiProvider = $AiConfig.Provider
+        $AiModel = $AiConfig.Model
+        $GeminiApiKey = $AiConfig.ApiKey
     }
 }
 
@@ -1051,7 +1097,11 @@ if (-not $UpgradeMode) {
     }
     $AllowAi = "false"
     if ($InstallAiAssistant) {
-        $AssistantToken = Install-AiAssistant -Model $AiModel -AssistantPort $AssistantPort
+        if ($AiProvider -eq "gemini") {
+            $AssistantToken = Install-GeminiAssistant -Model $AiModel -ApiKey $GeminiApiKey -AssistantPort $AssistantPort
+        } else {
+            $AssistantToken = Install-AiAssistant -Model $AiModel -AssistantPort $AssistantPort
+        }
         $AllowAi = "true"
     }
 
@@ -1079,8 +1129,16 @@ ALLOW_ROOT=false
 ALLOW_AI=$AllowAi
 STW_ASSISTANT_TOKEN=$AssistantToken
 STW_ASSISTANT_PORT=$AssistantPort
+STW_ASSISTANT_PROVIDER=$AiProvider
+STW_ASSISTANT_MODEL=$AiModel
 "@
     [System.IO.File]::WriteAllText($EnvFile, $EnvContent, (New-Object System.Text.UTF8Encoding($false)))
+    if ($InstallAiAssistant) {
+        Set-EnvVar $EnvFile "STW_ASSISTANT_SCRIPT" (Join-Path $InstallDir "assistant\server.js")
+    }
+    if (-not [string]::IsNullOrWhiteSpace($GeminiApiKey)) {
+        Set-EnvVar $EnvFile "GEMINI_API_KEY" $GeminiApiKey
+    }
     Protect-SecretFile $EnvFile
 
     if ($InstallMssql) {
@@ -1120,11 +1178,27 @@ STW_ASSISTANT_PORT=$AssistantPort
         Fetch-AssistantFiles
         Protect-SecretFile (Join-Path $InstallDir "assistant\.env")
     } elseif ($InstallAiAssistant) {
-        $AssistantToken = Install-AiAssistant -Model $AiModel -AssistantPort $AssistantPort
+        if ($AiProvider -eq "gemini") {
+            $AssistantToken = Install-GeminiAssistant -Model $AiModel -ApiKey $GeminiApiKey -AssistantPort $AssistantPort
+        } else {
+            $AssistantToken = Install-AiAssistant -Model $AiModel -AssistantPort $AssistantPort
+        }
         Set-EnvVar $EnvFile "ALLOW_AI" "true"
         Set-EnvVar $EnvFile "STW_ASSISTANT_TOKEN" $AssistantToken
         Set-EnvVar $EnvFile "STW_ASSISTANT_PORT" "$AssistantPort"
+        Set-EnvVar $EnvFile "STW_ASSISTANT_PROVIDER" $AiProvider
+        Set-EnvVar $EnvFile "STW_ASSISTANT_MODEL" $AiModel
+        Set-EnvVar $EnvFile "STW_ASSISTANT_SCRIPT" (Join-Path $InstallDir "assistant\server.js")
+        if (-not [string]::IsNullOrWhiteSpace($GeminiApiKey)) {
+            Set-EnvVar $EnvFile "GEMINI_API_KEY" $GeminiApiKey
+        }
     }
+}
+
+$InstallAssistantService = ($UpdateAssistant -and $AssistantServiceExists) -or
+    ($InstallAiAssistant -and ($AiProvider -ne "gemini" -or -not [string]::IsNullOrWhiteSpace($GeminiApiKey)))
+if ($InstallAiAssistant -and $AiProvider -eq "gemini" -and [string]::IsNullOrWhiteSpace($GeminiApiKey)) {
+    Write-Host "Gemini API key not supplied. Root can configure it in Studio's AI Assistant settings, then start the Assistant there."
 }
 
 # Install/refresh Windows Services
@@ -1139,14 +1213,14 @@ Install-WinSwService `
     -EnvVars @{ PATH = "$NodeDir;$env:SystemRoot\System32;$env:SystemRoot" } `
     -StartNow:$WebspinnerStart
 
-if ($InstallAiAssistant -or $UpdateAssistant) {
+if ($InstallAssistantService) {
     $AssistantEnvMap = Read-DotEnvHashtable (Join-Path $InstallDir "assistant\.env")
     $AssistantEnvMap["PATH"] = "$NodeDir;$env:SystemRoot\System32;$env:SystemRoot"
     $AssistantStart = $InstallAiAssistant -or $RestartAssistant
     Install-WinSwService `
         -ServiceId "WebspinnerAssistant" `
         -DisplayName "Spin the Web Studio AI Assistant" `
-        -Description "Local Ollama-backed AI assistant for Spin the Web Studio" `
+        -Description "AI assistant for Spin the Web Studio" `
         -Executable $NodeBin `
         -Arguments "server.js" `
         -WorkingDirectory (Join-Path $InstallDir "assistant") `
@@ -1159,7 +1233,8 @@ if ($UpgradeMode) {
     Write-Host "Upgrade complete!" -ForegroundColor Green
     if ($EnableNodeConnector) { Write-Host "Node connector launcher: $NodeLauncherPath" }
     if ($InstallMssql) { Write-Host "Microsoft SQL Server registered as 'mssql' connector" }
-    if ($InstallAiAssistant) { Write-Host "AI Assistant service: WebspinnerAssistant (model: $AiModel)" }
+    if ($InstallAiAssistant -and $InstallAssistantService) { Write-Host "AI Assistant service: WebspinnerAssistant (${AiProvider}: $AiModel)" }
+    elseif ($InstallAiAssistant) { Write-Host "AI Assistant installed; configure its Gemini API key from Studio's AI Assistant settings." }
     if ($UpdateAssistant) { Write-Host "AI Assistant updated in $(Join-Path $InstallDir 'assistant')" }
 } else {
     Remove-Item $IncompleteMarker -Force -ErrorAction SilentlyContinue
@@ -1172,7 +1247,8 @@ if ($UpgradeMode) {
         Write-Host "Webspinner listening on: http://localhost:$WebspinnerPort"
     }
     if ($EnableNodeConnector) { Write-Host "Node connector launcher: $NodeLauncherPath" }
-    if ($InstallAiAssistant) { Write-Host "AI Assistant service: WebspinnerAssistant (model: $AiModel)" }
+    if ($InstallAiAssistant -and $InstallAssistantService) { Write-Host "AI Assistant service: WebspinnerAssistant (${AiProvider}: $AiModel)" }
+    elseif ($InstallAiAssistant) { Write-Host "AI Assistant installed; configure its Gemini API key from Studio's AI Assistant settings." }
 }
 
 exit 0
