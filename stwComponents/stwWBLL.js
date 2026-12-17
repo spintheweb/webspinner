@@ -415,7 +415,7 @@ class RootSymbol {
 		this.tagName = tagName;
 		if (attrs)
 			for (const [key, value] of parseHtmlAttrs(attrs))
-				mergeAttr(this.attrs, key, value);
+				this.attrs.set(key, value);
 	}
 
 	toString() {
@@ -464,7 +464,7 @@ class BaseSymbol extends RootSymbol {
 		if (!this.tagName)
 			this.tagName = "span";
 		for (const [key, value] of parseHtmlAttrs(attrs))
-			mergeAttr(this.attrs, key, value);
+			this.attrs.set(key, value);
 		if (this instanceof FormSymbol && this.attrs.get("type") === "file") {
 			const upload = runtime.Uploads?.find((entry) => entry.name === this.attrs.get("name"));
 			if (upload) upload.multiple = this.attrs.has("multiple");
@@ -1517,11 +1517,28 @@ function z(args, index, runtime) {
 	const symbol = new TextSymbol(args, void 0, runtime);
 	return symbol;
 }
+function evaluateMembershipSetting(value, session) {
+	if (typeof value !== "string") return value;
+	const match = /^stw(isnotmember|ismember);(.*)$/i.exec(value.trim());
+	if (!match) return value;
+	const kind = match[1].toLowerCase();
+	const sessionRoles = new Set((session?.roles || []).map((r) => String(r).trim().toLowerCase()).filter(Boolean));
+	const targets = match[2].split(",").map((r) => r.trim().toLowerCase()).filter(Boolean);
+	if (kind === "ismember") {
+		return (sessionRoles.has("root") || targets.some((role) => sessionRoles.has(role))) ? "true" : "false";
+	}
+	return targets.some((role) => sessionRoles.has(role)) ? "false" : "true";
+}
 function $s(attrs, index, runtime) {
 	runtime.Index = index;
 	attrs = WBPL(attrs, runtime.Placeholders);
 	runtime.Settings.set("rows", 25);
 	readSettings(attrs, runtime.Settings);
+	for (const [key, value] of runtime.Settings.entries()) {
+		if (typeof value === "string") {
+			runtime.Settings.set(key, evaluateMembershipSetting(value, runtime.Session));
+		}
+	}
 }
 function readSettings(attrs, settings = new Map()) {
 	for (const [, key, dq, sq, bare] of attrs.matchAll(/(?:^|\s+)([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g))
@@ -1575,8 +1592,10 @@ function $n(attrs, index, runtime) {
 	}
 	closeAllBlocks(runtime, true);
 	const symbol = new RootSymbol('class="stwLine" style="display:flex;flex-basis:100%;"', "div", runtime);
-	for (const [key, value] of parseHtmlAttrs(attrs))
-		mergeAttr(symbol.attrs, key, value);
+	for (const [key, value] of parseHtmlAttrs(attrs)) {
+		if (key.toLowerCase() === "style") mergeAttr(symbol.attrs, key, value);
+		else symbol.attrs.set(key, value);
+	}
 	runtime.Wrappers.push("div");
 	return symbol;
 }

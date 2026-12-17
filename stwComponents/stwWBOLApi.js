@@ -2257,6 +2257,13 @@ function validateConnector(value, { explicitPassword = false } = {}) {
 		throw new AdminApiError(400, "node connector requires an absolute launcher path in connection");
 	}
 	const result = { id, name, language, connection: parsed.connection };
+	if (value.description !== void 0) {
+		const description = requireString(value.description, "description").trim();
+		if (description.length > 500) {
+			throw new AdminApiError(400, "description must be 500 characters or fewer");
+		}
+		if (description) result.description = description;
+	}
 	const oauth = validateConnectorOAuth(value, parsed.type, parsed.host);
 	if (oauth) result.oauth = oauth;
 	const etagField = value.etagField === void 0 ? "" : requireString(value.etagField, "etagField").trim();
@@ -2379,7 +2386,7 @@ function validateConnectorOAuth(value, connectorType, connectorHost) {
 }
 function validateConnectorFields(value) {
 	const allowed = new Set([
-		"id", "name", "language", "connection", "password", "passwordEnv", "oauth",
+		"id", "name", "description", "language", "connection", "password", "passwordEnv", "oauth",
 		"oauthTokenUrl", "oauthClientId", "oauthClientSecretEnv", "oauthClientAuthMethod",
 		"oauthScope", "oauthResource", "oauthCsrfTokenUrl", "etagField"
 	]);

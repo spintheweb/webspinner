@@ -540,29 +540,22 @@ function _stwMakeDialogDraggable(dialog) {
 	dialog.addEventListener("lostpointercapture", finish);
 }
 
-function _stwPrepareModalExpansion(dialog) {
-	const heading = dialog.querySelector?.(":scope > article > h1");
-	const close = heading?.lastElementChild;
-	if (!close?.classList.contains("fa-xmark")) return;
-	const button = dialog.ownerDocument.createElement("button");
-	button.type = "button";
-	button.className = "stwDialogExpand";
-	button.innerHTML = '<i class="fa-light" aria-hidden="true"></i>';
-	const icon = button.firstElementChild;
-	const update = () => {
-		const expanded = dialog.classList.contains("stwDialogExpanded");
-		icon.classList.toggle("fa-expand", !expanded);
-		icon.classList.toggle("fa-compress", expanded);
-		button.title = expanded ? "Restore dialog" : "Expand dialog";
-		button.setAttribute("aria-label", button.title);
-	};
-	button.addEventListener("click", event => {
-		event.stopPropagation();
-		dialog.classList.toggle("stwDialogExpanded");
-		update();
-	});
-	update();
-	close.insertAdjacentElement("afterend", button);
+function _stwSyncDialogExpandState(dialog) {
+	const icon = dialog?.querySelector?.(":scope > article > h1 > .stwDialogExpand");
+	if (!icon) return;
+	const expanded = dialog.classList.contains("stwDialogExpanded");
+	icon.classList.toggle("fa-expand", !expanded);
+	icon.classList.toggle("fa-compress", expanded);
+	icon.title = expanded ? "Restore dialog" : "Expand dialog";
+	icon.setAttribute("aria-label", icon.title);
+}
+
+function stwToggleDialogExpand(event) {
+	event?.stopPropagation?.();
+	const dialog = event?.currentTarget?.closest?.("dialog");
+	if (!dialog) return;
+	dialog.classList.toggle("stwDialogExpanded");
+	_stwSyncDialogExpandState(dialog);
 }
 
 function _newId(uuid, type = "x") {
@@ -758,7 +751,7 @@ function stwStartWebsocket() {
 				const dialog = dialogSection ? element.closest("dialog") : null;
 				element.insertAdjacentHTML("afterend", data.body);
 				element.remove();
-				if (dialog && data.section === "modal") _stwPrepareModalExpansion(dialog);
+				if (dialog && data.section === "modal") _stwSyncDialogExpandState(dialog);
 			} else if (data.section === "modal" || data.section === "modeless") {
 				if (window.self !== window.top && data.pathname?.startsWith("/stws/")) return;
 
@@ -770,7 +763,6 @@ function stwStartWebsocket() {
 					dialog?.showModal();
 				else
 					dialog?.show();
-				if (dialog && data.section === "modal") _stwPrepareModalExpansion(dialog);
 				if (dialog && data.section === "modal" && data.modalMenu === true)
 					dialog.focus();
 				if (dialog && data.section === "modal" && data.menuPosition !== undefined)

@@ -404,6 +404,55 @@ function Fetch-AssistantFiles {
     }
 }
 
+function Prompt-WebspinnerPort([int]$DefaultPort = 8080) {
+    $RawPort = (Read-Host "Webspinner port [$DefaultPort]").Trim()
+    if (-not $RawPort) { return $DefaultPort }
+    $ParsedPort = 0
+    if (-not [int]::TryParse($RawPort, [ref]$ParsedPort) -or $ParsedPort -lt 1 -or $ParsedPort -gt 65535) {
+        throw "Invalid Webspinner port: $RawPort (expected 1-65535)."
+    }
+    return $ParsedPort
+}
+
+function Fetch-MigrationFiles {
+    Write-Host "Fetching Spin the Web eSite migration toolkit from GitHub..."
+    $MigrationDir = Join-Path $InstallDir "migration"
+    $MigrationOut = Join-Path $MigrationDir "output"
+    New-Item -ItemType Directory -Path $MigrationOut -Force | Out-Null
+
+    $Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("stw-migration-" + [System.Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $Tmp -Force | Out-Null
+    try {
+        $ZipPath = Join-Path $Tmp "migration.zip"
+        Invoke-WebRequest -Uri "https://github.com/spintheweb/migration/archive/refs/heads/main.zip" -OutFile $ZipPath -UseBasicParsing
+        Expand-Archive -Path $ZipPath -DestinationPath $Tmp -Force
+        $Extracted = Get-ChildItem -Path $Tmp -Directory | Select-Object -First 1
+        foreach ($Dir in @("src", "docs")) {
+            $SrcDir = Join-Path $Extracted.FullName $Dir
+            if (Test-Path $SrcDir) {
+                $DestSub = Join-Path $MigrationDir $Dir
+                Remove-Item $DestSub -Recurse -Force -ErrorAction SilentlyContinue
+                Copy-Item $SrcDir $MigrationDir -Recurse -Force
+            }
+        }
+        foreach ($File in @("package.json", "README.md")) {
+            $SrcFile = Join-Path $Extracted.FullName $File
+            if (Test-Path $SrcFile) { Copy-Item $SrcFile $MigrationDir -Force }
+        }
+    } finally {
+        Remove-Item $Tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Install-EsiteMigration([string]$PortalPath) {
+    Fetch-MigrationFiles
+    $MigrationEnv = Join-Path $InstallDir "migration\.env"
+    Set-EnvVar $MigrationEnv "PORTAL_PATH" $PortalPath
+    Set-EnvVar $MigrationEnv "OUT_PATH" "./output"
+    Set-EnvVar $MigrationEnv "WEBSPINNER_DIR" $InstallDir
+    Write-Host "eSite migration toolkit installed in $(Join-Path $InstallDir 'migration') (PORTAL_PATH=$PortalPath)"
+}
+
 function Install-AiAssistant([string]$Model, [int]$AssistantPort) {
     Write-Host "Configuring Ollama (local-only, OLLAMA_NO_CLOUD=1)..."
     [Environment]::SetEnvironmentVariable("OLLAMA_HOST", "127.0.0.1:11434", "Machine")
@@ -891,6 +940,7 @@ if ((Test-Path $InstallDir) -and (Test-Path (Join-Path $InstallDir "stwSpinner.j
 # 3. Wizard / Upgrade prompts
 # ---------------------------------------------------------------------------
 $HostName = "labs.spintheweb.org"
+$WebspinnerPort = 8080
 $RootPassword = ""
 $UseIis = $false
 $UseLetsEncrypt = $false
@@ -905,6 +955,9 @@ $AiModel = "gemma3:12b"
 $GeminiApiKey = ""
 $AssistantPort = 11435
 $AssistantToken = ""
+$MigrateEsite = $false
+$UpdateMigration = $false
+$EsitePortalPath = ""
 
 if ($UpgradeMode) {
     $EnvFile = Join-Path $InstallDir ".env"
@@ -946,56 +999,95 @@ if ($UpgradeMode) {
             $GeminiApiKey = $AiConfig.ApiKey
         }
     }
+
+    if (Test-Path (Join-Path $InstallDir "migration\src\migrate.js")) {
+        $UpdateMigration = $true
+    } else {
+        Write-Host ""
+        $Ans = Read-Host "Are you migrating a KeyVisions eSite portal? (y/n) [n]"
+        if ($Ans -match "^[Yy]$") {
+            $MigrateEsite = $true
+            $EsitePortalPath = (Read-Host "KeyVisions eSite portal path (local or UNC)").Trim()
+            if (-not $EsitePortalPath) {
+                throw "A portal path is required for KeyVisions eSite migration."
+            }
+            $CurrentPortRaw = Get-EnvVar $EnvFile "PORT"
+            $CurrentPort = 8080
+            if ($CurrentPortRaw -match '^\d+$') { $CurrentPort = [int]$CurrentPortRaw }
+            $WebspinnerPort = Prompt-WebspinnerPort $CurrentPort
+        }
+    }
 } else {
     Write-Host ""
-    $InputHost = Read-Host "Domain/Hostname [labs.spintheweb.org]"
-    if ($InputHost) { $HostName = $InputHost }
-
-    Write-Host "Choose the initial root password:"
-    $RootPassword = Read-PlainPassword "Password"
-    $RootPasswordConfirm = Read-PlainPassword "Confirm password"
-    if (-not $RootPassword -or $RootPassword -ne $RootPasswordConfirm) {
-        throw "Root passwords must be non-empty and match."
-    }
-
-    Write-Host ""
-    Write-Host "Select reverse proxy:"
-    Write-Host "  1) IIS (Windows Server Internet Information Services + WebSockets) [default]"
-    Write-Host "  2) None (external reverse proxy / direct on localhost:8080)"
-    $ProxyChoice = Read-Host "Choice [1]"
-    if (-not $ProxyChoice) { $ProxyChoice = "1" }
-    if ($ProxyChoice -eq "1") {
-        $UseIis = $true
-        $Ans = Read-Host "Configure automatic Let's Encrypt HTTPS via win-acme? (y/n) [y]"
-        if (-not $Ans -or $Ans -match "^[Yy]$") {
-            $UseLetsEncrypt = $true
-            $AcmeEmail = Read-Host "Email address for Let's Encrypt certificate notifications"
-            if (-not $AcmeEmail) {
-                throw "An email address is required for Let's Encrypt certificate registration."
-            }
+    $Ans = Read-Host "Are you migrating a KeyVisions eSite portal? (y/n) [n]"
+    if ($Ans -match "^[Yy]$") {
+        $MigrateEsite = $true
+        $HostName = "localhost"
+        $EsitePortalPath = (Read-Host "KeyVisions eSite portal path (local or UNC)").Trim()
+        if (-not $EsitePortalPath) {
+            throw "A portal path is required for KeyVisions eSite migration."
         }
-    } elseif ($ProxyChoice -ne "2") {
-        throw "Invalid proxy choice: $ProxyChoice"
+        $WebspinnerPort = Prompt-WebspinnerPort 8080
+
+        Write-Host "Choose the initial root password:"
+        $RootPassword = Read-PlainPassword "Password"
+        $RootPasswordConfirm = Read-PlainPassword "Confirm password"
+        if (-not $RootPassword -or $RootPassword -ne $RootPasswordConfirm) {
+            throw "Root passwords must be non-empty and match."
+        }
+    } else {
+        Write-Host ""
+        $InputHost = Read-Host "Domain/Hostname [labs.spintheweb.org]"
+        if ($InputHost) { $HostName = $InputHost }
+
+        Write-Host "Choose the initial root password:"
+        $RootPassword = Read-PlainPassword "Password"
+        $RootPasswordConfirm = Read-PlainPassword "Confirm password"
+        if (-not $RootPassword -or $RootPassword -ne $RootPasswordConfirm) {
+            throw "Root passwords must be non-empty and match."
+        }
+
+        Write-Host ""
+        Write-Host "Select reverse proxy:"
+        Write-Host "  1) IIS (Windows Server Internet Information Services + WebSockets) [default]"
+        Write-Host "  2) None (external reverse proxy / direct on localhost:8080)"
+        $ProxyChoice = Read-Host "Choice [1]"
+        if (-not $ProxyChoice) { $ProxyChoice = "1" }
+        if ($ProxyChoice -eq "1") {
+            $UseIis = $true
+            $Ans = Read-Host "Configure automatic Let's Encrypt HTTPS via win-acme? (y/n) [y]"
+            if (-not $Ans -or $Ans -match "^[Yy]$") {
+                $UseLetsEncrypt = $true
+                $AcmeEmail = Read-Host "Email address for Let's Encrypt certificate notifications"
+                if (-not $AcmeEmail) {
+                    throw "An email address is required for Let's Encrypt certificate registration."
+                }
+            }
+        } elseif ($ProxyChoice -ne "2") {
+            throw "Invalid proxy choice: $ProxyChoice"
+        }
     }
 
     Write-Host ""
     $Ans = Read-Host "Activate Node connector (restricted NODE_LAUNCHER)? (y/n) [n]"
     if ($Ans -match "^[Yy]$") { $EnableNodeConnector = $true }
 
-    Write-Host ""
-    Write-Host "Select database to install/configure:"
-    Write-Host "  1) Microsoft SQL Server (Express/Developer) [default]"
-    Write-Host "  2) None (configure connectors manually later)"
-    $DbChoice = Read-Host "Choice [1]"
-    if (-not $DbChoice) { $DbChoice = "1" }
-    switch ($DbChoice) {
-        "1" {
-            $InstallMssql = $true
-            $MssqlOpts = Prompt-MssqlOptions
-            $MssqlInfo = Install-MssqlServer $MssqlOpts
+    if (-not $MigrateEsite) {
+        Write-Host ""
+        Write-Host "Select database to install/configure:"
+        Write-Host "  1) Microsoft SQL Server (Express/Developer) [default]"
+        Write-Host "  2) None (configure connectors manually later)"
+        $DbChoice = Read-Host "Choice [1]"
+        if (-not $DbChoice) { $DbChoice = "1" }
+        switch ($DbChoice) {
+            "1" {
+                $InstallMssql = $true
+                $MssqlOpts = Prompt-MssqlOptions
+                $MssqlInfo = Install-MssqlServer $MssqlOpts
+            }
+            "2" {}
+            default { throw "Invalid database selection: $DbChoice" }
         }
-        "2" {}
-        default { throw "Invalid database selection: $DbChoice" }
     }
 
     Write-Host ""
@@ -1087,7 +1179,6 @@ try {
 # ---------------------------------------------------------------------------
 # 5. Configure .env, NODE_LAUNCHER, DB, AI Assistant, Reverse Proxy & Services
 # ---------------------------------------------------------------------------
-$WebspinnerPort = 8080
 $MaxUploadSize = 200
 $EnvFile = Join-Path $InstallDir ".env"
 
@@ -1165,6 +1256,9 @@ STW_ASSISTANT_MODEL=$AiModel
     if ($UseIis) {
         Install-IisProxy -HostName $HostName -Port $WebspinnerPort -MaxUploadMb $MaxUploadSize -UseLetsEncrypt:$UseLetsEncrypt -AcmeEmail $AcmeEmail
     }
+    if ($MigrateEsite) {
+        Install-EsiteMigration -PortalPath $EsitePortalPath
+    }
 } else {
     if ($EnableNodeConnector) {
         $NodeLauncherPath = Provision-NodeLauncher $NodeBin
@@ -1192,6 +1286,13 @@ STW_ASSISTANT_MODEL=$AiModel
         if (-not [string]::IsNullOrWhiteSpace($GeminiApiKey)) {
             Set-EnvVar $EnvFile "GEMINI_API_KEY" $GeminiApiKey
         }
+    }
+    if ($UpdateMigration) {
+        Write-Host "Updating Spin the Web eSite migration toolkit in $(Join-Path $InstallDir 'migration')..."
+        Fetch-MigrationFiles
+    } elseif ($MigrateEsite) {
+        Install-EsiteMigration -PortalPath $EsitePortalPath
+        Set-EnvVar $EnvFile "PORT" "$WebspinnerPort"
     }
 }
 
@@ -1236,6 +1337,16 @@ if ($UpgradeMode) {
     if ($InstallAiAssistant -and $InstallAssistantService) { Write-Host "AI Assistant service: WebspinnerAssistant (${AiProvider}: $AiModel)" }
     elseif ($InstallAiAssistant) { Write-Host "AI Assistant installed; configure its Gemini API key from Studio's AI Assistant settings." }
     if ($UpdateAssistant) { Write-Host "AI Assistant updated in $(Join-Path $InstallDir 'assistant')" }
+    if ($UpdateMigration) { Write-Host "eSite migration toolkit updated in $(Join-Path $InstallDir 'migration')" }
+    if ($MigrateEsite) {
+        $MigrationDir = Join-Path $InstallDir "migration"
+        Write-Host "Webspinner listening on: http://127.0.0.1:$WebspinnerPort"
+        Write-Host "eSite migration toolkit installed in: $MigrationDir (PORTAL_PATH=$EsitePortalPath)"
+        Write-Host "Next steps:"
+        Write-Host "  1. Create $(Join-Path $MigrationDir 'connectors.json') with your 'webbase' and domain SQL connectors."
+        Write-Host "  2. Run: cd `"$MigrationDir`"; npm run migrate"
+        Write-Host "  3. Review output\migration-report.md and copy generated files into $(Join-Path $InstallDir '.data')."
+    }
 } else {
     Remove-Item $IncompleteMarker -Force -ErrorAction SilentlyContinue
     Write-Host "Installation complete!" -ForegroundColor Green
@@ -1244,11 +1355,19 @@ if ($UpgradeMode) {
     } elseif ($UseIis) {
         Write-Host "Access your site at: http://$HostName (bind your TLS certificate in IIS Manager for HTTPS)"
     } else {
-        Write-Host "Webspinner listening on: http://localhost:$WebspinnerPort"
+        Write-Host "Webspinner listening on: http://127.0.0.1:$WebspinnerPort"
     }
     if ($EnableNodeConnector) { Write-Host "Node connector launcher: $NodeLauncherPath" }
     if ($InstallAiAssistant -and $InstallAssistantService) { Write-Host "AI Assistant service: WebspinnerAssistant (${AiProvider}: $AiModel)" }
     elseif ($InstallAiAssistant) { Write-Host "AI Assistant installed; configure its Gemini API key from Studio's AI Assistant settings." }
+    if ($MigrateEsite) {
+        $MigrationDir = Join-Path $InstallDir "migration"
+        Write-Host "eSite migration toolkit installed in: $MigrationDir (PORTAL_PATH=$EsitePortalPath)"
+        Write-Host "Next steps:"
+        Write-Host "  1. Create $(Join-Path $MigrationDir 'connectors.json') with your 'webbase' and domain SQL connectors."
+        Write-Host "  2. Run: cd `"$MigrationDir`"; npm run migrate"
+        Write-Host "  3. Review output\migration-report.md and copy generated files into $(Join-Path $InstallDir '.data')."
+    }
 }
 
 exit 0

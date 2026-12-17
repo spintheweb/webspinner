@@ -157,7 +157,7 @@ class STWContent extends STWElement {
 			if (!HTML) {
 				HTML = settings.has("nodata") ? `<article id="${this.uuid}" data-sequence="${this.sequence}" class="stwNoData">${settings.get("nodata") || ""}</article>` : "";
 			} else {
-				HTML = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${(ref || this).cssClass || "stw" + this.type}">\n${heading ? `<h1${collapsible()}>${heading}${closable(effectiveSection)}</h1>` : ""}\n${settings.has("header") ? `<header>${settings.get("header") || ""}</header>` : ""}\n<section>${HTML}</section>\n${settings.has("footer") ? `<footer>${settings.get("footer") || ""}</footer>` : ""}\n</article>`;
+				HTML = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${(ref || this).cssClass || "stw" + this.type}">\n${heading ? `<h1${collapsible()}>${heading}${dialogControls(effectiveSection)}</h1>` : ""}\n${settings.has("header") ? `<header>${settings.get("header") || ""}</header>` : ""}\n<section>${HTML}</section>\n${settings.has("footer") ? `<footer>${settings.get("footer") || ""}</footer>` : ""}\n</article>`;
 			}
 		} catch (error) {
 			return this.errorResponse(error, session, ref);
@@ -175,8 +175,13 @@ class STWContent extends STWElement {
 		function collapsible() {
 			return settings.has("collapsible") ? ` class="stwExpanded" onclick="stwToggleCollapse(event)"` : "";
 		}
-		function closable(section) {
-			return ["modal", "modeless"].includes(section) ? ` <i class="fa-light fa-xmark" onclick="this.closest('dialog').close()" style="float:right; cursor:pointer;"></i>` : "";
+		function dialogControls(section) {
+			if (!["modal", "modeless"].includes(section)) return "";
+			const expandIcon = section === "modal"
+				? ` <i class="fa-light fa-expand stwDialogExpand" role="button" tabindex="0" title="Expand dialog" aria-label="Expand dialog" onclick="stwToggleDialogExpand(event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();stwToggleDialogExpand(event)}"></i>`
+				: "";
+			const closeIcon = ` <i class="fa-light fa-xmark" role="button" tabindex="0" title="Close dialog" aria-label="Close dialog" onclick="this.closest('dialog').close()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.closest('dialog').close()}"></i>`;
+			return `${expandIcon}${closeIcon}`;
 		}
 	}
 

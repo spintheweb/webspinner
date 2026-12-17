@@ -27,7 +27,7 @@ import {
 } from "./stwAssistantPersistence.js";
 import { canDevelopElement } from "./stwWebbaselets.js";
 import { broadcastStudioTreeChange } from "./stwStudioEvents.js";
-import { collectConnectorSchemas, searchConnectorSchemas } from "./stwConnectorSchema.js";
+import { collectConnectorSchemas, searchConnectorSchemas, searchConnectorSchemasLive } from "./stwConnectorSchema.js";
 import { collectPeerBlueprints, fetchPeerBlueprint, listPeers, readPeers } from "./stwAgentPeers.js";
 import { localizedValue } from "./stwLocalization.js";
 import { secureResponse } from "./stwResponse.js";
@@ -463,6 +463,8 @@ function compactConnectorsForModel(connectors, referencedIds, { refMaxTables = 6
 		if (conn.fields) entry.fields = conn.fields;
 		if (conn.actions) entry.actions = conn.actions;
 		if (conn.schemaError) entry.schemaError = conn.schemaError;
+		if (typeof conn.totalTables === "number") entry.totalTables = conn.totalTables;
+		if (conn.truncated) entry.truncated = true;
 		if (Array.isArray(conn.tables)) {
 			entry.tables = conn.tables.slice(0, maxTables).map((t) => formatTableSchema(t, maxCols));
 			if (conn.tables.length > maxTables) entry.totalTables = conn.tables.length;
@@ -900,26 +902,44 @@ async function runChat(session, fields, fetchImpl, collectSchemas, ensureRunning
 	const modelHistory = state.messages.map(({ role, content }) => ({ role, content }));
 	const pending = [...modelHistory, { role: "user", content: message }].slice(-19);
 	const maxBytes = configuredMaxChatBytes(provider);
-	const response = await fetchImpl(`${baseUrl}/chat`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-		body: buildChatPayload({
-			messages: pending,
-			element: safeContext,
-			webbase,
-			connectors,
-			peers,
-			...(provider === "gemini" ? { schemaCatalog: connectors } : {})
-		}, maxBytes),
-		signal: AbortSignal.any([signal, AbortSignal.timeout(185000)])
-	}).catch((error) => {
-		if (signal.aborted) throw signal.reason;
-		throw error;
-	});
-	signal.throwIfAborted();
-	if (!response.ok) throw new Error(`Assistant service error: ${(await response.text()).slice(0, 1000)}`);
-	const result = await response.json();
-	signal.throwIfAborted();
+	let payloadBody = buildChatPayload({
+		messages: pending,
+		element: safeContext,
+		webbase,
+		connectors,
+		peers,
+		...(provider === "gemini" ? { schemaCatalog: connectors, allowLiveSchemaSearch: true } : {})
+	}, maxBytes);
+	let result = null;
+	for (let step = 0; step <= 4; step++) {
+		const response = await fetchImpl(`${baseUrl}/chat`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+			body: payloadBody,
+			signal: AbortSignal.any([signal, AbortSignal.timeout(185000)])
+		}).catch((error) => {
+			if (signal.aborted) throw signal.reason;
+			throw error;
+		});
+		signal.throwIfAborted();
+		if (!response.ok) throw new Error(`Assistant service error: ${(await response.text()).slice(0, 1000)}`);
+		result = await response.json();
+		signal.throwIfAborted();
+		if (!result || !Array.isArray(result.pendingToolCalls) || !result.pendingToolCalls.length || !result.continuation || step === 4) {
+			break;
+		}
+		const toolResults = [];
+		for (const call of result.pendingToolCalls) {
+			if (call?.name === "search_connector_schema") {
+				const searchResult = await searchConnectorSchemasLive(connectors, call.arguments || {});
+				toolResults.push({ id: call.id, name: call.name, response: searchResult });
+			} else {
+				toolResults.push({ id: call?.id, name: call?.name, response: { error: `Unsupported tool: ${call?.name}` } });
+			}
+		}
+		signal.throwIfAborted();
+		payloadBody = JSON.stringify({ continuation: result.continuation, toolResults });
+	}
 	if (!result || typeof result.answer !== "string" || !result.changes || typeof result.changes !== "object" || Array.isArray(result.changes)) {
 		throw new Error("Assistant service returned an invalid response");
 	}
@@ -1476,7 +1496,7 @@ async function handleAssistantApi(request, session, { fetchImpl = fetch, collect
 		const limit = Number(url.searchParams.get("limit") || 25);
 		const webbase = collectWebbaseContext(session);
 		const connectors = await getConnectorSchemas(session, { refresh, webbase, collectSchemas });
-		return jsonResponse(searchConnectorSchemas(connectors, { connector, query, limit }));
+		return jsonResponse(await searchConnectorSchemasLive(connectors, { connector, query, limit }));
 	}
 
 	if (request.method === "GET" && sub === "peers") {

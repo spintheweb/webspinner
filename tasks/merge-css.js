@@ -33,6 +33,7 @@ async function mergeAndMinify() {
 		console.log(`[${new Date().toLocaleTimeString()}] Merged & minified ${files.length} CSS files into ${output}`);
 }
 await mergeAndMinify();
+if (process.argv.includes("--once")) process.exit(0);
 let debounceTimer;
 watch(folder, (_event, filename) => {
 		if (!filename || !filename.toString().endsWith(".css") || filename.toString() === "stwStyle.css")

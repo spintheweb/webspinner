@@ -2442,7 +2442,6 @@ test("Studio and preview responses reuse the same top-level content dialog", asy
 	for (const section of ["modal", "modeless"]) {
 		for (const previewFirst of [false, true]) {
 			const dialogs = [];
-			const prepared = [];
 			const topDocument = {
 				addEventListener() {},
 				getElementById: id => dialogs.map(dialog => dialog.article).find(article => article.id === id),
@@ -2483,7 +2482,6 @@ test("Studio and preview responses reuse the same top-level content dialog", asy
 				const context = { window, document, WebSocket: FakeWebSocket, sessionStorage: { getItem: () => "x1" } };
 				runInNewContext(source, context);
 				context._stwSetupContent = async () => {};
-				context._stwPrepareModalExpansion = dialog => prepared.push(dialog);
 				context.stwStartWebsocket();
 				return socket;
 			});
@@ -2497,7 +2495,6 @@ test("Studio and preview responses reuse the same top-level content dialog", asy
 			assert.equal(dialogs.length, 1, `${section}, previewFirst=${previewFirst}`);
 			assert.equal(dialogs[0].open, true);
 			assert.match(dialogs[0].article.html, /Response 1/);
-			assert.equal(prepared.length, section === "modal" ? 2 : 0);
 		}
 	}
 });
@@ -2599,9 +2596,31 @@ test("dialog headings drag within the viewport without intercepting controls", a
 	assert.ok(!classes.has("stwDragging"));
 });
 
-test("captioned modal dialogs expand and restore without losing their dragged position", async () => {
+test("captioned modal dialogs render expand/close icons in stwContent.js and toggle without losing dragged position", async () => {
+	const makeContent = (section, caption = true) => new STWForm({
+		uuid: `c-${section}-${caption}`,
+		subtype: "Form",
+		section,
+		layout: { en: caption ? `\\s('caption="Details"')t('Body')` : `t('Body')` }
+	});
+	const sess = { placeholders: new Map([["@@stwlanguage", "en"]]), roles: ["guest"], isVisible: () => 1 };
+	const modalEl = makeContent("modal", true); modalEl.isVisible = () => 1; modalEl.pathname = () => "/m";
+	const modelessEl = makeContent("modeless", true); modelessEl.isVisible = () => 1; modelessEl.pathname = () => "/ml";
+	const uncaptionedModal = makeContent("modal", false); uncaptionedModal.isVisible = () => 1; uncaptionedModal.pathname = () => "/mu";
+	const mainEl = makeContent("main", true); mainEl.isVisible = () => 1; mainEl.pathname = () => "/mn";
+
+	const modalBody = (await (await modalEl.serve(null, sess)).json()).body;
+	assert.match(modalBody, /<h1>Details <i class="fa-light fa-expand stwDialogExpand"[^>]*><\/i> <i class="fa-light fa-xmark"[^>]*><\/i><\/h1>/);
+	const modelessBody = (await (await modelessEl.serve(null, sess)).json()).body;
+	assert.doesNotMatch(modelessBody, /stwDialogExpand/);
+	assert.match(modelessBody, /<h1>Details <i class="fa-light fa-xmark"[^>]*><\/i><\/h1>/);
+	const uncaptionedBody = (await (await uncaptionedModal.serve(null, sess)).json()).body;
+	assert.doesNotMatch(uncaptionedBody, /<h1>|fa-xmark|stwDialogExpand/);
+	const mainBody = (await (await mainEl.serve(null, sess)).json()).body;
+	assert.doesNotMatch(mainBody, /fa-xmark|stwDialogExpand/);
+
 	const source = await readFile("./public/scripts/stwClient.js", "utf8");
-	const classes = new Set(), iconClasses = new Set();
+	const classes = new Set(), iconClasses = new Set(["fa-expand"]);
 	const classList = set => ({
 		contains: name => set.has(name),
 		toggle(name, force) {
@@ -2610,50 +2629,36 @@ test("captioned modal dialogs expand and restore without losing their dragged po
 			return enabled;
 		}
 	});
-	let button, click;
-	const close = {
-		classList: classList(new Set(["fa-xmark"])),
-		insertAdjacentElement(position, element) { assert.equal(position, "afterend"); button = element; }
+	const expandIcon = {
+		classList: classList(iconClasses),
+		setAttribute(name, value) { this[name] = value; }
 	};
-	const heading = { lastElementChild: close };
 	const dialog = {
 		classList: classList(classes),
 		style: { left: "200px", top: "150px" },
-		querySelector: () => heading,
-		ownerDocument: { createElement: () => ({
-			firstElementChild: { classList: classList(iconClasses) },
-			setAttribute(name, value) { this[name] = value; },
-			addEventListener(type, handler) { if (type === "click") click = handler; }
-		}) }
+		querySelector: () => expandIcon
 	};
+	expandIcon.closest = (sel) => sel === "dialog" ? dialog : null;
 	const window = { addEventListener() {} };
 	window.self = window.top = window;
 	const context = {
 		window, document: { addEventListener() {} }, sessionStorage: { getItem: () => "x1" }
 	};
 	runInNewContext(source, context);
-	context._stwPrepareModalExpansion(dialog);
-	assert.equal(button.type, "button");
-	assert.equal(button["aria-label"], "Expand dialog");
-	assert.ok(iconClasses.has("fa-expand"));
 	let stopped = false;
-	click({ stopPropagation() { stopped = true; } });
+	context.stwToggleDialogExpand({ currentTarget: expandIcon, stopPropagation() { stopped = true; } });
 	assert.ok(stopped);
 	assert.ok(classes.has("stwDialogExpanded"));
-	assert.equal(button["aria-label"], "Restore dialog");
+	assert.equal(expandIcon["aria-label"], "Restore dialog");
 	assert.ok(iconClasses.has("fa-compress"));
-	click({ stopPropagation() {} });
+	context.stwToggleDialogExpand({ currentTarget: expandIcon, stopPropagation() {} });
 	assert.equal(classes.has("stwDialogExpanded"), false);
-	assert.equal(button["aria-label"], "Expand dialog");
+	assert.equal(expandIcon["aria-label"], "Expand dialog");
 	assert.deepEqual(dialog.style, { left: "200px", top: "150px" });
 
 	classes.add("stwDialogExpanded");
-	context._stwPrepareModalExpansion(dialog);
-	assert.equal(button["aria-label"], "Restore dialog", "replacement captions reflect the dialog state");
-	heading.lastElementChild = null;
-	button = undefined;
-	context._stwPrepareModalExpansion(dialog);
-	assert.equal(button, undefined, "captions without a close icon are unchanged");
+	context._stwSyncDialogExpandState(dialog);
+	assert.equal(expandIcon["aria-label"], "Restore dialog", "replacement captions reflect the dialog state");
 });
 
 test("studio pages cannot be framed, including when requested by UUID", async () => {
@@ -12043,7 +12048,7 @@ test("Graph renders Markov process SVG with nodes, curved opposing edges, self-l
 	);
 	const modalPayload = await modalRes.json();
 	assert.equal(modalPayload.section, "modal");
-	assert.match(modalPayload.body, /<h1>Details <i class="fa-light fa-xmark" onclick="this\.closest\('dialog'\)\.close\(\)"/);
+	assert.match(modalPayload.body, /<h1>Details <i class="fa-light fa-expand stwDialogExpand"[^>]*><\/i> <i class="fa-light fa-xmark"[^>]*onclick="this\.closest\('dialog'\)\.close\(\)"/);
 
 	// Editable graph: presence of b(';stwupdate') and b(';stwinsert') enables editing; disabled turns it off.
 	const editableGraph = new STWGraph({
@@ -14231,13 +14236,202 @@ test("WBLL \\A and \\n semantics across List, Table, Form, and cell contexts", a
 	);
 	assert.equal(spanBody.HTML, `<tr><td>Alice</td><td>Admin</td></tr><tr class="detail"><td colspan="2">Extra</td></tr>`);
 
-	// 4. Form: \A at start and \n('...') / \n\A('...') merge class/style onto <div class="stwLine"> and keep fields inside
-	const formLayout = new STWLayout(`\\A('class="band"')l('A')e\\n\\A('class="stickyBottom"')b(';stwsubmit')t('Save')`);
-	const formOut = await formLayout.render(["a"], new Map([["@@a", "1"]]), session, "");
-	assert.match(formOut.HTML, /^<div class="stwLine band" style="display:flex;flex-basis:100%;"><label for="stwE0">A<input[^>]*><\/label><\/div><div class="stwLine stickyBottom" style="display:flex;flex-basis:100%;"><button[^>]*>Save<\/button><\/div>$/);
+	// 4. Form: \A / \n('...') / \n\A('...') replace default stwLine class when class is provided, keep stwLine when omitted, and keep fields inside
+	const formLayout = new STWLayout(`\\A('class="band"')l('A')e\\n\\A('class="stickyBottom"')b(';stwsubmit')t('Save')\\nl('B')e`);
+	const formOut = await formLayout.render(["a", "b"], new Map([["@@a", "1"], ["@@b", "2"]]), session, "");
+	assert.match(formOut.HTML, /^<div class="band" style="display:flex;flex-basis:100%;"><label for="stwE0">A<input[^>]*><\/label><\/div><div class="stickyBottom" style="display:flex;flex-basis:100%;"><button[^>]*>Save<\/button><\/div><div class="stwLine" style="display:flex;flex-basis:100%;"><label for="stwE2">B<input[^>]*><\/label><\/div>$/);
 
 	// 5. Cell context (Calendar, Tree, Chart, Pivot): \A and \n are ignored
 	const cellLayout = new STWLayout(`\\A('class="ignored"')f\\n('class="ignored2"')f`);
 	const cellOut = await cellLayout.render(["a", "b"], new Map([["@@a", "1"], ["@@b", "2"]]), session, "cell");
 	assert.equal(cellOut.HTML, `12`);
+});
+
+test("WBLL stwismember and stwisnotmember settings evaluate session roles and bypass for root", async () => {
+	const { STWLayout } = await import("../stwComponents/stwWBLL.js");
+	const makeSession = (roles) => ({
+		sessionId: "test-session",
+		roles,
+		placeholders: new Map([["@@stwlanguage", "en"]]),
+		baseurl: "",
+		tz: "UTC"
+	});
+
+	const enabledLayout = new STWLayout(`\\s('enabled="stwismember;Livello_3,CSA"')e(';code')`);
+	assert.doesNotMatch((await enabledLayout.render([], new Map(), makeSession(["user", "Livello_3"]), "")).HTML, /\bdisabled\b/);
+	assert.doesNotMatch((await enabledLayout.render([], new Map(), makeSession(["root"]), "")).HTML, /\bdisabled\b/);
+	assert.match((await enabledLayout.render([], new Map(), makeSession(["user", "Livello_1"]), "")).HTML, /\bdisabled\b/);
+
+	const notMemberLayout = new STWLayout(`\\s('enabled="stwisnotmember;guest"')e(';code')`);
+	assert.doesNotMatch((await notMemberLayout.render([], new Map(), makeSession(["user"]), "")).HTML, /\bdisabled\b/);
+	assert.doesNotMatch((await notMemberLayout.render([], new Map(), makeSession(["root"]), "")).HTML, /\bdisabled\b/);
+	assert.match((await notMemberLayout.render([], new Map(), makeSession(["guest"]), "")).HTML, /\bdisabled\b/);
+
+	const visibleLayout = new STWLayout(`\\s('visible="stwismember;CSA"')t('Secret')`);
+	assert.equal((await visibleLayout.render([], new Map(), makeSession(["CSA"]), "")).settings.get("visible"), "true");
+	assert.equal((await visibleLayout.render([], new Map(), makeSession(["root"]), "")).settings.get("visible"), "true");
+	assert.equal((await visibleLayout.render([], new Map(), makeSession(["guest"]), "")).settings.get("visible"), "false");
+});
+
+test("searchConnectorSchemasLive queries metadata catalog with bound parameters for truncated connectors", async () => {
+	const { STWConnectors } = await import("../stwComponents/stwConnectors.js");
+	const { searchLiveConnectorSchema, searchConnectorSchemasLive } = await import("../stwComponents/stwConnectorSchema.js");
+	const hadConn = STWConnectors.connectors.has("sap_mock");
+	const prevConn = STWConnectors.connectors.get("sap_mock");
+	const queries = [];
+
+	STWConnectors.connectors.set("sap_mock", {
+		type: "mysql",
+		client: {
+			async query(sql, params) {
+				queries.push({ sql, params });
+				if (sql.includes("UNION")) {
+					return [[{ name: "KNA1" }]];
+				}
+				if (sql.includes("FROM INFORMATION_SCHEMA.TABLES")) {
+					return [[{ name: "KNA1", kind: "BASE TABLE", comment: "Customer Master" }]];
+				}
+				if (sql.includes("FROM INFORMATION_SCHEMA.COLUMNS")) {
+					return [[
+						{ tbl: "KNA1", col: "KUNNR", dtype: "varchar", nullable: "NO", ckey: "PRI", comment: "Customer Number" },
+						{ tbl: "KNA1", col: "NAME1", dtype: "varchar", nullable: "NO", ckey: "", comment: "Name 1" }
+					]];
+				}
+				return [[]];
+			}
+		}
+	});
+
+	try {
+		const live = await searchLiveConnectorSchema("sap_mock", { query: "KNA1 KUNNR", limit: 10 });
+		assert.equal(live.length, 1);
+		assert.equal(live[0].name, "KNA1");
+		assert.equal(live[0].columns.length, 2);
+		assert.ok(queries.every((q) => /INFORMATION_SCHEMA\./i.test(q.sql)));
+		assert.ok(queries[0].params.includes("%kna1%"));
+
+		const schemas = [{
+			id: "sap_mock",
+			name: "SAP ECC",
+			description: "SAP ECC 6.0",
+			type: "mysql",
+			totalTables: 1200,
+			truncated: true,
+			tables: [{ name: "AAA_FIRST", kind: "table", columns: [{ name: "ID", type: "int" }] }]
+		}];
+		const res = await searchConnectorSchemasLive(schemas, { connector: "sap_mock", query: "KNA1 NAME1", limit: 10 });
+		assert.equal(res.totalMatches, 1);
+		assert.equal(res.matches[0].name, "KNA1");
+		assert.equal(res.matches[0].columns[1].name, "NAME1");
+	} finally {
+		if (hadConn) STWConnectors.connectors.set("sap_mock", prevConn);
+		else STWConnectors.connectors.delete("sap_mock");
+	}
+});
+
+test("STW Studio Layout and Query modal dialogs disable drag-resize and expose expand/restore and xmark controls", async () => {
+	const studioWbol = await readFile(join(process.cwd(), "webbaselets", "stwStudio.wbol"), "utf8");
+	const fullscreenCss = studioWbol.match(/dialog\.stwStudioAceFullscreen\[open\]\s*\{[^}]*\}/)?.[0] || "";
+	const qbCss = studioWbol.match(/&\s*dialog:has\(>\s*\.stwStudioQueryBuilder\)\s*\{[^}]*\}/)?.[0] || "";
+	assert.ok(fullscreenCss, "Expected dialog.stwStudioAceFullscreen[open] CSS rule");
+	assert.ok(qbCss, "Expected dialog:has(> .stwStudioQueryBuilder) CSS rule");
+	assert.doesNotMatch(fullscreenCss, /resize\s*:\s*both/i);
+	assert.doesNotMatch(qbCss, /resize\s*:\s*both/i);
+
+	assert.match(studioWbol, /expandIcon\.className\s*=\s*"fa-light fa-expand stwDialogExpand"/);
+	assert.match(studioWbol, /expandIcon\.setAttribute\("onclick",\s*"stwToggleDialogExpand\(event\)"\)/);
+	assert.match(studioWbol, /closeIcon\.className\s*=\s*"fa-light fa-xmark"/);
+	assert.match(studioWbol, /closeIcon\.setAttribute\("onclick",\s*"this\.closest\('dialog'\)\.close\(\)"\)/);
+	assert.match(studioWbol, /heading\.append\(icon,\s*" ",\s*headingText,\s*" ",\s*expandIcon,\s*" ",\s*closeIcon\)/);
+
+	assert.match(studioWbol, /uuid="c1HtWsQlMPhwi4Z9GjxVJLl"[^>]*section="modal"/);
+	assert.match(studioWbol, /\\s\('caption="Query"'\)/);
+	assert.match(studioWbol, /const closeIcon = heading\.querySelector\("i\.fa-xmark"\)/);
+	assert.match(studioWbol, /const expandIcon = heading\.querySelector\(":scope > \.stwDialogExpand"\)/);
+});
+
+test("Edit connector modal uses General and OAuth tabs and preserves fields across partial PATCH updates", async () => {
+	const studioWbol = await readFile(join(process.cwd(), "webbaselets", "stwStudio.wbol"), "utf8");
+	const tabsBlock = studioWbol.match(/<content uuid="c2u2Flw6W2U9xibuP0SGltA"[\s\S]*?<\/content>/)?.[0] || "";
+	const generalBlock = studioWbol.match(/<content uuid="c5ConnGen3M7kP2wR8vN4xQ"[\s\S]*?<\/content>/)?.[0] || "";
+	const oauthBlock = studioWbol.match(/<content uuid="c6ConnOau9H4tL7zB3mY5pK"[\s\S]*?<\/content>/)?.[0] || "";
+
+	assert.match(tabsBlock, /type="tabs"\s+section="modal"/);
+	assert.match(tabsBlock, /<option ref="c5ConnGen3M7kP2wR8vN4xQ">[\s\S]*?General[\s\S]*?<\/option>/);
+	assert.match(tabsBlock, /<option ref="c6ConnOau9H4tL7zB3mY5pK">[\s\S]*?OAuth[\s\S]*?<\/option>/);
+
+	assert.doesNotMatch(generalBlock, /\\s\([^)]*(?:caption|header)=/i);
+	assert.doesNotMatch(oauthBlock, /\\s\([^)]*(?:caption|header)=/i);
+	assert.match(generalBlock, /;name;@@name/);
+	assert.match(generalBlock, /;description;@@description/);
+	assert.match(generalBlock, /;connection;@@connection/);
+	assert.match(generalBlock, /;etagField;@@etagfield/);
+	assert.doesNotMatch(generalBlock, /;oauth[A-Za-z]+;/);
+	assert.match(oauthBlock, /;oauthTokenUrl;@@oauthtokenurl/);
+	assert.match(oauthBlock, /;oauthClientId;@@oauthclientid/);
+	assert.match(oauthBlock, /;oauthClientSecretEnv;@@oauthclientsecretenv/);
+	assert.match(oauthBlock, /;oauthCsrfTokenUrl;@@oauthcsrftokenurl/);
+	assert.doesNotMatch(oauthBlock, /;connection;|;passwordEnv;|;etagField;/);
+
+	const previousConnectorsPath = process.env.CONNECTORS;
+	const directory = await mkdtemp(join(tmpdir(), "webspinner-connector-tabs-"));
+	const connectorsPath = join(directory, "connectors.json");
+	await writeFile(connectorsPath, JSON.stringify([
+		{
+			id: "erp_api",
+			name: "ERP API",
+			description: "Initial ERP",
+			language: "json",
+			connection: "https://erp.example.test/api",
+			etagField: "etag",
+			oauth: {
+				type: "client_credentials",
+				tokenUrl: "https://auth.example.test/token",
+				clientId: "client-1",
+				clientSecretEnv: "ERP_SECRET",
+				clientAuthMethod: "client_secret_post",
+				scope: "read"
+			}
+		}
+	]));
+	process.env.CONNECTORS = connectorsPath;
+	try {
+		const lead = { roles: ["leaddeveloper"] };
+		const patch = (body) => handleWbolApi(new Request("http://localhost/wbol/connectors/erp_api", {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body)
+		}), lead);
+
+		const genRes = await patch({ name: "ERP API v2", description: "SAP S/4HANA", etagField: "@odata.etag" });
+		assert.equal(genRes.status, 200);
+		const afterGen = await genRes.json();
+		assert.equal(afterGen.name, "ERP API v2");
+		assert.equal(afterGen.description, "SAP S/4HANA");
+		assert.equal(afterGen.oauth.tokenUrl, "https://auth.example.test/token");
+		assert.equal(afterGen.oauth.scope, "read");
+
+		const oauthRes = await patch({
+			oauthTokenUrl: "https://auth.example.test/oauth2/token",
+			oauthClientId: "client-2",
+			oauthClientSecretEnv: "ERP_SECRET_V2",
+			oauthClientAuthMethod: "client_secret_basic",
+			oauthScope: "read write",
+			oauthResource: "",
+			oauthCsrfTokenUrl: ""
+		});
+		assert.equal(oauthRes.status, 200);
+		const afterOauth = await oauthRes.json();
+		assert.equal(afterOauth.name, "ERP API v2");
+		assert.equal(afterOauth.description, "SAP S/4HANA");
+		assert.equal(afterOauth.etagField, "@odata.etag");
+		assert.equal(afterOauth.oauth.tokenUrl, "https://auth.example.test/oauth2/token");
+		assert.equal(afterOauth.oauth.clientId, "client-2");
+		assert.equal(afterOauth.oauth.clientAuthMethod, "client_secret_basic");
+	} finally {
+		await STWConnectors.resetRuntime();
+		if (previousConnectorsPath === undefined) delete process.env.CONNECTORS;
+		else process.env.CONNECTORS = previousConnectorsPath;
+		await rm(directory, { recursive: true, force: true });
+	}
 });

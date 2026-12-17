@@ -910,20 +910,23 @@ function _stwStudioPrepareAceEditors() {
 				const icon = document.createElement("i");
 				icon.className = "fa-light fa-fw fa-code";
 				icon.setAttribute("aria-hidden", "true");
+				const expandIcon = document.createElement("i");
+				expandIcon.className = "fa-light fa-expand stwDialogExpand";
+				expandIcon.setAttribute("role", "button");
+				expandIcon.setAttribute("tabindex", "0");
+				expandIcon.setAttribute("title", "Expand dialog");
+				expandIcon.setAttribute("aria-label", "Expand dialog");
+				expandIcon.setAttribute("onclick", "stwToggleDialogExpand(event)");
+				expandIcon.setAttribute("onkeydown", "if(event.key==='Enter'||event.key===' '){event.preventDefault();stwToggleDialogExpand(event)}");
 				const closeIcon = document.createElement("i");
-				closeIcon.className = "fa-light fa-xmark stwStudioDialogClose";
+				closeIcon.className = "fa-light fa-xmark";
 				closeIcon.setAttribute("role", "button");
 				closeIcon.setAttribute("tabindex", "0");
-				closeIcon.setAttribute("aria-label", "Close");
-				closeIcon.title = "Close";
-				closeIcon.addEventListener("click", () => fullscreen?.close());
-				closeIcon.addEventListener("keydown", event => {
-					if (event.key === "Enter" || event.key === " ") {
-						event.preventDefault();
-						fullscreen?.close();
-					}
-				});
-				heading.append(icon, " ", headingText, " ", closeIcon);
+				closeIcon.setAttribute("title", "Close dialog");
+				closeIcon.setAttribute("aria-label", "Close dialog");
+				closeIcon.setAttribute("onclick", "this.closest('dialog').close()");
+				closeIcon.setAttribute("onkeydown", "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.closest('dialog').close()}");
+				heading.append(icon, " ", headingText, " ", expandIcon, " ", closeIcon);
 
 				const section = document.createElement("section");
 				section.append(host);
@@ -2842,14 +2845,14 @@ function _stwStudioQueryBuilderInit(token) {
 	const heading = article.querySelector(":scope > h1");
 	if (heading) {
 		const closeIcon = heading.querySelector("i.fa-xmark");
-		const expandButton = heading.querySelector(":scope > button.stwDialogExpand");
+		const expandIcon = heading.querySelector(":scope > .stwDialogExpand");
 		const icon = document.createElement("i");
 		icon.className = "fa-light fa-fw fa-database";
 		icon.setAttribute("aria-hidden", "true");
 		const title = context.connector
 			? `${context.connectorLabel || context.connector} (${context.language})`
 			: "Query (No connector selected)";
-		heading.replaceChildren(icon, " ", title, ...(closeIcon ? [" ", closeIcon] : []), ...(expandButton ? [" ", expandButton] : []));
+		heading.replaceChildren(icon, " ", title, ...(expandIcon ? [" ", expandIcon] : []), ...(closeIcon ? [" ", closeIcon] : []));
 	}
 
 	editorField.value = context.initialCommand;
@@ -4834,7 +4837,6 @@ dialog.stwStudioAceFullscreen[open] {
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
-	resize: both;
 }
 
 dialog.stwStudioAceFullscreen > article {
@@ -4883,14 +4885,12 @@ dialog.stwStudioAceFullscreen .stwCodeeditor {
 		cursor: pointer;
 	}
 
-	.stwStudioIconBtn,
-	.stwStudioDialogClose {
+	.stwStudioIconBtn {
 		cursor: pointer;
 	}
 
 	.stwStudioTreeBadges,
-	.stwStudioRight,
-	.stwStudioDialogClose {
+	.stwStudioRight {
 		float: right;
 	}
 
@@ -5656,7 +5656,6 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 		min-height: min(24rem, calc(100vh - 2rem));
 		max-width: none;
 		max-height: none;
-		resize: both;
 		overflow: hidden;
 	}
 
@@ -6715,10 +6714,8 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	cursor: default;
 }
 ]]></text></layout>
-		</content><page uuid="p0pW96J9Jr3ZXfO7Adwq3zZ" origin="a1SbDf6uzrOfBICdIgscZx4">
-			<name>
-				<text xml:lang="en" slug="interface"><![CDATA[Interface]]></text>
-			</name>
+		</content><page uuid="p0pW96J9Jr3ZXfO7Adwq3zZ" origin="a1SbDf6uzrOfBICdIgscZx4" verified="false">
+			<name><text xml:lang="en" slug="studio">Studio</text></name>
 			<children>
 		
 		
@@ -6982,7 +6979,7 @@ t(' ')\a('role="status"')]]></text>
 			</name>
 		</content></children>
 		<metadata><text xml:lang="en">{
-	"modified": "2026-12-02T14:25:15.881Z"
+	"modified": "2026-12-17T12:44:55.445Z"
 }</text></metadata></page><area uuid="a5wXwkYIpPIMpKrI67gZJ23" origin="a1SbDf6uzrOfBICdIgscZx4">
 			<name><text xml:lang="en" slug="edit">WBOL Edit</text></name>
 			<children>
@@ -7415,16 +7412,44 @@ j('_stwStudioVisibilityInit()')
 fa('/stws/edit/connector')p('connector;@@id')f\a('onclick="_stwStudioOpenSettingsDialog(event)" aria-haspopup="dialog"')
 ]]></text>
 					</layout>
-				</content><content uuid="c2u2Flw6W2U9xibuP0SGltA" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioSettingsDialog">
+				</content><content uuid="c2u2Flw6W2U9xibuP0SGltA" origin="a1SbDf6uzrOfBICdIgscZx4" type="tabs" section="modal">
 					<name>
 						<text xml:lang="en" slug="connector"><![CDATA[Edit connector]]></text>
+					</name>
+					<query connector="json"><![CDATA[{}]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('caption="Edit connector"')]]></text>
+					</layout>
+					<options>
+						<option ref="c5ConnGen3M7kP2wR8vN4xQ"><text xml:lang="en"><![CDATA[General]]></text></option>
+						<option ref="c6ConnOau9H4tL7zB3mY5pK"><text xml:lang="en"><![CDATA[OAuth]]></text></option>
+					</options>
+				</content><content uuid="c5ConnGen3M7kP2wR8vN4xQ" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioSettingsDialog">
+					<name>
+						<text xml:lang="en" slug="connector-general"><![CDATA[Edit connector general]]></text>
 					</name>
 					<query connector="wbol" parameters="/connectors"><![CDATA[(
 						$selected := "@connector";
 						$filter($, function($item) { $item.id = $selected }).{
-							"id": id, "name": name, "language": language ? language : "text",
+							"id": id, "name": name, "description": description ? description : "", "language": language ? language : "text",
 							"connection": connection ? connection : "",
 							"passwordEnv": passwordEnv ? passwordEnv : "",
+							"etagField": etagField ? etagField : "",
+							"passwordHint": hasPassword ? "Leave blank to keep current" : "",
+							"footer": "<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwdelete][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>Delete</button><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"
+						}
+					)]]></query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('footer="@@footer"')h('id;@@id')l('Name')e(';name;@@name')\rl('Description')e(';description;@@description')\a('placeholder="e.g. SAP ECC 6.0, Dynamics 365, HubSpot CRM"')\rl('Language')D('language;@@language;1;text;html;css;javascript;json;wbll;sql')\rl('Connection')e(';connection;@@connection')\a('placeholder="scheme://user\\@host/db;option=value"')\rl('Password env')e(';passwordEnv;@@passwordenv')\a('placeholder="ENV_VAR_NAME"')\rl('Password')w('password')\a('placeholder="@@passwordhint"')\rl('ETag field')e(';etagField;@@etagfield')b('.;stwupdate;wbol;/connectors/@@id')\a('hidden')t('OK')b('.;stwdelete;wbol;/connectors/@@id')\a('hidden')t('Delete')]]></text>
+					</layout>
+				</content><content uuid="c6ConnOau9H4tL7zB3mY5pK" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioSettingsDialog">
+					<name>
+						<text xml:lang="en" slug="connector-oauth"><![CDATA[Edit connector OAuth]]></text>
+					</name>
+					<query connector="wbol" parameters="/connectors"><![CDATA[(
+						$selected := "@connector";
+						$filter($, function($item) { $item.id = $selected }).{
+							"id": id,
 							"oauthTokenUrl": oauth.tokenUrl ? oauth.tokenUrl : "",
 							"oauthClientId": oauth.clientId ? oauth.clientId : "",
 							"oauthClientSecretEnv": oauth.clientSecretEnv ? oauth.clientSecretEnv : "",
@@ -7432,13 +7457,11 @@ fa('/stws/edit/connector')p('connector;@@id')f\a('onclick="_stwStudioOpenSetting
 							"oauthScope": oauth.scope ? oauth.scope : "",
 							"oauthResource": oauth.resource ? oauth.resource : "",
 							"oauthCsrfTokenUrl": oauth.csrfTokenUrl ? oauth.csrfTokenUrl : "",
-							"etagField": etagField ? etagField : "",
-							"passwordHint": hasPassword ? "Leave blank to keep current" : "",
-							"footer": "<button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwdelete][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>Delete</button><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"
+							"footer": "<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"
 						}
 					)]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Edit connector" footer="@@footer"')h('id;@@id')l('Name')e(';name;@@name')\rl('Language')D('language;@@language;1;text;html;css;javascript;json;wbll;sql')\rl('Connection')e(';connection;@@connection')\a('placeholder="scheme://user\\@host/db;option=value"')\rl('Password env')e(';passwordEnv;@@passwordenv')\a('placeholder="ENV_VAR_NAME"')\rl('Password')w('password')\a('placeholder="@@passwordhint"')\rl('OAuth token URL')e(';oauthTokenUrl;@@oauthtokenurl')\rl('OAuth client ID')e(';oauthClientId;@@oauthclientid')\rl('OAuth client secret env')e(';oauthClientSecretEnv;@@oauthclientsecretenv')\a('placeholder="ENV_VAR_NAME"')\rl('OAuth client authentication')D('oauthClientAuthMethod;@@oauthclientauthmethod;2;Form body;client_secret_post;HTTP Basic;client_secret_basic')\rl('OAuth scope')e(';oauthScope;@@oauthscope')\rl('OAuth resource')e(';oauthResource;@@oauthresource')\rl('OAuth CSRF token URL')e(';oauthCsrfTokenUrl;@@oauthcsrftokenurl')\rl('ETag field')e(';etagField;@@etagfield')b('.;stwupdate;wbol;/connectors/@@id')\a('hidden')t('OK')b('.;stwdelete;wbol;/connectors/@@id')\a('hidden')t('Delete')]]></text>
+						<text xml:lang="en"><![CDATA[\s('footer="@@footer"')h('id;@@id')l('Token URL')e(';oauthTokenUrl;@@oauthtokenurl')\rl('Client ID')e(';oauthClientId;@@oauthclientid')\rl('Client secret env')e(';oauthClientSecretEnv;@@oauthclientsecretenv')\a('placeholder="ENV_VAR_NAME"')\rl('Client authentication')D('oauthClientAuthMethod;@@oauthclientauthmethod;2;Form body;client_secret_post;HTTP Basic;client_secret_basic')\rl('Scope')e(';oauthScope;@@oauthscope')\rl('Resource')e(';oauthResource;@@oauthresource')\rl('CSRF token URL')e(';oauthCsrfTokenUrl;@@oauthcsrftokenurl')b('.;stwupdate;wbol;/connectors/@@id')\a('hidden')t('OK')]]></text>
 					</layout>
 				</content><content uuid="c71NWK9R5GFesJODcw6kjls" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioSettingsDialog">
 					<name>
@@ -7448,7 +7471,7 @@ fa('/stws/edit/connector')p('connector;@@id')f\a('onclick="_stwStudioOpenSetting
 						"footer": "<button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwsubmit][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"
 					}]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="New connector" footer="@@footer"')l('ID')e(';id;')\a('required')\rl('Name')e(';name;')\rl('Language')D('language;text;1;text;html;css;javascript;json;wbll;sql')\rl('Connection')e(';connection;')\a('placeholder="scheme://user\\@host/db;option=value"')\rl('Password env')e(';passwordEnv;')\a('placeholder="ENV_VAR_NAME"')\rl('Password')w('password')\rl('OAuth token URL')e(';oauthTokenUrl;')\rl('OAuth client ID')e(';oauthClientId;')\rl('OAuth client secret env')e(';oauthClientSecretEnv;')\a('placeholder="ENV_VAR_NAME"')\rl('OAuth client authentication')D('oauthClientAuthMethod;client_secret_post;2;Form body;client_secret_post;HTTP Basic;client_secret_basic')\rl('OAuth scope')e(';oauthScope;')\rl('OAuth resource')e(';oauthResource;')\rl('OAuth CSRF token URL')e(';oauthCsrfTokenUrl;')\rl('ETag field')e(';etagField;')b('.;stwsubmit;wbol;/connectors')\a('hidden')t('OK')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="New connector" footer="@@footer"')l('ID')e(';id;')\a('required')\rl('Name')e(';name;')\rl('Description')e(';description;')\a('placeholder="e.g. SAP ECC 6.0, Dynamics 365, HubSpot CRM"')\rl('Language')D('language;text;1;text;html;css;javascript;json;wbll;sql')\rl('Connection')e(';connection;')\a('placeholder="scheme://user\\@host/db;option=value"')\rl('Password env')e(';passwordEnv;')\a('placeholder="ENV_VAR_NAME"')\rl('Password')w('password')\rl('OAuth token URL')e(';oauthTokenUrl;')\rl('OAuth client ID')e(';oauthClientId;')\rl('OAuth client secret env')e(';oauthClientSecretEnv;')\a('placeholder="ENV_VAR_NAME"')\rl('OAuth client authentication')D('oauthClientAuthMethod;client_secret_post;2;Form body;client_secret_post;HTTP Basic;client_secret_basic')\rl('OAuth scope')e(';oauthScope;')\rl('OAuth resource')e(';oauthResource;')\rl('OAuth CSRF token URL')e(';oauthCsrfTokenUrl;')\rl('ETag field')e(';etagField;')b('.;stwsubmit;wbol;/connectors')\a('hidden')t('OK')]]></text>
 					</layout>
 				</content><content uuid="c3pl7PUEW2xK77bnaqpjzfn" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
 					<name>
