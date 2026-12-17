@@ -658,7 +658,7 @@ test("BPMN save serializes edits before submitting and blocks concurrent submiss
 });
 
 test("chart maps axis symbols to connector fields in order and preserves series and color values", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const chart = new STWChart({
 		uuid: "chart", subtype: "Chart",
 		layout: { en: `\\s('mode="line"')x('0.0000;Time;sec')y('0.0;Speed;km/h')z('0.00;Power;HP')y(';Distance;km')` }
@@ -690,7 +690,7 @@ test("chart maps axis symbols to connector fields in order and preserves series 
 });
 
 test("pivot renders recordset payload, infers field types, and parses WBLL settings", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const records = {
 		fields: ["Region", "Year", "Sales", "Units"],
 		rows: [
@@ -737,7 +737,7 @@ test("pivot renders recordset payload, infers field types, and parses WBLL setti
 });
 
 test("pivot validates settings and rejects unknown fields or unsupported modes", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const records = { fields: ["Region", "Sales"], rows: [{ Region: "North", Sales: 10 }] };
 	const create = settings => new STWPivot({ uuid: "piv-err", subtype: "Pivot", layout: { en: `\\s('${settings}')` } });
 
@@ -749,7 +749,7 @@ test("pivot validates settings and rejects unknown fields or unsupported modes",
 });
 
 test("pivot client runtime builds interactive matrix, aggregates, filters, swaps, drills down, and exports CSV", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const records = {
 		fields: ["Region", "Category", "Year", "Sales"],
 		rows: [
@@ -1011,7 +1011,7 @@ test("pivot client runtime builds interactive matrix, aggregates, filters, swaps
 });
 
 test("chart text respects the portal font size as the chart resizes", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const chart = new STWChart({ uuid: "chart", subtype: "Chart", layout: { en: `x(';Time')y(';Value')` } });
 	const html = await chart.render(null, session, { fields: ["time", "value"], rows: [{ time: 1, value: 2 }] });
 	const source = html.match(/<script name="STWChart"[^>]*>([\s\S]*?)<\/script>/)[1];
@@ -1049,7 +1049,7 @@ test("chart text respects the portal font size as the chart resizes", async () =
 });
 
 test("chart handles categorical colors, empty data and reports invalid configuration or values", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const create = layout => new STWChart({ uuid: "chart", subtype: "Chart", layout: { en: layout } });
 	const records = { fields: ["time", "value", "state"], rows: [{ time: 0, value: 1, state: "ready" }] };
 	const layout = `x(';Time')y(';Value')z(';State')`;
@@ -1074,7 +1074,7 @@ test("chart handles categorical colors, empty data and reports invalid configura
 });
 
 test("chart axis metadata does not change ordinary WBLL symbol rendering", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const result = await new STWLayout(`x('0.5')y('Label')z('End')`).render([], session.placeholders, session);
 	assert.match(result.HTML, /role="progressbar"/);
 	assert.match(result.HTML, /LabelEnd$/);
@@ -1274,7 +1274,7 @@ test("calendar month and week views use the selected session language for the we
 });
 
 test("Geomap selects configured layers and offers choices only when mode is absent", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const records = { fields: [], rows: [] };
 	const maps = [
 		{ uuid: "default" },
@@ -1312,7 +1312,7 @@ test("Geomap selects configured layers and offers choices only when mode is abse
 });
 
 test("Geomap window control restores the map and resizes Leaflet on close", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const html = await new STWGeomap({ uuid: "window", subtype: "Geomap" })
 		.render(null, session, { fields: [], rows: [] });
 	const script = html.match(/<script name="STWGeomap" onload="([^"]+)">([\s\S]*?)<\/script>/);
@@ -1345,13 +1345,13 @@ test("Geomap window control restores the map and resizes Leaflet on close", asyn
 });
 
 test("Geomap reports unsupported modes", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const map = new STWGeomap({ uuid: "invalid", subtype: "Geomap", layout: { en: `\\s('mode="satellite" ')` } });
 	await assert.rejects(map.render(null, session, { fields: [], rows: [] }), /Unsupported Geomap mode: satellite/);
 });
 
 test("Geomap renders connector rows as markers with row-specific popup layouts", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const map = new STWGeomap({
 		uuid: "markers", subtype: "Geomap",
 		layout: { en: `\\s('field="LATLNG" ')y('@@name')\\r y('@@value')j('globalThis.popupLoaded = true;')` }
@@ -1411,7 +1411,7 @@ test("Geomap renders connector rows as markers with row-specific popup layouts",
 });
 
 test("Geomap reports missing coordinate fields and invalid coordinates", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const createMap = layout => new STWGeomap({ uuid: "bad-coordinates", subtype: "Geomap", layout: { en: layout } });
 	const records = value => ({ fields: ["latlng"], rows: [{ latlng: value }] });
 	await assert.rejects(createMap("").render(null, session, records("0,0")), /requires a coordinate field/);
@@ -1514,7 +1514,7 @@ globalThis.events.push("@@value");
 });
 
 test("WBLL scripts render per table data row and in settings-driven contents", async () => {
-	const session = { placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
 	const table = new STWTable({
 		uuid: "script-table", subtype: "Table",
 		layout: { en: `l('Value')f j('globalThis.row = "@@value";')` }
@@ -14117,4 +14117,127 @@ test("stwCommon Log off and stwStudio Connector bindings and Element picker serv
 			else STWIndex.set(id, prev);
 		}
 	}
+});
+
+test("STWPortal resolves leading-slash UUIDs and handleHttp pushes GET /<uuid> over WebSocket", async () => {
+	const portal = STWPortal.instance;
+	const contentUuid = "cLeadingSlashTest000001";
+	const content = new STWText({ uuid: contentUuid, subtype: "Text", section: "modal", layout: { en: "t('Hello')" } });
+	content.isVisible = () => 1;
+	content.pathname = () => "/leading-slash-test";
+	const previousIndex = STWIndex.get(contentUuid);
+	STWIndex.set(contentUuid, content);
+	try {
+		assert.equal(portal.find({ placeholders: new Map() }, `/${contentUuid}`), content);
+		const resolved = portal.resolve({ placeholders: new Map() }, `/${contentUuid}?foo=bar`);
+		assert.equal(resolved?.element, content);
+
+		const messages = [];
+		const session = {
+			dev: false,
+			placeholders: new Map([["@@stwlanguage", "en"]]),
+			sockets: new Map([["tab", { send: data => messages.push(JSON.parse(data)) }]])
+		};
+		const response = await handleHttp(
+			new Request(`http://localhost/${contentUuid}?foo=bar`, { headers: { cookie: "sessionId=test" } }),
+			session,
+			"test"
+		);
+		assert.equal(response.status, 204);
+		assert.equal(messages.length, 1);
+		assert.equal(messages[0].id, contentUuid);
+		assert.equal(messages[0].section, "modal");
+		assert.match(messages[0].body, /Hello/);
+	} finally {
+		if (previousIndex === undefined) STWIndex.delete(contentUuid);
+		else STWIndex.set(contentUuid, previousIndex);
+	}
+});
+
+test("stwSC, stwGC, and stwCC set, read, and clear cookies in stwClient.js", async () => {
+	const clientSource = await readFile("public/scripts/stwClient.js", "utf8");
+	let cookieJar = new Map();
+	const documentStub = {
+		get cookie() {
+			return [...cookieJar.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+		},
+		set cookie(assignment) {
+			const [pair, ...attrs] = String(assignment).split(";");
+			const eq = pair.indexOf("=");
+			const name = pair.slice(0, eq).trim();
+			const value = pair.slice(eq + 1).trim();
+			const expired = attrs.some((a) => /^Expires=Thu, 01 Jan 1970/i.test(a.trim()));
+			if (expired) cookieJar.delete(name);
+			else cookieJar.set(name, value);
+		},
+		addEventListener() {}
+	};
+	const context = {
+		window: { self: null, top: null, addEventListener() {} },
+		document: documentStub,
+		sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+		crypto: { randomUUID: () => "00000000-0000-4000-8000-000000000001" },
+		WeakMap,
+		Set,
+		Map,
+		Date,
+		Event,
+		console,
+		setTimeout
+	};
+	context.window.self = context.window;
+	context.window.top = context.window;
+	runInNewContext(clientSource, context);
+
+	context.stwSC("pref_key", "a=1&b=2");
+	assert.equal(context.stwGC("pref_key"), "a=1&b=2");
+	assert.equal(context.stwGC("missing_key"), "");
+	context.stwCC("pref_key");
+	assert.equal(context.stwGC("pref_key"), "");
+});
+
+test("WBLL \\A and \\n semantics across List, Table, Form, and cell contexts", async () => {
+	const { STWLayout } = await import("../stwComponents/stwWBLL.js");
+	const session = { sessionId: "test-session", placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+
+	// 1. List: \A sets attributes on <li>
+	const listLayout = new STWLayout(`\\A('class="highlight" data-id="1"')f`);
+	const listOut = await listLayout.render(["name"], new Map([["@@name", "Alice"]]), session, "li");
+	assert.equal(listOut.HTML, `<li class="highlight" data-id="1">Alice</li>`);
+
+	// 2. Table: \A sets attributes on tbody <tr> without downgrading thead
+	const tableAttrsLayout = new STWLayout(`\\A('style="opacity:0.3" onclick="openRow()"')l('Name')f l('Role')f`);
+	const theadOut = await tableAttrsLayout.render(["name", "role"], new Map(), session, "thead");
+	assert.equal(theadOut.cols, 2);
+	assert.equal(theadOut.HTML, `<tr><th>Name</th><th>Role</th></tr>`);
+	const tbodyOut = await tableAttrsLayout.render(
+		["name", "role"],
+		new Map([["@@name", "Alice"], ["@@role", "Admin"]]),
+		session,
+		"tbody"
+	);
+	assert.equal(tbodyOut.HTML, `<tr style="opacity:0.3" onclick="openRow()"><td>Alice</td><td>Admin</td></tr>`);
+
+	// 3. Table: \n and \n\A open a sibling spanning <tr> without nested <tr>
+	const tableSpanLayout = new STWLayout(`l('Name')f l('Role')f\\n\\A('class="detail"')f`);
+	const spanHead = await tableSpanLayout.render(["name", "role", "note"], new Map(), session, "thead");
+	assert.equal(spanHead.cols, 2);
+	assert.equal(spanHead.HTML, `<tr><th>Name</th><th>Role</th></tr>`);
+	const spanBody = await tableSpanLayout.render(
+		["name", "role", "note"],
+		new Map([["@@name", "Alice"], ["@@role", "Admin"], ["@@note", "Extra"]]),
+		session,
+		"tbody"
+	);
+	assert.equal(spanBody.HTML, `<tr><td>Alice</td><td>Admin</td></tr><tr class="detail"><td colspan="2">Extra</td></tr>`);
+
+	// 4. Form: \A at start and \n('...') / \n\A('...') merge class/style onto <div class="stwLine"> and keep fields inside
+	const formLayout = new STWLayout(`\\A('class="band"')l('A')e\\n\\A('class="stickyBottom"')b(';stwsubmit')t('Save')`);
+	const formOut = await formLayout.render(["a"], new Map([["@@a", "1"]]), session, "");
+	assert.match(formOut.HTML, /^<div class="stwLine band" style="display:flex;flex-basis:100%;"><label for="stwE0">A<input[^>]*><\/label><\/div><div class="stwLine stickyBottom" style="display:flex;flex-basis:100%;"><button[^>]*>Save<\/button><\/div>$/);
+
+	// 5. Cell context (Calendar, Tree, Chart, Pivot): \A and \n are ignored
+	const cellLayout = new STWLayout(`\\A('class="ignored"')f\\n('class="ignored2"')f`);
+	const cellOut = await cellLayout.render(["a", "b"], new Map([["@@a", "1"], ["@@b", "2"]]), session, "cell");
+	assert.equal(cellOut.HTML, `12`);
 });

@@ -142,7 +142,7 @@ class STWPivot extends STWContent {
 		const layout = this.getLayout(session);
 		const layoutPlaceholders = new Map(placeholders);
 		layoutPlaceholders.set("@@stworigin", this.uuid);
-		const { settings } = await layout.render(fields, layoutPlaceholders, session, "", this.uuid);
+		const { settings } = await layout.render(fields, layoutPlaceholders, session, "cell", this.uuid);
 
 		const mode = String(settings.get("mode") ?? "interactive").trim().toLowerCase();
 		if (!VALID_MODES.has(mode)) throw new Error(`Unsupported pivot mode: ${mode}`);

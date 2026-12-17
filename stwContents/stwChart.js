@@ -25,7 +25,7 @@ class STWChart extends STWContent {
 		const layout = this.getLayout(session);
 		const layoutPlaceholders = new Map(placeholders);
 		layoutPlaceholders.set("@@stworigin", this.uuid);
-		const { settings, chartAxes } = await layout.render(records.fields, layoutPlaceholders, session, "", this.uuid);
+		const { settings, chartAxes } = await layout.render(records.fields, layoutPlaceholders, session, "cell", this.uuid);
 		const mode = settings.get("mode") ?? "line";
 		if (mode !== "line") throw new Error(`Unsupported chart mode: ${mode}`);
 		if (chartAxes.filter(axis => axis.axis === "x").length !== 1 ||

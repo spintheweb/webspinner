@@ -13,7 +13,7 @@ import { WBPL } from "./stwWBPL.js";
 import { signAction } from "./stwActionToken.js";
 import { newId } from "./stwIds.js";
 
-const WBLL = { a, A, b, c, C, d, D, e, f, h, i, j, k, l, L, m, n, o, O, r, s, S, t, u, v, w, x, y, z, $s, $A, $r, $n, $t, $mc };
+const WBLL = { a, A, b, c, C, d, D, e, f, h, i, j, k, l, L, m, n, o, O, r, s, S, t, u, v, w, x, y, z, $s, $A, $r, $n, $t, $mc, $formatAttrs: formatAttrs };
 const FLAGS = {
 	stwnone: 0,
 	stwinsert: 1,
@@ -197,16 +197,17 @@ class STWLayout {
 			}
 		}
 		for (let i2 = 0; i2 < code.length; ++i2) {
-			if (code[i2].startsWith("WBLL.$n") && code[i2 + 1]?.startsWith("WBLL.$A"))
+			if (code[i2].startsWith("WBLL.$n(") && code[i2 + 1]?.startsWith("WBLL.$A(")) {
+				code[i2 + 1] = code[i2 + 1].replace(/^WBLL\.\$A\(/, "WBLL.$n(");
 				code[i2] = "";
-			else
+			} else
 				code[i2] = code[i2].match(/^WBLL\.(\$s|\$mc|k|j)/) ? `${code[i2]};` : `await ${code[i2]}.$();`;
 		}
 
 		this.justSettings = !code.some((line) => line.startsWith("await "));
 		code.push(`runtime.HTML += [...runtime.Wrappers].reverse().map(el => \`</\${el}>\`).join("");`);
-		code.push(`let renderIn = ["thead", "tbody", "tfoot"].includes(runtime.RenderIn) ? "tr" : runtime.RenderIn;`);
-		code.push(`if (renderIn) runtime.HTML = \`<\${renderIn}>\${runtime.HTML}</\${renderIn}>\`;`);
+		code.push(`if (["thead", "tbody", "tfoot"].includes(runtime.TableSection) && !runtime.HasSpanRow) runtime.HTML = \`<tr\${runtime.TableSection === "tbody" ? WBLL.$formatAttrs(runtime.RowAttrs) : ""}>\${runtime.HTML}</tr>\`;`);
+		code.push(`else if (runtime.RenderIn === "li") runtime.HTML = \`<li\${WBLL.$formatAttrs(runtime.RowAttrs)}>\${runtime.HTML}</li>\`;`);
 		code.push(`runtime.Wrappers = [];`);
 
 		const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
@@ -239,7 +240,9 @@ class STWLayout {
 			Mode: FLAGS.stwnone,
 			HasRowActions: false,
 			HasKeyInput: false,
-			HasEmbeddedContent: false
+			HasEmbeddedContent: false,
+			RowAttrs: new Map(),
+			HasSpanRow: false
 		};
 		try {
 			await this.renderer(WBLL, WBPL, runtime);
@@ -266,6 +269,8 @@ class STWLayout {
 				runtime.Cols = 0;
 				runtime.Actions = "";
 				runtime.HTML = "";
+				runtime.RowAttrs = new Map();
+				runtime.HasSpanRow = false;
 				runtime.Mode = runtime.Flags & SEARCH_FILTER_FLAGS;
 				await this.renderer(WBLL, WBPL, runtime);
 				const searchCols = Math.max(runtime.Cols, 1) + (keyColumn ? 1 : 0) + (hasActionColumn ? 1 : 0);
@@ -296,6 +301,8 @@ class STWLayout {
 				runtime.Cols = 0;
 				runtime.Actions = "";
 				runtime.HTML = "";
+				runtime.RowAttrs = new Map();
+				runtime.HasSpanRow = false;
 				runtime.Mode = FLAGS.stwinsert;
 				await this.renderer(WBLL, WBPL, runtime);
 				const totalCols = Math.max(runtime.Cols, 1) + 1 + (hasActionColumn ? 1 : 0);
@@ -316,6 +323,8 @@ class STWLayout {
 				runtime.Cols = 0;
 				runtime.Actions = "";
 				runtime.HTML = "";
+				runtime.RowAttrs = new Map();
+				runtime.HasSpanRow = false;
 				runtime.HasKeyInput = false;
 				runtime.Mode = runtime.Flags & ROW_EDIT_FLAGS;
 				await this.renderer(WBLL, WBPL, runtime);
@@ -339,6 +348,8 @@ class STWLayout {
 				runtime.Cols = 0;
 				runtime.Actions = "";
 				runtime.HTML = "";
+				runtime.RowAttrs = new Map();
+				runtime.HasSpanRow = false;
 				runtime.HasKeyInput = false;
 				runtime.Mode = FLAGS.stwupdate;
 				await this.renderer(WBLL, WBPL, runtime);
@@ -403,18 +414,18 @@ class RootSymbol {
 		this.runtime = runtime;
 		this.tagName = tagName;
 		if (attrs)
-			for (const pair of attrs.matchAll(/([A-Za-z0-9:\-.]+)(?:="([^"]*)")?/g)) {
-				const [, key, value] = pair;
-				this.attrs.set(key, value ?? true);
-			}
+			for (const [key, value] of parseHtmlAttrs(attrs))
+				mergeAttr(this.attrs, key, value);
 	}
 
 	toString() {
-		const htmlAttrs = [...this.attrs.entries()].map(([key, value]) => value === true ? ` ${key}` : ` ${key}="${escapeAttribute(value)}"`).join("");
-		return `<${this.tagName}${htmlAttrs}>`;
+		if (!this.tagName) return "";
+		return `<${this.tagName}${formatAttrs(this.attrs)}>`;
 	}
 	
 	$() {
+		if (this.runtime.Downgrade && ["thead", "tfoot"].includes(this.runtime.TableSection))
+			return;
 		if (!["thead", "tbody", "tfoot"].includes(this.runtime.RenderIn))
 			this.runtime.HTML += this.toString();
 		else if (this.runtime.RenderIn === "thead" || this.runtime.RenderIn === "tfoot") {
@@ -452,10 +463,8 @@ class BaseSymbol extends RootSymbol {
 		attrs = WBPL(attrs, runtime.Placeholders);
 		if (!this.tagName)
 			this.tagName = "span";
-		for (const pair of attrs.matchAll(/([A-Za-z0-9:\-.]+)(?:="([^"]*)")?/g)) {
-			const [, key, value] = pair;
-			this.attrs.set(key, value ?? true);
-		}
+		for (const [key, value] of parseHtmlAttrs(attrs))
+			mergeAttr(this.attrs, key, value);
 		if (this instanceof FormSymbol && this.attrs.get("type") === "file") {
 			const upload = runtime.Uploads?.find((entry) => entry.name === this.attrs.get("name"));
 			if (upload) upload.multiple = this.attrs.has("multiple");
@@ -1520,6 +1529,18 @@ function readSettings(attrs, settings = new Map()) {
 	return settings;
 }
 function $A(attrs, index, runtime) {
+	runtime.Index = index;
+	if ((runtime.Mode & BLANK_DEFAULT_FLAGS) || runtime.RenderIn === "cell")
+		return new RootSymbol("", "", runtime);
+	attrs = WBPL(attrs ?? "", runtime.Placeholders);
+	if (runtime.RenderIn === "li" || runtime.RenderIn === "tbody") {
+		if (!runtime.RowAttrs) runtime.RowAttrs = new Map();
+		for (const [key, value] of parseHtmlAttrs(attrs))
+			mergeAttr(runtime.RowAttrs, key, value);
+		return new RootSymbol("", "", runtime);
+	}
+	if (runtime.RenderIn === "thead" || runtime.RenderIn === "tfoot")
+		return new RootSymbol("", "", runtime);
 	return WBLL.$n(attrs, index, runtime);
 }
 function $r(attrs, index, runtime) {
@@ -1533,23 +1554,31 @@ function $r(attrs, index, runtime) {
 }
 function $n(attrs, index, runtime) {
 	runtime.Index = index;
-	if (runtime.Mode & BLANK_DEFAULT_FLAGS)
+	if ((runtime.Mode & BLANK_DEFAULT_FLAGS) || runtime.RenderIn === "cell")
 		return new RootSymbol("", "", runtime);
-	closeAllBlocks(runtime);
-	attrs = WBPL(attrs, runtime.Placeholders);
-	if (!["thead", "tbody", "tfoot"].includes(runtime.RenderIn)) {
-		attrs = `style="display:flex;flex-basis:100%;" ${attrs || ""}`;
-		runtime.Wrappers.push("div");
-		return new RootSymbol(`class="stwLine"${attrs || ""}`, "div", runtime);
-	}
+	attrs = WBPL(attrs ?? "", runtime.Placeholders);
 	if (["thead", "tfoot"].includes(runtime.RenderIn)) {
+		closeAllBlocks(runtime, false);
 		runtime.RenderIn = "";
 		runtime.Downgrade = true;
 		return new RootSymbol("", "", runtime);
 	}
-	runtime.HTML += new RootSymbol(attrs, "tr", runtime).toString();
-	runtime.Wrappers.push("tr", "td");
-	return new RootSymbol(`colspan="${runtime.Cols}"`, "td", runtime);
+	if (runtime.RenderIn === "tbody") {
+		closeAllBlocks(runtime, true);
+		if (!runtime.HasSpanRow) {
+			runtime.HTML = `<tr${formatAttrs(runtime.RowAttrs)}>${runtime.HTML}</tr>`;
+			runtime.HasSpanRow = true;
+		}
+		runtime.HTML += new RootSymbol(attrs, "tr", runtime).toString();
+		runtime.Wrappers.push("tr", "td");
+		return new RootSymbol(`colspan="${runtime.Cols}"`, "td", runtime);
+	}
+	closeAllBlocks(runtime, true);
+	const symbol = new RootSymbol('class="stwLine" style="display:flex;flex-basis:100%;"', "div", runtime);
+	for (const [key, value] of parseHtmlAttrs(attrs))
+		mergeAttr(symbol.attrs, key, value);
+	runtime.Wrappers.push("div");
+	return symbol;
 }
 function $t(attrs, index, runtime) {
 	runtime.Index = index;
@@ -1639,15 +1668,57 @@ function formatDate(date, format, locale, timeZone) {
 	);
 }
 
+function parseHtmlAttrs(attrs) {
+	const pairs = [];
+	if (!attrs) return pairs;
+	for (const match of String(attrs).matchAll(/([A-Za-z0-9:\-.]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+		const [, key, dq, sq, bare] = match;
+		pairs.push([key, dq ?? sq ?? bare ?? true]);
+	}
+	return pairs;
+}
+
+function mergeAttr(map, key, value) {
+	const lower = key.toLowerCase();
+	if (lower === "class" && value !== true) {
+		const existingKey = [...map.keys()].find((k) => k.toLowerCase() === "class") ?? key;
+		const existing = String(map.get(existingKey) ?? "").trim();
+		const merged = [...new Set([...existing.split(/\s+/).filter(Boolean), ...String(value).split(/\s+/).filter(Boolean)])].join(" ");
+		map.set(existingKey, merged);
+		return;
+	}
+	if (lower === "style" && value !== true) {
+		const existingKey = [...map.keys()].find((k) => k.toLowerCase() === "style") ?? key;
+		const existing = String(map.get(existingKey) ?? "").trim();
+		const next = String(value).trim();
+		if (existing && next) {
+			map.set(existingKey, `${existing.replace(/;+$/, "")}; ${next}`);
+		} else {
+			map.set(existingKey, existing || next);
+		}
+		return;
+	}
+	map.set(key, value);
+}
+
+function formatAttrs(map) {
+	if (!map || map.size === 0) return "";
+	return [...map.entries()].map(([key, value]) => value === true ? ` ${key}` : ` ${key}="${escapeAttribute(value)}"`).join("");
+}
+
 function closeBlock(runtime) {
 	const tagName = runtime.Wrappers.pop();
 	if (tagName)
 		runtime.HTML += `</${tagName}>`;
 }
 
-function closeAllBlocks(runtime) {
-	while (runtime.Wrappers.length && !(runtime.RenderIn.startsWith("t") && runtime.Wrappers[0] === "tr"))
+function closeAllBlocks(runtime, closeRow = false) {
+	while (runtime.Wrappers.length) {
+		const top = runtime.Wrappers.at(-1);
+		if (!closeRow && ((runtime.RenderIn.startsWith("t") && top === "tr") || top === "div"))
+			break;
 		closeBlock(runtime);
+	}
 }
 
 function Field(runtime, separator = "") {

@@ -24,7 +24,7 @@ class STWCalendar extends STWContent {
 			for (const [name, value] of Object.entries(firstRow))
 				firstPlaceholders.set(`@@${name.toLowerCase()}`, String(value));
 		const layout = this.getLayout(session, "lf\\r".repeat(fields.length));
-		const firstRender = await layout.render(fields, firstPlaceholders, session, "", this.uuid, `stwFA${this.uuid}`);
+		const firstRender = await layout.render(fields, firstPlaceholders, session, "cell", this.uuid, `stwFA${this.uuid}`);
 		const settings = firstRender.settings;
 		const mode = String(settings.get("mode") ?? "month");
 		const datetimeField = String(settings.get("field") ?? "date");
@@ -38,7 +38,7 @@ class STWCalendar extends STWContent {
 			rowPlaceholders.set("@@stworigin", this.uuid);
 			for (const [name, value] of Object.entries(row))
 				rowPlaceholders.set(`@@${name.toLowerCase()}`, String(value));
-			return (await layout.render(fields, rowPlaceholders, session, "", this.uuid, `stwFA${this.uuid}`)).HTML;
+			return (await layout.render(fields, rowPlaceholders, session, "cell", this.uuid, `stwFA${this.uuid}`)).HTML;
 		};
 
 		const recordMap = {};

@@ -26,7 +26,7 @@ class STWTree extends STWContent {
 		for (const [key, value] of Object.entries(records.rows[0]))
 			if (value === null || typeof value !== "object")
 				initialPlaceholders.set(`@@${key.toLowerCase()}`, String(value ?? ""));
-		const { settings } = await layout.render(fields, initialPlaceholders, session, "", this.uuid);
+		const { settings } = await layout.render(fields, initialPlaceholders, session, "cell", this.uuid);
 		const pathField = String(settings.get("field") || "path");
 		if (!this.isHierarchicalData(records.rows) && !fields.includes(pathField))
 			throw new Error("In order to construct a tree from flat data, 'field' must be set to a valid field name containing path information&mdash;the path separator must be /.");
@@ -41,7 +41,7 @@ class STWTree extends STWContent {
 			const hasChildren = node.children?.length > 0;
 			// Branches below the root start collapsed; the client restores previously opened ones
 			const toggle = depth ? `<span style="display:inline-block;width:${0.75 * depth}rem"></span>${hasChildren ? `<i class="fa-light fa-angle-right"></i> ` : ""}` : "";
-			const html = (await layout.render(fields, placeholders, session, "", this.uuid)).HTML;
+			const html = (await layout.render(fields, placeholders, session, "cell", this.uuid)).HTML;
 			let children = "";
 			if (hasChildren) {
 				const siblings = new Set();
