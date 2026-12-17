@@ -251,6 +251,8 @@ class STWLayout {
 			const hasRowEdit = !isDisabled && hasKey && Boolean(runtime.Flags & ROW_EDIT_FLAGS);
 			const hasBulkEdit = runtime.AllowBulkEdit && !isDisabled && hasKey && !(runtime.Flags & FLAGS.stwcud);
 			const keyColumn = hasInsert || hasRowEdit;
+			const headerCols = runtime.Cols;
+			const tableCols = Math.max(headerCols, 1) + (keyColumn ? 1 : 0) + (runtime.HasRowActions ? 1 : 0);
 			let insertRow = "";
 			if (renderIn === "thead" && keyColumn) {
 				runtime.HTML = runtime.HTML.replace(/<tr(?=[\s>])[^>]*>/, "$&<th></th>");
@@ -371,6 +373,7 @@ class STWLayout {
 				settings: runtime.Settings,
 				HTML: bindUploadDefinitions(runtime.HTML + scripts, runtime.Uploads, session.sessionId),
 				insertRow: bindUploadDefinitions(insertRow, runtime.Uploads, session.sessionId),
+				cols: tableCols,
 				scripts,
 				chartAxes: runtime.ChartAxes,
 				hasEmbeddedContent: runtime.HasEmbeddedContent,

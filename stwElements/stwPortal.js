@@ -150,8 +150,9 @@ class STWPortal extends STWElement {
 	find(session, ref) {
 		if (typeof ref !== "string" || !ref) return null;
 		const target = ref.split(/[?#]/, 1)[0];
-		if (target.match(/^[xwapc][0-9a-zA-Z]{21,22}$/i)) {
-			return STWPortal.index.get(target) || null;
+		const uuidMatch = target.match(/^\/?([xwapc][0-9a-zA-Z]{21,22})$/i);
+		if (uuidMatch) {
+			return STWPortal.index.get(uuidMatch[1]) || null;
 		}
 		if (target === "/") {
 			return STWPortal.index.get(this.mainpage) || null;
@@ -168,8 +169,9 @@ class STWPortal extends STWElement {
 			return buildResolution(buildCanonicalTrail(node, target), node, target);
 		}
 		const targetRef = ref.split(/[?#]/, 1)[0];
-		if (/^[xwapc][0-9a-zA-Z]{21,22}$/i.test(targetRef)) {
-			const node = STWPortal.index.get(targetRef);
+		const uuidMatch = targetRef.match(/^\/?([xwapc][0-9a-zA-Z]{21,22})$/i);
+		if (uuidMatch) {
+			const node = STWPortal.index.get(uuidMatch[1]);
 			if (!node) return null;
 			const target = resolveShortcutTarget(node);
 			if (!target) return null;

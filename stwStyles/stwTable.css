@@ -59,3 +59,9 @@
 .stwTable table:has(.stwTableEditRow, .stwTableCancelRow) tr > td:first-child:not([colspan]) {
 	width: 1rem;
 }
+
+.stwTable tbody tr.stwTableBreakRow td {
+	background-color: var(--special-hover);
+	color: CanvasText;
+	font-weight: bold;
+}

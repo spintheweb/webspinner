@@ -3603,6 +3603,86 @@ test("placeholder names are normalized without changing their values", async () 
 	assert.equal(WBPL("@@MIXEDNAME", session.placeholders), "Value");
 });
 
+test("WBPL supports unquoted value lists and evaluates optional brackets before braces", () => {
+	assert.equal(
+		WBPL("SELECT * FROM t WHERE id IN (@ids...)", new PlaceholderMap([["@ids", "1, 2, 3"]])),
+		"SELECT * FROM t WHERE id IN (1,2,3)"
+	);
+	assert.equal(
+		WBPL("WHERE id IN (@@ids...)", new PlaceholderMap([["@@ids", 0]])),
+		"WHERE id IN (0)"
+	);
+	assert.equal(
+		WBPL("SELECT * FROM t {WHERE [id IN (@ids...)]} ORDER BY id", new PlaceholderMap([["@ids", " , "]])),
+		"SELECT * FROM t  ORDER BY id"
+	);
+	assert.equal(
+		WBPL("WHERE tag IN ('@tags'...)", new PlaceholderMap([["@tags", "O'Brien,Ada"]])),
+		"WHERE tag IN ('O''Brien','Ada')"
+	);
+
+	const twoClause = "SELECT * FROM t {WHERE [a = @a] AND [b = @b]} ORDER BY id";
+	assert.equal(
+		WBPL(twoClause, new PlaceholderMap([["@a", 1], ["@b", 2]])),
+		"SELECT * FROM t WHERE a = 1 AND b = 2 ORDER BY id"
+	);
+	assert.equal(
+		WBPL(twoClause, new PlaceholderMap([["@a", 1], ["@b", ""]])),
+		"SELECT * FROM t WHERE a = 1 ORDER BY id"
+	);
+	assert.equal(
+		WBPL(twoClause, new PlaceholderMap([["@a", ""], ["@b", 2]])),
+		"SELECT * FROM t WHERE b = 2 ORDER BY id"
+	);
+	assert.equal(
+		WBPL(twoClause, new PlaceholderMap([["@a", ""], ["@b", ""]])),
+		"SELECT * FROM t  ORDER BY id"
+	);
+
+	const threeClause = "SELECT * FROM t {WHERE [a = @a] AND [b = @b] AND [c = @c]} ORDER BY id";
+	assert.equal(
+		WBPL(threeClause, new PlaceholderMap([["@a", 1], ["@b", ""], ["@c", ""]])),
+		"SELECT * FROM t WHERE a = 1 ORDER BY id"
+	);
+	assert.equal(
+		WBPL(threeClause, new PlaceholderMap([["@a", ""], ["@b", 2], ["@c", ""]])),
+		"SELECT * FROM t WHERE b = 2 ORDER BY id"
+	);
+
+	const grouped = "SELECT * FROM t WHERE x = 1 {AND ([a = @a] OR [b = @b])} ORDER BY id";
+	assert.equal(
+		WBPL(grouped, new PlaceholderMap([["@a", 1], ["@b", ""]])),
+		"SELECT * FROM t WHERE x = 1 AND (a = 1) ORDER BY id"
+	);
+	assert.equal(
+		WBPL(grouped, new PlaceholderMap([["@a", ""], ["@b", 2]])),
+		"SELECT * FROM t WHERE x = 1 AND (b = 2) ORDER BY id"
+	);
+	assert.equal(
+		WBPL(grouped, new PlaceholderMap([["@a", ""], ["@b", ""]])),
+		"SELECT * FROM t WHERE x = 1  ORDER BY id"
+	);
+
+	const commaSet = "UPDATE t {SET [a = @a], [b = @b]} WHERE id = 1";
+	assert.equal(
+		WBPL(commaSet, new PlaceholderMap([["@a", 1], ["@b", ""]])),
+		"UPDATE t SET a = 1 WHERE id = 1"
+	);
+	assert.equal(
+		WBPL(commaSet, new PlaceholderMap([["@a", ""], ["@b", 2]])),
+		"UPDATE t SET b = 2 WHERE id = 1"
+	);
+	assert.equal(
+		WBPL(commaSet, new PlaceholderMap([["@a", ""], ["@b", ""]])),
+		"UPDATE t  WHERE id = 1"
+	);
+
+	assert.equal(
+		WBPL("SELECT [fId] FROM [t] {WHERE [fId = @id]}", new PlaceholderMap([["@id", 42]])),
+		"SELECT [fId] FROM [t] WHERE fId = 42"
+	);
+});
+
 test("content record placeholders use lowercase names", async () => {
 	const content = new STWList({ uuid: "list-Mixed", subtype: "List" });
 	const seen = [];
@@ -5635,6 +5715,68 @@ test("table rows and WBPL preserve numeric key value 0 for view, update, and del
 	const editableTemplates = [...editableHtml.matchAll(/<template class="stwTableEditTemplate">([\s\S]*?)<\/template>/g)].map((m) => m[1]);
 	assert.match(editableTemplates[1], /name="id"[^>]*form="stwFEtbl-zero-ed"[^>]*value="0"/);
 	assert.match(editableHtml, /<\/template><\/td><td>0<\/td><td>Zero<\/td><\/tr>/);
+});
+
+test("table break setting inserts group header rows with accurate colspan", async () => {
+	const placeholders = new Map([["@@stwlanguage", "en"]]);
+	const session = { sessionId: "break-table-session", placeholders, baseurl: "localhost", tz: "UTC" };
+
+	// Simple table: case-insensitive break="group" matching "Group", consecutive duplicates grouped, numeric 0 and HTML supported
+	const simpleTable = new STWTable({
+		uuid: "tbl-break-simple",
+		subtype: "Table",
+		layout: { en: "\\s('break=\"group\"') hl('Name')f l('Value')f" }
+	});
+	const simpleHtml = await simpleTable.render(null, session, {
+		fields: ["id", "name", "value", "Group"],
+		rows: [
+			{ id: 1, name: "Alpha", value: "10", Group: "<b>Group A</b>" },
+			{ id: 2, name: "Beta", value: "20", Group: "<b>Group A</b>" },
+			{ id: 3, name: "Gamma", value: "30", Group: 0 }
+		]
+	});
+	const simpleBreakMatches = [...simpleHtml.matchAll(/<tr class="stwTableBreakRow"><td colspan="(\d+)">([\s\S]*?)<\/td><\/tr>/g)];
+	assert.equal(simpleBreakMatches.length, 2);
+	assert.equal(simpleBreakMatches[0][1], "2");
+	assert.equal(simpleBreakMatches[0][2], "<b>Group A</b>");
+	assert.equal(simpleBreakMatches[1][1], "2");
+	assert.equal(simpleBreakMatches[1][2], "0");
+
+	// Editable table with key="id", stwinsert, stwupdate, and a non-CRUD row action button (leading edit col + 2 data cols + trailing action col = 4)
+	const fullTable = new STWTable({
+		uuid: "tbl-break-full",
+		subtype: "Table",
+		layout: { en: "\\s('key=\"id\" break=\"grp\"') hl('Name')e l('Note')f b(';stwinsert') b(';stwupdate') b(';stwsubmit;data;select 1')t('Run')" }
+	});
+	const fullHtml = await fullTable.render(null, session, {
+		fields: ["id", "name", "note", "grp"],
+		rows: [
+			{ id: 1, name: "One", note: "First", grp: "G1" },
+			{ id: 2, name: "Two", note: "Second", grp: "G2" }
+		]
+	});
+	const insertIdx = fullHtml.indexOf('data-stw-insert-row');
+	const firstBreakIdx = fullHtml.indexOf('<tr class="stwTableBreakRow"><td colspan="4">G1</td></tr>');
+	const secondBreakIdx = fullHtml.indexOf('<tr class="stwTableBreakRow"><td colspan="4">G2</td></tr>');
+	assert.ok(insertIdx !== -1 && firstBreakIdx > insertIdx && secondBreakIdx > firstBreakIdx);
+
+	// Unknown break field or empty rows emit no break rows
+	const missingFieldTable = new STWTable({
+		uuid: "tbl-break-missing",
+		subtype: "Table",
+		layout: { en: "\\s('break=\"missing\"') l('Name')f" }
+	});
+	const missingHtml = await missingFieldTable.render(null, session, {
+		fields: ["name"],
+		rows: [{ name: "Only" }]
+	});
+	assert.doesNotMatch(missingHtml, /stwTableBreakRow/);
+
+	const emptyRowsHtml = await simpleTable.render(null, session, {
+		fields: ["id", "name", "value", "Group"],
+		rows: []
+	});
+	assert.doesNotMatch(emptyRowsHtml, /stwTableBreakRow/);
 });
 
 test("keyed table without CUD buttons renders all rows editable and a single thead stwupdate button", async () => {
@@ -11907,7 +12049,7 @@ test("Graph renders Markov process SVG with nodes, curved opposing edges, self-l
 	const editableGraph = new STWGraph({
 		uuid: "graph-ed",
 		subtype: "Graph",
-		layout: { en: "\\s('field=\"spec\" key=\"id\"') h('id;@@id') l('Spec')e(';spec;@@spec') l('Note')e(';note;@@note') b(';stwupdate') b(';stwinsert') b(';stwdelete')" }
+		layout: { en: "\\s('field=\"spec\" key=\"id\" mode=\"edit\"') h('id;@@id') l('Spec')e(';spec;@@spec') l('Note')e(';note;@@note') b(';stwupdate') b(';stwinsert') b(';stwdelete')" }
 	});
 	const edHtml = await editableGraph.render(null, session, records);
 	const edData = JSON.parse(Buffer.from(edHtml.match(/data-stw-graph="([^"]+)"/)[1], "base64").toString("utf8"));
@@ -11919,7 +12061,7 @@ test("Graph renders Markov process SVG with nodes, curved opposing edges, self-l
 	const disabledGraph = new STWGraph({
 		uuid: "graph-dis",
 		subtype: "Graph",
-		layout: { en: "\\s('field=\"spec\" key=\"id\" disabled') l('Note')e(';note;@@note') b(';stwupdate') b(';stwinsert')" }
+		layout: { en: "\\s('field=\"spec\" key=\"id\" mode=\"edit\" disabled') l('Note')e(';note;@@note') b(';stwupdate') b(';stwinsert')" }
 	});
 	const disHtml = await disabledGraph.render(null, session, records);
 	const disData = JSON.parse(Buffer.from(disHtml.match(/data-stw-graph="([^"]+)"/)[1], "base64").toString("utf8"));
@@ -12523,7 +12665,7 @@ test("STWImagemap parses descriptors, renders view/edit modes, scales coordinate
 	const disabledEditHtml = await new STWImagemap({
 		uuid: "im-disabled",
 		subtype: "Imagemap",
-		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" key="id" disabled\') l(\'Label\')e(\';label;@@label\') b(\';stwinsert\') b(\';stwupdate\')' }
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" key="id" mode="edit" disabled\') l(\'Label\')e(\';label;@@label\') b(\';stwinsert\') b(\';stwupdate\')' }
 	}).render(null, session, records);
 	assert.equal(JSON.parse(Buffer.from(disabledEditHtml.match(/data-stw-imagemap="([^"]+)"/)[1], "base64").toString("utf8")).editMode, false);
 	assert.doesNotMatch(disabledEditHtml, /class="stwImagemapToolbar"/);
@@ -12532,7 +12674,7 @@ test("STWImagemap parses descriptors, renders view/edit modes, scales coordinate
 	const editMap = new STWImagemap({
 		uuid: "im-edit",
 		subtype: "Imagemap",
-		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" key="id"\') h(\'id;@@id\') l(\'Area\')e(\';area;@@area\') l(\'Label\')e(\';label;@@label\') b(\';stwinsert\') b(\';stwupdate\') b(\';stwdelete\')' }
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" key="id" mode="edit"\') h(\'id;@@id\') l(\'Area\')e(\';area;@@area\') l(\'Label\')e(\';label;@@label\') b(\';stwinsert\') b(\';stwupdate\') b(\';stwdelete\')' }
 	});
 	const editHtml = await editMap.render(null, session, records);
 	assert.match(editHtml, /class="stwImagemapToolbar"/);
@@ -12712,6 +12854,125 @@ test("STWImagemap parses descriptors, renders view/edit modes, scales coordinate
 	// Verify updated showcase content in .data/webbase.wbol parses cleanly
 	const webbaseXml = await readFile("./.data/webbase.wbol", "utf8");
 	assert.equal(WBOL(webbaseXml).type, "Portal");
+});
+
+test("BPMN, Graph, and Imagemap align mode, disabled/enabled, and stw field validation", async () => {
+	const session = { sessionId: "align-session", placeholders: new Map([["@@stwlanguage", "en"]]), langs: ["en"], baseurl: "localhost", tz: "UTC" };
+
+	// STWBPMN: omitted mode defaults to view, case-insensitive mode, disabled/enabled downgrade to view
+	const bpmnRecords = { fields: ["id", "xml"], rows: [{ id: "1", xml: "<definitions/>" }] };
+	const bpmnDefault = await new STWBPMN({
+		uuid: "bpmn-default", subtype: "Bpmn",
+		layout: { en: '\\s(\'field="xml"\')b(\'.;stwupdate\')' }
+	}).render(null, session, bpmnRecords);
+	assert.equal(JSON.parse(Buffer.from(bpmnDefault.match(/data-stw-bpmn="([^"]+)"/)[1], "base64").toString("utf8")).mode, "view");
+	assert.doesNotMatch(bpmnDefault, /<form|data-stw-action-token=/);
+
+	const bpmnEditUpper = await new STWBPMN({
+		uuid: "bpmn-upper", subtype: "Bpmn",
+		layout: { en: '\\s(\'field="xml" mode="EDIT"\')b(\'.;stwupdate\')' }
+	}).render(null, session, bpmnRecords);
+	assert.equal(JSON.parse(Buffer.from(bpmnEditUpper.match(/data-stw-bpmn="([^"]+)"/)[1], "base64").toString("utf8")).mode, "edit");
+	assert.match(bpmnEditUpper, /bpmn-modeler\.production\.min\.js/);
+
+	for (const flag of ['disabled', 'enabled="false"']) {
+		const downgraded = await new STWBPMN({
+			uuid: "bpmn-dis", subtype: "Bpmn",
+			layout: { en: `\\s('field="xml" mode="edit" ${flag}')b('.;stwupdate')` }
+		}).render(null, session, bpmnRecords);
+		assert.equal(JSON.parse(Buffer.from(downgraded.match(/data-stw-bpmn="([^"]+)"/)[1], "base64").toString("utf8")).mode, "view");
+		assert.match(downgraded, /bpmn-navigated-viewer\.production\.min\.js/);
+		assert.doesNotMatch(downgraded, /<form|data-stw-action-token=/);
+	}
+
+	// STWGraph: omitted mode defaults to view even with key+CUD, mode="view" suppresses CUD, mode="edit" enables, enabled="false" downgrades, stw* rejected
+	const graphRecords = {
+		fields: ["id", "spec", "note"],
+		rows: [{ id: "1", spec: "node; 100,100; A", note: "Alpha" }]
+	};
+	const graphDefaultHtml = await new STWGraph({
+		uuid: "graph-default", subtype: "Graph",
+		layout: { en: '\\s(\'field="spec" key="id"\') h(\'id;@@id\') l(\'Note\')e(\';note;@@note\') b(\';stwinsert\') b(\';stwupdate\')' }
+	}).render(null, session, graphRecords);
+	const graphDefaultData = JSON.parse(Buffer.from(graphDefaultHtml.match(/data-stw-graph="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(graphDefaultData.mode, "view");
+	assert.deepEqual(graphDefaultData.editable, { update: false, insert: false, delete: false });
+
+	const graphViewHtml = await new STWGraph({
+		uuid: "graph-view", subtype: "Graph",
+		layout: { en: '\\s(\'field="spec" key="id" mode="view"\') h(\'id;@@id\') l(\'Note\')e(\';note;@@note\') b(\';stwinsert\') b(\';stwupdate\') b(\';stwdelete\')' }
+	}).render(null, session, graphRecords);
+	const graphViewData = JSON.parse(Buffer.from(graphViewHtml.match(/data-stw-graph="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(graphViewData.mode, "view");
+	assert.deepEqual(graphViewData.editable, { update: false, insert: false, delete: false });
+	assert.equal(graphViewData.insertHTML, "");
+
+	const graphEditHtml = await new STWGraph({
+		uuid: "graph-edit", subtype: "Graph",
+		layout: { en: '\\s(\'field="spec" key="id" mode="edit"\') h(\'id;@@id\') l(\'Note\')e(\';note;@@note\') b(\';stwinsert\') b(\';stwupdate\')' }
+	}).render(null, session, graphRecords);
+	const graphEditData = JSON.parse(Buffer.from(graphEditHtml.match(/data-stw-graph="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(graphEditData.mode, "edit");
+	assert.equal(graphEditData.editable.insert, true);
+	assert.equal(graphEditData.editable.update, true);
+
+	const graphDisabledHtml = await new STWGraph({
+		uuid: "graph-enfalse", subtype: "Graph",
+		layout: { en: '\\s(\'field="spec" key="id" mode="edit" enabled="false"\') l(\'Note\')e(\';note;@@note\') b(\';stwupdate\')' }
+	}).render(null, session, graphRecords);
+	assert.equal(JSON.parse(Buffer.from(graphDisabledHtml.match(/data-stw-graph="([^"]+)"/)[1], "base64").toString("utf8")).mode, "view");
+
+	await assert.rejects(
+		new STWGraph({ uuid: "g-badmode", subtype: "Graph", layout: { en: '\\s(\'field="spec" mode="other"\')' } }).render(null, session, graphRecords),
+		/Unsupported Graph mode/
+	);
+	await assert.rejects(
+		new STWGraph({ uuid: "g-stw", subtype: "Graph", layout: { en: '\\s(\'field="stwSpec"\')' } }).render(null, session, { fields: ["stwSpec"], rows: [] }),
+		/reserved stw prefix/
+	);
+
+	// STWImagemap: omitted mode defaults to view even with key+CUD, mode="view" suppresses editMode/toolbar, mode="edit" enables, enabled="false" downgrades, invalid mode rejected
+	const imRecords = {
+		fields: ["id", "area", "label"],
+		rows: [{ id: "1", area: "rect:10,20,30,40", label: "Box" }]
+	};
+	const imDefaultHtml = await new STWImagemap({
+		uuid: "im-default", subtype: "Imagemap",
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" key="id"\') h(\'id;@@id\') l(\'Area\')e(\';area;@@area\') b(\';stwinsert\') b(\';stwupdate\')' }
+	}).render(null, session, imRecords);
+	const imDefaultData = JSON.parse(Buffer.from(imDefaultHtml.match(/data-stw-imagemap="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(imDefaultData.mode, "view");
+	assert.equal(imDefaultData.editMode, false);
+	assert.doesNotMatch(imDefaultHtml, /class="stwImagemapToolbar"/);
+
+	const imViewHtml = await new STWImagemap({
+		uuid: "im-mode-view", subtype: "Imagemap",
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" key="id" mode="view"\') h(\'id;@@id\') l(\'Area\')e(\';area;@@area\') b(\';stwinsert\') b(\';stwupdate\')' }
+	}).render(null, session, imRecords);
+	const imViewData = JSON.parse(Buffer.from(imViewHtml.match(/data-stw-imagemap="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(imViewData.mode, "view");
+	assert.equal(imViewData.editMode, false);
+	assert.doesNotMatch(imViewHtml, /class="stwImagemapToolbar"/);
+
+	const imEditHtml = await new STWImagemap({
+		uuid: "im-mode-edit", subtype: "Imagemap",
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" key="id" mode="edit"\') h(\'id;@@id\') l(\'Area\')e(\';area;@@area\') b(\';stwinsert\') b(\';stwupdate\')' }
+	}).render(null, session, imRecords);
+	const imEditData = JSON.parse(Buffer.from(imEditHtml.match(/data-stw-imagemap="([^"]+)"/)[1], "base64").toString("utf8"));
+	assert.equal(imEditData.mode, "edit");
+	assert.equal(imEditData.editMode, true);
+	assert.match(imEditHtml, /class="stwImagemapToolbar"/);
+
+	const imDisabledHtml = await new STWImagemap({
+		uuid: "im-enfalse", subtype: "Imagemap",
+		layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" key="id" mode="edit" enabled="false"\') h(\'id;@@id\') b(\';stwupdate\')' }
+	}).render(null, session, imRecords);
+	assert.equal(JSON.parse(Buffer.from(imDisabledHtml.match(/data-stw-imagemap="([^"]+)"/)[1], "base64").toString("utf8")).mode, "view");
+
+	await assert.rejects(
+		new STWImagemap({ uuid: "im-badmode", subtype: "Imagemap", layout: { en: '\\s(\'src="/media/Logo_256x256.png" field="area" mode="other"\')' } }).render(null, session, imRecords),
+		/Unsupported Imagemap mode/
+	);
 });
 
 test("WBLL compiler safely escapes backslashes in string arguments", async () => {

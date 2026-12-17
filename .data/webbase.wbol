@@ -670,7 +670,7 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
-				</content><content uuid="c3wlBbkAmqeXp1h6wE8T6FS" origin="w4xSP56cYx8n53DB5oxNXXH" type="chart" section="leftPanel" sequence="12">
+				</content><content uuid="c3wlBbkAmqeXp1h6wE8T6FS" origin="w4xSP56cYx8n53DB5oxNXXH" type="chart" section="leftPanel" sequence="14">
 					<name>
 						<text xml:lang="en" slug="line-chart"><![CDATA[Line Chart]]></text>
 					</name>
@@ -696,7 +696,7 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
-				</content><content uuid="c4cD4V7unAZJo9aUXtrZRoH" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" sequence="1">
+				</content><content uuid="c4cD4V7unAZJo9aUXtrZRoH" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" sequence="1" verified="false">
 					<name>
 						<text xml:lang="en" slug="files"><![CDATA[Files]]></text>
 					</name>
@@ -738,7 +738,8 @@ if (sortField === "name") {
 console.log(JSON.stringify(items.map(({ name, type, size }) =&gt; ({ name, type, size }))));</query>
 				<layout><text xml:lang="it">l('Name;name')f
 l('Type;type')f
-l('Size;size')f</text></layout></content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i" origin="w4xSP56cYx8n53DB5oxNXXH" type="list" sequence="5">
+l('Size;size')f</text><text xml:lang="en">l('Name;name')f
+l('Type;type')f</text></layout></content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i" origin="w4xSP56cYx8n53DB5oxNXXH" type="list" sequence="5">
 					<name>
 						<text xml:lang="en" slug="objects"><![CDATA[Objects]]></text>
 					</name>

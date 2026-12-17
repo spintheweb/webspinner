@@ -40,11 +40,26 @@ class STWTable extends STWContent {
 			? await STWConnectors.withContent(this, () => STWConnectors.getType(this.connector, session))
 			: null;
 		const allowBulkEdit = !["mysql", "postgres", "mssql"].includes(type);
-		let { settings, HTML: body, insertRow = "" } = await layout.render(records.fields, placeholders, session, "thead", this.uuid, false, allowBulkEdit);
+		let { settings, HTML: body, insertRow = "", cols = 1 } = await layout.render(records.fields, placeholders, session, "thead", this.uuid, false, allowBulkEdit);
 		let row = 0, rows = Number(settings.get("rows"));
 		rows = rows > 0 ? rows : 25;
+		const breakSetting = String(settings.get("break") ?? "").trim();
+		const breakField = breakSetting
+			? records.fields.find((field) => field.toLowerCase() === breakSetting.toLowerCase())
+			: undefined;
+		let hasCurrentBreak = false;
+		let currentBreak = "";
 		body = `<thead>${body}</thead><tbody>${insertRow}`;
 		while (row < records.rows.length) {
+			if (breakField !== undefined) {
+				const rawBreak = records.rows[row]?.[breakField];
+				const breakValue = rawBreak === 0 ? "0" : String(rawBreak ?? "");
+				if (!hasCurrentBreak || breakValue !== currentBreak) {
+					body += `<tr class="stwTableBreakRow"><td colspan="${cols}">${breakValue}</td></tr>`;
+					currentBreak = breakValue;
+					hasCurrentBreak = true;
+				}
+			}
 			body += (await layout.render(records.fields, placeholders, session, "tbody", this.uuid, false, allowBulkEdit)).HTML;
 			if (++row >= records.rows.length || row >= rows)
 				break;

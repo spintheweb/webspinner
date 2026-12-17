@@ -4,9 +4,10 @@
  * Renders directed or undirected graphs (such as Markov processes, state
  * machines, and networks) from connector records using native SVG circles,
  * straight/curved edges, self-loops, arrowheads, and per-record WBLL modal
- * dialogs. When `b(';stwupdate')` or `b(';stwinsert')` is present (and not
- * disabled), nodes can be dragged to save new coordinates and new nodes/edges
- * can be inserted through the record's WBLL form.
+ * dialogs. When `mode="edit"` is set (defaulting to `view`) alongside
+ * `b(';stwupdate')` or `b(';stwinsert')` (and not disabled), nodes can be
+ * dragged to save new coordinates and new nodes/edges can be inserted through
+ * the record's WBLL form.
  *
  * @author Giancarlo
  * @version 1.0.0
@@ -16,6 +17,7 @@
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
 import { STWContent } from "../stwElements/stwContent.js";
+import { parseSettingBoolean } from "../stwComponents/stwWBLL.js";
 
 const COORD_RE = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))$/;
 const VALID_EDGE_STYLES = new Set(["auto", "curved", "straight"]);
@@ -207,6 +209,14 @@ class STWGraph extends STWContent {
 		const probe = await layout.render(records.fields || [], probePlaceholders, session, "", this.uuid);
 		const settings = probe.settings;
 
+		const rawMode = String(settings.get("mode") ?? "view").trim().toLowerCase();
+		if (!["view", "edit"].includes(rawMode)) {
+			throw new Error(`Unsupported Graph mode: ${rawMode}`);
+		}
+		const disabled = (settings.has("disabled") && parseSettingBoolean(settings.get("disabled")))
+			|| (settings.has("enabled") && !parseSettingBoolean(settings.get("enabled")));
+		const allowEdit = !disabled && rawMode === "edit";
+
 		const edgeStyle = String(settings.get("edges") ?? "auto").trim().toLowerCase();
 		if (!VALID_EDGE_STYLES.has(edgeStyle)) {
 			throw new Error(`Unsupported Graph edges style: ${edgeStyle}`);
@@ -214,6 +224,9 @@ class STWGraph extends STWContent {
 		const radius = NODE_RADIUS;
 
 		const fieldSetting = settings.get("field");
+		if (typeof fieldSetting === "string" && fieldSetting.trim().toLowerCase().startsWith("stw")) {
+			throw new Error(`Graph descriptor field cannot use the reserved stw prefix: ${fieldSetting.trim()}`);
+		}
 		const keySetting = settings.get("key");
 		const descriptorFieldName = (records.fields || []).find(
 			(name) => typeof fieldSetting === "string" && name.toLowerCase() === fieldSetting.toLowerCase()
@@ -251,9 +264,9 @@ class STWGraph extends STWContent {
 			}
 			let { HTML } = await layout.render(records.fields, rowPlaceholders, session, "", this.uuid);
 			HTML = wrapActionHtml(HTML);
-			if (HTML.includes('value="stwupdate"') && HTML.includes("data-stw-action-token")) canUpdate = true;
-			if (HTML.includes('value="stwdelete"') && HTML.includes("data-stw-action-token")) canDelete = true;
-			if (HTML.includes('value="stwinsert"') && HTML.includes("data-stw-action-token")) canInsert = true;
+			if (allowEdit && HTML.includes('value="stwupdate"') && HTML.includes("data-stw-action-token")) canUpdate = true;
+			if (allowEdit && HTML.includes('value="stwdelete"') && HTML.includes("data-stw-action-token")) canDelete = true;
+			if (allowEdit && HTML.includes('value="stwinsert"') && HTML.includes("data-stw-action-token")) canInsert = true;
 
 			if (parsed.kind === "node") {
 				if (nodeIds.has(parsed.id)) {
@@ -278,7 +291,7 @@ class STWGraph extends STWContent {
 		assignAutoPositions(nodes, radius);
 
 		let insertHTML = "";
-		if (probe.HTML.includes('value="stwinsert"') && probe.HTML.includes("data-stw-action-token")) {
+		if (allowEdit && probe.HTML.includes('value="stwinsert"') && probe.HTML.includes("data-stw-action-token")) {
 			canInsert = true;
 		}
 		if (canInsert) {
@@ -293,6 +306,7 @@ class STWGraph extends STWContent {
 
 		const payload = {
 			uuid: this.uuid,
+			mode: (canInsert || canUpdate || canDelete) ? "edit" : "view",
 			field: descriptorFieldName || (typeof fieldSetting === "string" ? fieldSetting : ""),
 			key: typeof keySetting === "string" ? keySetting : "",
 			edgesStyle: edgeStyle,

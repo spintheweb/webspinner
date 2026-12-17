@@ -66,6 +66,24 @@ function stwToggleCollapse(event) {
 		el.closest("article").querySelectorAll(":scope>:not(h1)").forEach(child => child.classList.remove("stwHide"));
 }
 
+function stwSC(name, value, days = 365) {
+	if (value === null || value === undefined) return stwCC(name);
+	const expires = new Date(Date.now() + days * 864e5).toUTCString();
+	document.cookie = `${encodeURIComponent(name)}=${encodeURIComponent(value)};Path=/;Expires=${expires};SameSite=Lax`;
+}
+
+function stwCC(name) {
+	document.cookie = `${encodeURIComponent(name)}=;Path=/;Expires=Thu, 01 Jan 1970 00:00:01 GMT;SameSite=Lax`;
+}
+
+function stwGC(name) {
+	const prefix = `${encodeURIComponent(name)}=`;
+	for (const part of document.cookie ? document.cookie.split("; ") : []) {
+		if (part.startsWith(prefix)) return decodeURIComponent(part.slice(prefix.length));
+	}
+	return "";
+}
+
 function _isStudioPage() {
 	return /^\/stws(?:\/|$)/.test(window.location.pathname);
 }

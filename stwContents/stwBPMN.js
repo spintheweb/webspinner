@@ -7,6 +7,7 @@
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
 import { STWContent } from "../stwElements/stwContent.js";
+import { parseSettingBoolean } from "../stwComponents/stwWBLL.js";
 
 class STWBPMN extends STWContent {
 	icon = "diagram-project";
@@ -16,9 +17,12 @@ class STWBPMN extends STWContent {
 		const { settings, HTML } = await this.getLayout(session).render(
 			records.fields, layoutPlaceholders, session, "", this.uuid
 		);
-		const mode = settings.get("mode") ?? "view";
-		if (!["view", "edit"].includes(mode))
-			throw new Error(`Unsupported BPMN mode: ${mode}`);
+		const rawMode = String(settings.get("mode") ?? "view").trim().toLowerCase();
+		if (!["view", "edit"].includes(rawMode))
+			throw new Error(`Unsupported BPMN mode: ${rawMode}`);
+		const disabled = (settings.has("disabled") && parseSettingBoolean(settings.get("disabled")))
+			|| (settings.has("enabled") && !parseSettingBoolean(settings.get("enabled")));
+		const mode = disabled ? "view" : rawMode;
 		const field = settings.get("field");
 		if (typeof field !== "string" || !field)
 			throw new Error("BPMN requires an XML field in the field setting");

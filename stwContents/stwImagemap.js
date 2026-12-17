@@ -5,8 +5,8 @@
  * synchronized SVG highlight overlay from connector records. Supports view-mode
  * WBLL navigation (`a(...)p(...)f(...)`), modal embed loading (`o(...)`), and
  * rich dialog fallbacks, plus interactive SVG shape creation and handle-based
- * editing when `key` and CUD action buttons (`stwinsert`, `stwupdate`,
- * `stwdelete`) are configured.
+ * editing when `mode="edit"` (defaulting to `view`), `key`, and CUD action
+ * buttons (`stwinsert`, `stwupdate`, `stwdelete`) are configured.
  *
  * @author Gemini
  * @version 1.0.0
@@ -281,6 +281,10 @@ class STWImagemap extends STWContent {
 
 		const disabled = (settings.has("disabled") && parseSettingBoolean(settings.get("disabled")))
 			|| (settings.has("enabled") && !parseSettingBoolean(settings.get("enabled")));
+		const rawMode = String(settings.get("mode") ?? "view").trim().toLowerCase();
+		if (!["view", "edit"].includes(rawMode)) {
+			throw new Error(`Unsupported Imagemap mode: ${rawMode}`);
+		}
 
 		let canInsert = false;
 		let canUpdate = false;
@@ -356,7 +360,7 @@ class STWImagemap extends STWContent {
 		}
 
 		const hasCud = canInsert || canUpdate || canDelete;
-		const editMode = !disabled && Boolean(keySetting) && hasCud;
+		const editMode = !disabled && rawMode === "edit" && Boolean(keySetting) && hasCud;
 		const editable = {
 			insert: editMode && canInsert,
 			update: editMode && canUpdate,
@@ -401,6 +405,7 @@ class STWImagemap extends STWContent {
 
 		const payload = {
 			uuid: this.uuid,
+			mode: editMode ? "edit" : "view",
 			src,
 			alt,
 			field: effectiveAreaField,
