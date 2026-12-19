@@ -8,7 +8,7 @@
  * @version 1.0.0
  * @module stwHttpHandler
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { getCookies, serveFile, setCookie } from "./stwNode.js";
 import { STWPortal } from "../stwElements/stwPortal.js";
@@ -311,7 +311,7 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 							sameSite: "Lax"
 						});
 					}
-					return new Response(null, { status: 303, headers });
+					return secureResponse(null, { status: 303, headers });
 				}
 			}
 			return secureResponse(null, { status: 204 });

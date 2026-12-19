@@ -7,7 +7,7 @@
  * @author Copilot
  * @version 1.0.0
  * @module stwStudioEvents
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { WebSocket } from "ws";
 import { STWPortal } from "../stwElements/stwPortal.js";

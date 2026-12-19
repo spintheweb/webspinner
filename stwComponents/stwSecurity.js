@@ -17,12 +17,11 @@
  * @version 1.0.0
  * @module stwSecurity
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { envGet, envPath, readBooleanSetting } from "./stwConfig.js";
 import { timingSafeEqual } from "node:crypto";
 import { dirname } from "node:path";
-import { readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { parseEnv } from "node:util";
 import { isNotFoundError } from "./stwNode.js";
@@ -41,6 +40,80 @@ const roleImplications = new Map([
 const developmentRoles = new Set(["developer", "leaddeveloper", "seo"]);
 const guestLogin = { user: "guest", name: "Guest", id: "-3" };
 let configurationUpdate = Promise.resolve();
+let usersUpdate = Promise.resolve();
+
+const DEFAULT_AUTH_MAX_FAILURES = 10;
+const DEFAULT_AUTH_WINDOW_MS = 15 * 60 * 1000;
+const DEFAULT_AUTH_LOCKOUT_MS = 15 * 60 * 1000;
+const MAX_AUTH_BUCKETS = 10000;
+const loginFailures = new Map();
+
+function withUsersLock(operation) {
+	const next = usersUpdate.then(operation);
+	usersUpdate = next.catch(() => {});
+	return next;
+}
+
+function readPositiveIntSetting(name, fallback) {
+	const raw = envGet(name, "").trim();
+	if (/^\d+$/.test(raw)) {
+		const value = Number(raw);
+		if (Number.isSafeInteger(value) && value > 0) return value;
+	}
+	return fallback;
+}
+
+function loginBucketKey(user) {
+	const usersDB = envGet("USERS") || "./.data/users.json";
+	return `${usersDB}\0${String(user ?? "").toLowerCase()}`;
+}
+
+function isLoginLocked(key, now = Date.now()) {
+	const entry = loginFailures.get(key);
+	if (!entry) return false;
+	if (entry.lockedUntil > now) return true;
+	const windowMs = readPositiveIntSetting("AUTH_WINDOW_MS", DEFAULT_AUTH_WINDOW_MS);
+	if (entry.lockedUntil > 0 || now - entry.windowStart >= windowMs) {
+		loginFailures.delete(key);
+	}
+	return false;
+}
+
+function recordLoginFailure(key, now = Date.now()) {
+	const maxFailures = readPositiveIntSetting("AUTH_MAX_FAILURES", DEFAULT_AUTH_MAX_FAILURES);
+	const windowMs = readPositiveIntSetting("AUTH_WINDOW_MS", DEFAULT_AUTH_WINDOW_MS);
+	const lockoutMs = readPositiveIntSetting("AUTH_LOCKOUT_MS", DEFAULT_AUTH_LOCKOUT_MS);
+	let entry = loginFailures.get(key);
+	if (!entry || (entry.lockedUntil > 0 && entry.lockedUntil <= now) || now - entry.windowStart >= windowMs) {
+		entry = { count: 0, windowStart: now, lockedUntil: 0 };
+	}
+	entry.count += 1;
+	if (entry.count >= maxFailures) {
+		entry.lockedUntil = now + lockoutMs;
+	}
+	loginFailures.delete(key);
+	loginFailures.set(key, entry);
+	if (loginFailures.size > MAX_AUTH_BUCKETS) {
+		for (const [bucketKey, bucket] of loginFailures) {
+			const expiredLock = bucket.lockedUntil > 0 && bucket.lockedUntil <= now;
+			const expiredWindow = bucket.lockedUntil === 0 && now - bucket.windowStart >= windowMs;
+			if (expiredLock || expiredWindow) loginFailures.delete(bucketKey);
+		}
+		while (loginFailures.size > MAX_AUTH_BUCKETS) {
+			const oldest = loginFailures.keys().next().value;
+			if (oldest === undefined) break;
+			loginFailures.delete(oldest);
+		}
+	}
+}
+
+function clearLoginFailures(key) {
+	loginFailures.delete(key);
+}
+
+function resetLoginRateLimits() {
+	loginFailures.clear();
+}
 
 function encodeEnvValue(name, value) {
 	for (const encoded of [value, `'${value}'`, `"${value}"`]) {
@@ -274,20 +347,23 @@ const STWSecurity = new class {
 		if (!normalizedExternalId && (typeof password !== "string" || !password.trim())) {
 			throw new Error("Password is required unless externalId is specified");
 		}
-		const users = await this.readUsers();
-		if (users.some((person) => person.user === user)) throw new Error("User already exists");
-		if (normalizedExternalId && users.some((person) => person.externalId === normalizedExternalId)) {
-			throw new Error("External ID is already assigned");
-		}
-		users.push({
-			user,
-			name,
-			...(typeof password === "string" && password.trim() ? { password: await this.hashPassword(password) } : {}),
-			roles: normalizedRoles.join(","),
-			email,
-			...(normalizedExternalId ? { externalId: normalizedExternalId } : {})
+		const passwordHash = typeof password === "string" && password.trim() ? await this.hashPassword(password) : undefined;
+		await withUsersLock(async () => {
+			const users = await this.readUsers();
+			if (users.some((person) => person.user === user)) throw new Error("User already exists");
+			if (normalizedExternalId && users.some((person) => person.externalId === normalizedExternalId)) {
+				throw new Error("External ID is already assigned");
+			}
+			users.push({
+				user,
+				name,
+				...(passwordHash !== undefined ? { password: passwordHash } : {}),
+				roles: normalizedRoles.join(","),
+				email,
+				...(normalizedExternalId ? { externalId: normalizedExternalId } : {})
+			});
+			await this.writeUsers(users);
 		});
-		await this.writeUsers(users);
 	}
 
 	/**
@@ -302,22 +378,25 @@ const STWSecurity = new class {
 	 */
 	async updateUser(user, patch) {
 		const normalizedRoles = patch.roles !== void 0 ? assertRoleCombinationAllowed(patch.roles) : void 0;
-		const users = await this.readUsers();
-		const person = users.find((entry) => entry.user === user);
-		if (!person) throw new Error("User not found");
-		if (patch.externalId !== void 0) {
-			const nextExternalId = String(patch.externalId).trim();
-			if (nextExternalId && users.some((entry) => entry.user !== user && entry.externalId === nextExternalId)) {
-				throw new Error("External ID is already assigned");
+		const passwordHash = patch.password !== void 0 ? await this.hashPassword(patch.password) : undefined;
+		await withUsersLock(async () => {
+			const users = await this.readUsers();
+			const person = users.find((entry) => entry.user === user);
+			if (!person) throw new Error("User not found");
+			if (patch.externalId !== void 0) {
+				const nextExternalId = String(patch.externalId).trim();
+				if (nextExternalId && users.some((entry) => entry.user !== user && entry.externalId === nextExternalId)) {
+					throw new Error("External ID is already assigned");
+				}
+				if (nextExternalId) person.externalId = nextExternalId;
+				else delete person.externalId;
 			}
-			if (nextExternalId) person.externalId = nextExternalId;
-			else delete person.externalId;
-		}
-		if (patch.name !== void 0) person.name = patch.name;
-		if (patch.email !== void 0) person.email = patch.email;
-		if (patch.password !== void 0) person.password = await this.hashPassword(patch.password);
-		if (normalizedRoles !== void 0) person.roles = normalizedRoles.join(",");
-		await this.writeUsers(users);
+			if (patch.name !== void 0) person.name = patch.name;
+			if (patch.email !== void 0) person.email = patch.email;
+			if (passwordHash !== undefined) person.password = passwordHash;
+			if (normalizedRoles !== void 0) person.roles = normalizedRoles.join(",");
+			await this.writeUsers(users);
+		});
 	}
 
 	/**
@@ -332,27 +411,29 @@ const STWSecurity = new class {
 	 */
 	async changePassword(user, oldPassword, newPassword) {
 		if (!user || user === "guest") throw new Error("You must be logged in to change your password");
-		const users = await this.readUsers();
-		const person = users.find((entry) => entry.user === user);
-		if (!person?.password) throw new Error("User not found");
-		const [saltHex, hashHex] = person.password.split(":");
-		if (!saltHex || !hashHex) throw new Error("Stored password is invalid");
-		const salt = fromHex(saltHex);
-		const keyMaterial = await crypto.subtle.importKey(
-			"raw",
-			new TextEncoder().encode(oldPassword),
-			{ name: "PBKDF2" },
-			false,
-			["deriveBits"]
-		);
-		const derivedBits = await crypto.subtle.deriveBits(
-			{ ...pbkdf2Params, salt: salt.buffer },
-			keyMaterial,
-			256
-		);
-		if (!hashesEqual(derivedBits, hashHex)) throw new Error("Current password is incorrect");
-		person.password = await this.hashPassword(newPassword);
-		await this.writeUsers(users);
+		await withUsersLock(async () => {
+			const users = await this.readUsers();
+			const person = users.find((entry) => entry.user === user);
+			if (!person?.password) throw new Error("User not found");
+			const [saltHex, hashHex] = person.password.split(":");
+			if (!saltHex || !hashHex) throw new Error("Stored password is invalid");
+			const salt = fromHex(saltHex);
+			const keyMaterial = await crypto.subtle.importKey(
+				"raw",
+				new TextEncoder().encode(oldPassword),
+				{ name: "PBKDF2" },
+				false,
+				["deriveBits"]
+			);
+			const derivedBits = await crypto.subtle.deriveBits(
+				{ ...pbkdf2Params, salt: salt.buffer },
+				keyMaterial,
+				256
+			);
+			if (!hashesEqual(derivedBits, hashHex)) throw new Error("Current password is incorrect");
+			person.password = await this.hashPassword(newPassword);
+			await this.writeUsers(users);
+		});
 	}
 
 	/**
@@ -363,11 +444,13 @@ const STWSecurity = new class {
 	 * @throws {Error} If the user does not exist.
 	 */
 	async deleteUser(user) {
-		const users = await this.readUsers();
-		const index = users.findIndex((person) => person.user === user);
-		if (index < 0) throw new Error("User not found");
-		users.splice(index, 1);
-		await this.writeUsers(users);
+		await withUsersLock(async () => {
+			const users = await this.readUsers();
+			const index = users.findIndex((person) => person.user === user);
+			if (index < 0) throw new Error("User not found");
+			users.splice(index, 1);
+			await this.writeUsers(users);
+		});
 	}
 
 	/**
@@ -560,8 +643,12 @@ const STWSecurity = new class {
 			resetGuestSession(session);
 			return false;
 		}
-		const usersDB = envGet("USERS") || "./.data/users.json";
-		const users = JSON.parse(readFileSync(usersDB, "utf8"));
+		const bucketKey = loginBucketKey(user);
+		if (isLoginLocked(bucketKey)) {
+			resetGuestSession(session);
+			return false;
+		}
+		const users = await this.readUsers();
 		const person = users.find((person2) => person2.user === user);
 		if (person?.password && !person.disabled) {
 			const [saltHex, hashHex] = person.password.split(":");
@@ -580,11 +667,13 @@ const STWSecurity = new class {
 					256
 				);
 				if (hashesEqual(derivedBits, hashHex)) {
+					clearLoginFailures(bucketKey);
 					applyAuthenticatedPerson(session, person, allowDev, allowRoot);
 					return true;
 				}
 			}
 		}
+		recordLoginFailure(bucketKey);
 		resetGuestSession(session);
 		return false;
 	}
@@ -611,22 +700,27 @@ const STWSecurity = new class {
 		if (!person && envGet("OIDC_LINK_BY_EMAIL", "true").trim().toLowerCase() !== "false" &&
 			emailVerified === true && typeof email === "string" && email.trim()) {
 			const normalizedEmail = email.trim().toLowerCase();
-			const matches = users.filter((entry) =>
-				typeof entry.email === "string" &&
-				entry.email.trim().toLowerCase() === normalizedEmail &&
-				!entry.externalId &&
-				entry.user !== "root" &&
-				entry.user !== "guest"
-			);
-			if (matches.length === 1) {
+			person = await withUsersLock(async () => {
+				const freshUsers = await this.readUsers();
+				const existing = freshUsers.find((entry) => entry.externalId === canonicalId || entry.externalId === sub);
+				if (existing) return existing;
+				const matches = freshUsers.filter((entry) =>
+					typeof entry.email === "string" &&
+					entry.email.trim().toLowerCase() === normalizedEmail &&
+					!entry.externalId &&
+					entry.user !== "root" &&
+					entry.user !== "guest"
+				);
+				if (matches.length !== 1) return undefined;
 				const candidate = matches[0];
 				const candidateRoles = (candidate.roles ?? "").split(",").map((role) => role.trim()).filter(Boolean);
-				if (!candidate.disabled && !candidateRoles.includes("root") && !candidateRoles.includes("ai_agent")) {
-					candidate.externalId = canonicalId;
-					await this.writeUsers(users);
-					person = candidate;
+				if (candidate.disabled || candidateRoles.includes("root") || candidateRoles.includes("ai_agent")) {
+					return undefined;
 				}
-			}
+				candidate.externalId = canonicalId;
+				await this.writeUsers(freshUsers);
+				return candidate;
+			});
 		}
 
 		if (!person || person.disabled || person.user === "root" || person.user === "guest") return false;
@@ -648,13 +742,24 @@ const STWSecurity = new class {
 	 */
 	async authenticateAiAgent(user, password) {
 		if (!user || user === "guest" || !password) return null;
+		const bucketKey = loginBucketKey(user);
+		if (isLoginLocked(bucketKey)) return null;
 		const users = await this.readUsers();
 		const person = users.find((entry) => entry.user === user);
-		if (!person?.password || person.disabled) return null;
+		if (!person?.password || person.disabled) {
+			recordLoginFailure(bucketKey);
+			return null;
+		}
 		const assigned = (person.roles ?? "").split(",").map((role) => role.trim()).filter(Boolean);
-		if (assigned.length !== 1 || assigned[0] !== "ai_agent") return null;
+		if (assigned.length !== 1 || assigned[0] !== "ai_agent") {
+			recordLoginFailure(bucketKey);
+			return null;
+		}
 		const [saltHex, hashHex] = person.password.split(":");
-		if (!saltHex || !hashHex) return null;
+		if (!saltHex || !hashHex) {
+			recordLoginFailure(bucketKey);
+			return null;
+		}
 		const salt = fromHex(saltHex);
 		const keyMaterial = await crypto.subtle.importKey(
 			"raw",
@@ -668,12 +773,20 @@ const STWSecurity = new class {
 			keyMaterial,
 			256
 		);
-		if (!hashesEqual(derivedBits, hashHex)) return null;
+		if (!hashesEqual(derivedBits, hashHex)) {
+			recordLoginFailure(bucketKey);
+			return null;
+		}
+		clearLoginFailures(bucketKey);
 		return {
 			user: person.user,
 			name: person.name || person.user,
 			id: person.id != null ? String(person.id) : ""
 		};
+	}
+
+	resetLoginRateLimits() {
+		resetLoginRateLimits();
 	}
 
 }();
@@ -682,5 +795,6 @@ export {
 	STWSecurity,
 	assertRoleCombinationAllowed,
 	isAiAgentSession,
-	resolveRoles
+	resolveRoles,
+	resetLoginRateLimits
 };

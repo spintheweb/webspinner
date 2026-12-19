@@ -53,7 +53,7 @@
  * @author Gemini
  * @module stwWBOLAPI
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { STWFactory } from "./stwFactory.js";
 import { secureResponse } from "./stwResponse.js";

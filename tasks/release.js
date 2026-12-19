@@ -12,7 +12,7 @@
  * @version 1.0.0
  * @module tasks/release
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  * Common options:
  *   --version vX.Y.Z     Set the release version explicitly (without the v prefix also works)
  *   --publish            Run Docker + Git + GitHub publishing steps

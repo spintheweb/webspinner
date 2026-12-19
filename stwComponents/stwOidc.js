@@ -10,7 +10,7 @@
  * @author Gemini
  * @version 1.0.0
  * @module stwOidc
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { constants, createHash, createPublicKey, randomBytes, timingSafeEqual, verify } from "node:crypto";
 import { envGet, readBooleanSetting } from "./stwConfig.js";
@@ -20,6 +20,7 @@ import { STWSecurity } from "./stwSecurity.js";
 
 const CACHE_TTL_MS = 10 * 60_000;
 const OIDC_PENDING_TTL_MS = 5 * 60_000;
+const OIDC_FETCH_TIMEOUT_MS = 15_000;
 const CLOCK_SKEW_SECONDS = 60;
 const MAX_ADMIN_BODY_BYTES = 256 * 1024;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -91,7 +92,10 @@ function resolveRedirectUri(requestUrl) {
 }
 
 async function fetchJson(url, options, fetchImpl) {
-	const response = await fetchImpl(url, options);
+	const response = await fetchImpl(url, {
+		...options,
+		signal: options?.signal ?? AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS)
+	});
 	if (!response.ok) {
 		throw new Error(`OIDC endpoint returned HTTP ${response.status}`);
 	}

@@ -3,7 +3,7 @@
  *
  * @author Copilot
  * @module stwWebbaselets
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { envGet } from "./stwConfig.js";
 import { serializeSTWElement, snapshotSTWElement } from "../stwElements/stwElement.js";

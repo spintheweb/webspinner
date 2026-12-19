@@ -10,7 +10,7 @@
  * @author Gemini
  * @module stwAgentPeers
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { dirname } from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";

@@ -8,7 +8,7 @@
  * @version 1.0.0
  * @module stwClient
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 
 let stwWS;
@@ -307,7 +307,7 @@ document.addEventListener("submit", async (event) => {
 			const message = await response.text();
 			throw new Error(message || `Action failed (${response.status})`);
 		}
-		const disposition = response.headers.get("Content-Disposition") || "";
+		const disposition = response.headers?.get?.("Content-Disposition") || "";
 		if (/^\s*attachment\b/i.test(disposition)) {
 			const filenameMatch = /filename\*?=(?:UTF-8'')?(?:"([^"]+)"|([^;\s]+))/i.exec(disposition);
 			const fallbackName = new URL(response.url || target.href, window.location.href).pathname.split("/").pop() || "download";

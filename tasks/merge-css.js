@@ -7,7 +7,7 @@
  * @version 1.0.0
  * @module tasks/merge-css
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { watch } from "node:fs";

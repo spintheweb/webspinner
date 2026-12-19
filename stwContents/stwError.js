@@ -6,7 +6,7 @@
  *
  * @author Copilot
  * @module stwError
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
 import { localizedValue } from "../stwComponents/stwLocalization.js";

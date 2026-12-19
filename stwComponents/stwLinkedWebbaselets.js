@@ -6,7 +6,7 @@
  *
  * @author Gemini
  * @module stwLinkedWebbaselets
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
@@ -20,6 +20,7 @@ import { STWIndex } from "../stwElements/stwIndex.js";
 import { STWFactory } from "./stwFactory.js";
 import { snapshotSTWElement } from "../stwElements/stwElement.js";
 import { exportWBOL, registerWBOLExportSource } from "./stwWBOLExport.js";
+import { isPrivateOrLoopbackHost } from "./stwNetGuard.js";
 
 const MAX_LINKED_SIZE = 2 * 1024 * 1024;
 const links = new WeakMap();
@@ -41,42 +42,6 @@ function linkedRoot(element) {
 
 function linkedEntries(portal) {
 	return links.get(portal) || [];
-}
-
-function isPrivateOrLoopbackHost(hostname) {
-	const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-	if (!host) return true;
-	if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal"))
-		return true;
-	if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) return true;
-	const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-	if (ipv4) {
-		const [, a, b, c, d] = ipv4.map(Number);
-		if ([a, b, c, d].some(octet => octet < 0 || octet > 255)) return true;
-		if (a === 0 || a === 10 || a === 127) return true;
-		if (a === 169 && b === 254) return true;
-		if (a === 172 && b >= 16 && b <= 31) return true;
-		if (a === 192 && b === 168) return true;
-		if (a === 100 && b >= 64 && b <= 127) return true;
-		return false;
-	}
-	if (host.includes(":")) {
-		const bare = host.split("%", 1)[0];
-		if (bare === "::" || bare === "::1") return true;
-		if (bare.startsWith("::ffff:")) {
-			const mapped = bare.slice("::ffff:".length);
-			if (isPrivateOrLoopbackHost(mapped)) return true;
-			const hexMapped = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-			if (hexMapped) {
-				const hi = parseInt(hexMapped[1], 16), lo = parseInt(hexMapped[2], 16);
-				const dotted = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
-				return isPrivateOrLoopbackHost(dotted);
-			}
-		}
-		const firstHextet = bare.split(":", 1)[0];
-		if (/^f[cd]/i.test(firstHextet) || /^fe[89ab]/i.test(firstHextet)) return true;
-	}
-	return false;
 }
 
 function assertSafeHttpsUrl(raw) {

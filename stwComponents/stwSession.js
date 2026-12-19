@@ -12,7 +12,7 @@
  * @version 1.0.0
  * @module stwSession
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { getCookies } from "./stwNode.js";
 import { appVersion, debugLog, envGet, readBooleanSetting } from "./stwConfig.js";

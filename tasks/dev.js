@@ -8,7 +8,7 @@
  * @version 1.0.0
  * @module tasks/dev
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { watch } from "node:fs";
 import { copyFile, mkdir } from "node:fs/promises";

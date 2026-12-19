@@ -4,7 +4,7 @@
  *
  * @author Copilot
  * @module stwAssistant
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";

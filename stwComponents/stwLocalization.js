@@ -7,7 +7,7 @@
  * @author Copilot
  * @version 1.0.0
  * @module stwLocalization
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 function isEmptyLocalizedValue(value) {
 	if (value === undefined || value === null || value === "") return true;

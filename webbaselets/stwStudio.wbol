@@ -18,7 +18,7 @@
 			<name><text xml:lang="en" slug="studio-script"><![CDATA[Studio script]]></text><text xml:lang="it" slug="studio-script"><![CDATA[Script Studio]]></text></name>
 			<layout><text xml:lang="en"><![CDATA[/**
  * @fileoverview Studio-specific browser runtime.
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 
 const stwStudioBlocks = new Map();
@@ -7293,7 +7293,7 @@ j('_stwStudioElementPickerInit("@stwpickertoken")')]]></text>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('closable="false"')ft(' ')f\a('class="stwStudioPickerNode" data-picker-uuid="@@uuid" data-picker-type="@@type" data-picker-subtype="@@subtype" data-picker-ref="@@ref" data-picker-pathname="@@pathname" data-picker-plain="@@plainname" data-picker-display="@@display" data-picker-search="@@searchtext" title="@@display" role="button" tabindex="0" onclick="_stwStudioPickerNodeClick(event, this)"')]]></text>
 					</layout>
-				</content><content uuid="c3K5qDV2B2M7YXc4kUzTwll" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm stwStudioMetadata" sequence="0" verified="false">
+				</content><content uuid="c3K5qDV2B2M7YXc4kUzTwll" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm stwStudioMetadata" sequence="0">
 					<name><text xml:lang="en" slug="edit-metadata">Element metadata</text><text xml:lang="it" slug="edit-metadata">Metadati elemento</text></name>
 					<query connector="wbol" parameters="/@uuid">(
 						$it := $stwplaceholder("\@\@stwlanguage") = "it";

@@ -6,7 +6,7 @@
  * @author Giancarlo Trevisan
  * @module stwKeypad
  * @note Copilot-assisted
- * @license MIT
+ * @license AGPL-3.0-or-later
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
 import { STWContent } from "../stwElements/stwContent.js";

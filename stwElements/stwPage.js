@@ -13,7 +13,7 @@
  * @requires ./stwElement.js
  * @requires ./stwContent.js
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { serveFile } from "../stwComponents/stwNode.js";
 import { registerElement } from "../stwComponents/stwFactory.js";

@@ -3,7 +3,7 @@
  *
  * @author Gemini
  * @module stwAPI
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { Readable } from "node:stream";
 import { MIMEType } from "node:util";

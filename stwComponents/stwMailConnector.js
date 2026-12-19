@@ -3,7 +3,7 @@
  *
  * @author Copilot
  * @module stwMailConnector
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { convert } from "html-to-text";
 import { ImapFlow } from "imapflow";

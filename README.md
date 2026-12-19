@@ -1,16 +1,16 @@
 # Webspinner
 
-Webspinner reads a Webbase (a WBOL model) and renders it as a web portal.
+Webspinner is an open-source (`AGPL-3.0-or-later`) Node.js runtime for **systems orchestration through portals**. It loads a declarative **WBOL** (Webbase Ontology Language) Webbase and coordinates autonomous databases, APIs, services, and AI agents through a unified, role-governed web interface.
 
-
-*Figure 1*: Webspinner driven portal with Spin the Web Studio enabled.
+*Figure 1*: Webspinner portal with Spin the Web Studio active.
 
 ![Webspinner Studio screenshot](./public/media/stwStudio.png)
 
-## What is a Webbase?
-A Webbase is a declarative WBOL model defining a portal's structure, navigation, layout, data bindings, and behaviors. Connectors link components such as forms and tables to databases, APIs, and other services.
+## Core Concepts
 
-A Webbaselet is a reusable module, such as a mail or ERP client, that can be linked to a Webbase.
+- **Webbase:** A declarative WBOL `1.1` model defining portal structure, navigation, localization, role-based visibility (RBV), governance metadata, connector bindings, and layouts.
+- **Webbaselet:** A reusable, independently versioned WBOL module (such as a domain suite or built-in `Common` / `Studio`) linked into a host portal.
+- **Connector:** An adapter binding portal contents and actions to external SQL/NoSQL databases, REST/OData APIs, mail servers, read-only filesystems, Node launchers, or in-process runtime resources.
 
 ## Database connectors and data actions
 
@@ -80,6 +80,12 @@ The optional Spin the Web Assistant runs separately on the same host (`127.0.0.1
 Enter an element UUID, confirm context sharing, and send a question or edit request. The conversation is stored in the session and shown by the Conversation content. Review the Proposed changes content before selecting **Apply proposal**.
 
 The assistant can propose updates to an element's `name`, `slug`, `metadata`, `query`, `layout`, `params`, `cssClass`, or `targetUuid`, as well as new child `Area`, `Page`, and `Content` elements via `creates`. It writes only to uniquely identified elements in the configured local Webbase, Common or Studio WBOL sources; remote, downloaded and ambiguous sources cannot be saved. If the running element or source changed since the proposal, request a new proposal. Queries are never executed by the assistant, but a saved query or layout can execute when the portal renders. Generated WBOL, layouts and queries require careful developer review. Saving checks WBOL round-tripping and uses Webspinner's layout parser; it does not perform full XSD validation. This version does not delete or move existing elements.
+
+## License
+
+Webspinner is licensed under the [GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)](./LICENSE).
+
+Running an unmodified Webspinner does not place AGPL terms on your own WBOL webbases, data, or external backend services. If you modify Webspinner itself and distribute it or make the modified version available over a network, you must make the corresponding source code available under the same license.
 
 ## Learn more
 Explore WBOL and the Webspinner architecture:

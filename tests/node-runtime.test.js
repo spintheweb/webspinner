@@ -8,7 +8,7 @@
  * @version 1.0.0
  * @module tests/node-runtime.test
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -61,7 +61,7 @@ import { initializeWebbaseSave, initializeWebbaseletSave, saveWebbase } from "..
 import { approveLinkedWebbaselet, linkedEntries, linkedRoot, loadLinkedWebbaselets } from "../stwComponents/stwLinkedWebbaselets.js";
 import { getWBOLExportSources, getWBOLFragmentSizes, exportWBOL, registerWBOLExportSource } from "../stwComponents/stwWBOLExport.js";
 import { applyPersistentChanges, captureRevision } from "../stwComponents/stwAssistantPersistence.js";
-import { STWLayout } from "../stwComponents/stwWBLL.js";
+import { STWLayout, EmbedFetchError } from "../stwComponents/stwWBLL.js";
 import { PlaceholderMap, WBPL } from "../stwComponents/stwWBPL.js";
 import { signAction, verifyAction } from "../stwComponents/stwActionToken.js";
 import { STWActionRouter } from "../stwComponents/stwActions.js";
@@ -71,7 +71,7 @@ import { handleAuthenticationAdminApi, handleOidcRequest, resetOidcCache } from 
 import { handleStudioFiles } from "../stwComponents/stwStudioFiles.js";
 import { STWConnectors, parseConnectorConnection, resolveApiUrl, resolveConnectorConfiguration } from "../stwComponents/stwConnectors.js";
 import { executeImapQuery, executeSmtpAction, parseImapCommand } from "../stwComponents/stwMailConnector.js";
-import { STWSecurity, resolveRoles } from "../stwComponents/stwSecurity.js";
+import { STWSecurity, resolveRoles, resetLoginRateLimits } from "../stwComponents/stwSecurity.js";
 import { STWSession } from "../stwComponents/stwSession.js";
 import { readSessionTimeout, startSessionCleanup, touchSession } from "../stwComponents/stwSessionLifecycle.js";
 import { negotiateLanguage, parseAcceptLanguage } from "../stwComponents/stwLocalization.js";
@@ -3511,9 +3511,11 @@ test("session preserves identity WBPL placeholders when request placeholders are
 		assert.deepEqual(Object.fromEntries(session.placeholders), {
 			"@@stwlanguage": "en",
 			"@@stwdefaultlanguage": "en",
+			"@@stwversion": "1.0.0",
 			"@@stwlogin": "guest",
 			"@@stwloginname": "Guest",
 			"@@stwloginid": "-3",
+			"@@stwroles": "guest",
 			"@@stwallow_ai": "false"
 		});
 
@@ -7517,7 +7519,8 @@ test("authentication resolves role inheritance and filters privileged roles usin
 		assert.deepEqual(Object.fromEntries(guestSession.placeholders), {
 			"@@stwlogin": "guest",
 			"@@stwloginname": "Guest",
-			"@@stwloginid": "-3"
+			"@@stwloginid": "-3",
+			"@@stwroles": "guest"
 		});
 
 		assert.equal(await STWSecurity.authenticate(session, "lead", "wrong-password"), false);
@@ -11849,7 +11852,8 @@ test("metadata validates CIA governance indices and policies, rolls them up in s
 		const lockedPlaceholders = new Map(formPlaceholders);
 		lockedPlaceholders.set("@@metadatalocked", "true");
 		const renderedReadonly = (await metaLayout.render([], lockedPlaceholders, devSession)).HTML;
-		assert.match(renderedReadonly, /name="metadata"[^>]*disabled/);
+		assert.match(renderedReadonly, /<output\b[^>]*data-stw-manifest-field="purpose"[^>]*aria-live="off"/);
+		assert.doesNotMatch(renderedReadonly, /<input\b/);
 		assert.doesNotMatch(renderedReadonly, /<button\b/);
 		assert.match(renderedReadonly, /data-stw-readonly="true"/);
 
@@ -12123,7 +12127,8 @@ test("Graph renders Markov process SVG with nodes, curved opposing edges, self-l
 	assert.equal(disData.editable.update, false);
 	assert.equal(disData.editable.insert, false);
 	assert.doesNotMatch(disData.nodes[0].HTML, /<button\b/);
-	assert.match(disData.nodes[0].HTML, /<input\b[^>]*disabled/);
+	assert.match(disData.nodes[0].HTML, /<output\b[^>]*name="note"[^>]*>Clear sky state<\/output>/);
+	assert.doesNotMatch(disData.nodes[0].HTML, /<input\b/);
 
 	// Auto-layout when coordinates are omitted and validation errors for invalid configs/descriptors.
 	const autoGraph = new STWGraph({ uuid: "graph-auto", subtype: "Graph", layout: { en: "\\s('field=\"spec\"')" } });
@@ -14514,7 +14519,7 @@ test("WBLL \\a(...) chains onto \\t/\\n/\\A and works standalone after \\s or at
 
 	const afterSettings = new STWLayout(`\\s('caption="Filtri"')\\a('style="width:1em"')l('Tipo')`);
 	const r4 = await afterSettings.render([], new Map(), session, "");
-	assert.match(r4.HTML, /<span style="width:1em"><\/span><label>Tipo<\/label>/);
+	assert.match(r4.HTML, /<span style="width:1em"><\/span><label for="stwE\d+">Tipo<\/label>/);
 
 	const leadingAttr = new STWLayout(`\\a('style="padding-top:5em"')\\nt('Sede')`);
 	const r5 = await leadingAttr.render([], new Map(), session, "");
@@ -15556,4 +15561,286 @@ test("WBLL f and n inside <label> render <output> while prose, tables, and ancho
 	assert.match(baseCss, /output\.stwMultiline/);
 	assert.match(formCss, /\.stwForm label:has\(>\s*output\)/);
 	assert.match(formCss, /\.stwForm label > output/);
+});
+
+test("SQL connector pools retry transient disconnects, close replaced pools, and coalesce concurrent reconnects", async () => {
+	const previousConnect = STWConnectors.connectDatabase;
+	const previousConnectors = new Map(STWConnectors.connectors);
+	const previousConfigs = new Map(STWConnectors.connectorConfigs);
+	try {
+		STWConnectors.connectors.clear();
+		STWConnectors.connectorConfigs.clear();
+
+		// PostgreSQL transient disconnect triggers reconnect, closes old pool, and retries query.
+		let pgOldClosed = 0;
+		let pgOldQueries = 0;
+		let pgConnectCalls = 0;
+		let pgNewQueries = 0;
+		const pgOld = {
+			type: "postgres",
+			client: {
+				async query(sql) {
+					pgOldQueries++;
+					if (sql === "SELECT 1") throw new Error("Connection terminated unexpectedly");
+					throw new Error("Connection terminated unexpectedly");
+				},
+				async end() { pgOldClosed++; }
+			}
+		};
+		const pgNew = {
+			type: "postgres",
+			client: {
+				async query(sql) {
+					pgNewQueries++;
+					return { rowCount: 1, fields: [{ name: "ok" }], rows: [{ ok: sql === "SELECT 42" ? 42 : 1 }] };
+				},
+				async end() {}
+			}
+		};
+		STWConnectors.connectors.set("pg_pool_test", pgOld);
+		STWConnectors.connectorConfigs.set("pg_pool_test", { id: "pg_pool_test", type: "postgres" });
+		STWConnectors.connectDatabase = async () => {
+			pgConnectCalls++;
+			await new Promise((r) => setTimeout(r, 15));
+			return pgNew;
+		};
+		const [pgRes1, pgRes2] = await Promise.all([
+			STWConnectors.executeSqlCommand("pg_pool_test", pgOld, "SELECT 42"),
+			STWConnectors.executeSqlCommand("pg_pool_test", pgOld, "SELECT 42")
+		]);
+		assert.equal(pgRes1.rows[0].ok, 42);
+		assert.equal(pgRes2.rows[0].ok, 42);
+		assert.equal(pgConnectCalls, 1, "concurrent PostgreSQL reconnects should coalesce");
+		assert.equal(pgOldClosed, 1, "replaced PostgreSQL pool should be closed");
+		assert.equal(pgOldQueries >= 2, true);
+		assert.equal(pgNewQueries, 2);
+
+		// MySQL transient disconnect triggers reconnect via getMySqlConnection and retries query.
+		let myOldClosed = 0;
+		let myConnectCalls = 0;
+		const myOld = {
+			type: "mysql",
+			client: {
+				async execute() { throw new Error("MySQL server has gone away"); },
+				async end() { myOldClosed++; }
+			}
+		};
+		const myNew = {
+			type: "mysql",
+			client: {
+				async execute() { return [[{ ok: 7 }], [{ name: "ok" }]]; },
+				async end() {}
+			}
+		};
+		STWConnectors.connectors.set("my_pool_test", myOld);
+		STWConnectors.connectorConfigs.set("my_pool_test", { id: "my_pool_test", type: "mysql" });
+		STWConnectors.connectDatabase = async () => {
+			myConnectCalls++;
+			await new Promise((r) => setTimeout(r, 15));
+			return myNew;
+		};
+		const myRes = await STWConnectors.executeSqlCommand("my_pool_test", myOld, "SELECT 7");
+		assert.equal(myRes.rows[0].ok, 7);
+		assert.equal(myConnectCalls, 1);
+		assert.equal(myOldClosed, 1);
+	} finally {
+		STWConnectors.connectDatabase = previousConnect;
+		STWConnectors.connectors.clear();
+		for (const [k, v] of previousConnectors) STWConnectors.connectors.set(k, v);
+		STWConnectors.connectorConfigs.clear();
+		for (const [k, v] of previousConfigs) STWConnectors.connectorConfigs.set(k, v);
+	}
+});
+
+test("EmbedSymbol o() enforces SSRF, redirect, size, and timeout guards", async () => {
+	const previousFetch = globalThis.fetch;
+	const session = { sessionId: "embed-guard", roles: ["guest"], placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	try {
+		for (const badUrl of [
+			"http://127.0.0.1/secret",
+			"http://169.254.169.254/latest/meta-data/",
+			"http://[::1]/admin",
+			"file:///etc/passwd",
+			"https://user:pass@example.com/data"
+		]) {
+			const placeholders = new Map(session.placeholders);
+			placeholders.set("@badurl", badUrl);
+			globalThis.fetch = async () => { throw new Error("fetch must not be called for blocked URL"); };
+			await assert.rejects(
+				new STWLayout("o('@badurl')").render([], placeholders, session, ""),
+				(err) => err instanceof EmbedFetchError
+			);
+		}
+
+		// Redirect to loopback is blocked.
+		let calls = 0;
+		globalThis.fetch = async (url, init) => {
+			calls++;
+			assert.equal(init.redirect, "manual");
+			assert.ok(init.signal instanceof AbortSignal);
+			return new Response(null, { status: 302, headers: { location: "http://127.0.0.1/internal" } });
+		};
+		await assert.rejects(
+			new STWLayout("o('https://public.example/start')").render([], session.placeholders, session, ""),
+			(err) => err instanceof EmbedFetchError && /loopback|private/i.test(err.message)
+		);
+		assert.equal(calls, 1);
+
+		// Oversized response is rejected.
+		globalThis.fetch = async () => new Response("x".repeat(1024 * 1024 + 10), { status: 200 });
+		await assert.rejects(
+			new STWLayout("o('https://public.example/big')").render([], session.placeholders, session, ""),
+			(err) => err instanceof EmbedFetchError && /limit/i.test(err.message)
+		);
+
+		// Safe external URL succeeds and passes manual redirect + AbortSignal.
+		let capturedInit;
+		globalThis.fetch = async (_url, init) => {
+			capturedInit = init;
+			return new Response("<p>ok</p>", { status: 200 });
+		};
+		const ok = await new STWLayout("o('https://public.example/widget')").render([], session.placeholders, session, "");
+		assert.equal(ok.HTML, "<p>ok</p>");
+		assert.equal(capturedInit.redirect, "manual");
+		assert.ok(capturedInit.signal instanceof AbortSignal);
+	} finally {
+		globalThis.fetch = previousFetch;
+	}
+});
+
+test("API connector and OIDC fetch calls include AbortSignal timeouts", async () => {
+	const previousFetch = globalThis.fetch;
+	const previousInitialize = STWConnectors.initialize;
+	const previousConnectors = new Map(STWConnectors.connectors);
+	const previousIssuer = process.env.OIDC_ISSUER;
+	const previousClientId = process.env.OIDC_CLIENT_ID;
+	try {
+		STWConnectors.initialize = async () => {};
+		const seenSignals = [];
+		globalThis.fetch = async (url, init = {}) => {
+			seenSignals.push({ url: String(url), hasSignal: init.signal instanceof AbortSignal });
+			if (String(url).includes(".well-known/openid-configuration")) {
+				return new Response(JSON.stringify({
+					issuer: "https://idp.timeout.example",
+					authorization_endpoint: "https://idp.timeout.example/auth",
+					token_endpoint: "https://idp.timeout.example/token",
+					jwks_uri: "https://idp.timeout.example/jwks"
+				}), { status: 200, headers: { "content-type": "application/json" } });
+			}
+			if (String(url).includes("/jwks")) {
+				return new Response(JSON.stringify({ keys: [] }), { status: 200, headers: { "content-type": "application/json" } });
+			}
+			return new Response(JSON.stringify([{ id: 1 }]), { status: 200, headers: { "content-type": "application/json" } });
+		};
+
+		STWConnectors.connectors.set("api_timeout_test", {
+			id: "api_timeout_test",
+			type: "api",
+			host: "https://api.timeout.example/items"
+		});
+		const session = { sessionId: "s-api-timeout", placeholders: new Map() };
+		await STWConnectors.execute(session, { connector: "api_timeout_test", query: "$", params: "" });
+		await STWConnectors.executeAction(session, "api_timeout_test", "/items/1", "PATCH", { name: "x" });
+
+		process.env.OIDC_ISSUER = "https://idp.timeout.example";
+		process.env.OIDC_CLIENT_ID = "client-1";
+		resetOidcCache();
+		const oidcRes = await handleOidcRequest(
+			new Request("https://portal.example/stw/auth/oidc/login"),
+			{},
+			{ fetchImpl: globalThis.fetch }
+		);
+		assert.equal(oidcRes.status, 302);
+		assert.ok(seenSignals.length >= 3);
+		assert.ok(seenSignals.every((s) => s.hasSignal), `Expected AbortSignal on every fetch: ${JSON.stringify(seenSignals)}`);
+	} finally {
+		globalThis.fetch = previousFetch;
+		STWConnectors.initialize = previousInitialize;
+		STWConnectors.connectors.clear();
+		for (const [k, v] of previousConnectors) STWConnectors.connectors.set(k, v);
+		if (previousIssuer === undefined) delete process.env.OIDC_ISSUER; else process.env.OIDC_ISSUER = previousIssuer;
+		if (previousClientId === undefined) delete process.env.OIDC_CLIENT_ID; else process.env.OIDC_CLIENT_ID = previousClientId;
+		resetOidcCache();
+	}
+});
+
+test("STWSecurity serializes concurrent user writes and enforces login rate limits", async () => {
+	const previousUsers = process.env.USERS;
+	const previousMax = process.env.AUTH_MAX_FAILURES;
+	const tempDir = await mkdtemp(join(tmpdir(), "webspinner-sec-hardening-"));
+	try {
+		process.env.USERS = join(tempDir, "users.json");
+		process.env.AUTH_MAX_FAILURES = "3";
+		resetLoginRateLimits();
+
+		// Concurrent createUser calls must all persist without lost updates.
+		await Promise.all(Array.from({ length: 6 }, (_, i) =>
+			STWSecurity.createUser(`u${i}`, `User ${i}`, `pass-${i}`, ["user"], `u${i}@example.test`)
+		));
+		const listed = await STWSecurity.listUsers();
+		assert.equal(listed.length, 6);
+
+		// Lockout after 3 failed attempts rejects even the valid password.
+		const session = { placeholders: new Map() };
+		assert.equal(await STWSecurity.authenticate(session, "u0", "wrong"), false);
+		assert.equal(await STWSecurity.authenticate(session, "u0", "wrong"), false);
+		assert.equal(await STWSecurity.authenticate(session, "u0", "wrong"), false);
+		assert.equal(await STWSecurity.authenticate(session, "u0", "pass-0"), false);
+
+		// Guest is never locked out.
+		assert.equal(await STWSecurity.authenticate(session, "guest", ""), true);
+
+		// Successful login clears prior failures.
+		assert.equal(await STWSecurity.authenticate(session, "u1", "wrong"), false);
+		assert.equal(await STWSecurity.authenticate(session, "u1", "wrong"), false);
+		assert.equal(await STWSecurity.authenticate(session, "u1", "pass-1"), true);
+		assert.equal(await STWSecurity.authenticate(session, "u1", "wrong"), false);
+		assert.equal(await STWSecurity.authenticate(session, "u1", "pass-1"), true);
+
+		resetLoginRateLimits();
+		assert.equal(await STWSecurity.authenticate(session, "u0", "pass-0"), true);
+	} finally {
+		resetLoginRateLimits();
+		if (previousUsers === undefined) delete process.env.USERS; else process.env.USERS = previousUsers;
+		if (previousMax === undefined) delete process.env.AUTH_MAX_FAILURES; else process.env.AUTH_MAX_FAILURES = previousMax;
+		await rm(tempDir, { recursive: true, force: true });
+	}
+});
+
+test("handleHttp adds security headers to 303 action redirects", async () => {
+	const originUuid = "cRedir000000000000001";
+	const content = new STWContent({
+		uuid: originUuid,
+		subtype: "Form",
+		visibility: { guest: true },
+		layout: { en: "" }
+	});
+	STWIndex.set(originUuid, content);
+	try {
+		const session = {
+			sessionId: "redir-sec-hdr",
+			roles: ["guest"],
+			dev: false,
+			portal: STWPortal.instance,
+			placeholders: new Map([["@@stwlanguage", "en"]]),
+			setPlaceholders() {},
+			touch() {}
+		};
+		const token = signAction({
+			action: "stwsearch",
+			args: [],
+			origin: originUuid,
+			redirect: "http://localhost/after"
+		}, session.sessionId);
+		const req = new Request(
+			`http://localhost/?stwAction=stwsearch&stwOrigin=${encodeURIComponent(originUuid)}&stwActionToken=${encodeURIComponent(token)}&stwRedirect=${encodeURIComponent("http://localhost/after")}`,
+			{ method: "GET" }
+		);
+		const res = await handleHttp(req, session, session.sessionId);
+		assert.equal(res.status, 303);
+		assert.equal(res.headers.get("location"), "http://localhost/after");
+		assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+	} finally {
+		STWIndex.delete(originUuid);
+	}
 });

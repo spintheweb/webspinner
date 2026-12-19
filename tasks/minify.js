@@ -7,7 +7,7 @@
  * @version 1.0.0
  * @module tasks/minify
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { transform } from "esbuild";

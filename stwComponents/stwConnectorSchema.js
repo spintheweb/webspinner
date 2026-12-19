@@ -7,7 +7,7 @@
  * @version 1.1.0
  * @module stwConnectorSchema
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { STWConnectors } from "./stwConnectors.js";
 

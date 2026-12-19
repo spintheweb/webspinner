@@ -10,7 +10,7 @@
  * @author Gemini
  * @module stwAgentContract
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { STWContent, optionIsVisible } from "../stwElements/stwContent.js";
 import { STWIndex } from "../stwElements/stwIndex.js";

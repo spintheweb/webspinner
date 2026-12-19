@@ -11,7 +11,7 @@
  * @author Gemini
  * @version 1.0.0
  * @module stwImagemap
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
 import { STWContent } from "../stwElements/stwContent.js";

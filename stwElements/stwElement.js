@@ -16,7 +16,7 @@
  * @requires ../stwComponents/stwResponse.js
  * @requires ../stwComponents/stwIds.js
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { STWFactory } from "../stwComponents/stwFactory.js";
 import { STWIndex } from "./stwIndex.js";

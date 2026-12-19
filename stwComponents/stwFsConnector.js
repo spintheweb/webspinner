@@ -6,7 +6,7 @@
  * @version 1.0.0
  * @module stwFsConnector
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { createReadStream } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";

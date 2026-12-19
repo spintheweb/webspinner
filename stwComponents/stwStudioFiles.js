@@ -3,7 +3,7 @@
  *
  * @author Gemini
  * @module stwStudioFiles
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { createHash } from "node:crypto";
 import { readdir, readFile, realpath, writeFile } from "node:fs/promises";

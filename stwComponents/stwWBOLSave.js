@@ -3,7 +3,7 @@
  *
  * @author Copilot
  * @module stwWBOLSave
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";

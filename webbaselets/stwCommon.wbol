@@ -175,7 +175,7 @@
 	"domain": "navigation"
 }]]></text>
 					</metadata>
-				</content><content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal" sequence="0" verified="false">
+				</content><content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal" sequence="0">
 					<name><text xml:lang="en" slug="message">Message</text><text xml:lang="it" slug="message">Messaggio</text></name>
 					<query connector="wbol" parameters="/session">(
 	$s := $lowercase($stwplaceholder("\@severity"));

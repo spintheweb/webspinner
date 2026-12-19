@@ -9,7 +9,7 @@
  * @module stwIds
  * @requires crypto.randomUUID
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 function newId(type = "x") {

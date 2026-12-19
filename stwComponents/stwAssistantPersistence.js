@@ -4,7 +4,7 @@
  *
  * @author Copilot
  * @module stwAssistantPersistence
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";

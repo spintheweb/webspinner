@@ -15,7 +15,7 @@
  * @requires ../stwComponents/stwWBPL.js
  * @requires ../stwComponents/stwResponse.js
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { STWConnectors } from "../stwComponents/stwConnectors.js";
 import { normalizeSlug, STWElement } from "./stwElement.js";

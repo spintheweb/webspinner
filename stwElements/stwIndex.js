@@ -8,7 +8,7 @@
  * @version 1.0.0
  * @module stwIndex
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 const STWIndex = new Map();
 export {

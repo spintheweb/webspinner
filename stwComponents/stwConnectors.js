@@ -9,15 +9,15 @@
  * @version 1.0.0
  * @module stwConnectors
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { WBPL } from "./stwWBPL.js";
 import { envGet } from "./stwConfig.js";
 import { dirname, isAbsolute } from "node:path";
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createConnection } from "mysql2/promise";
-import { Client } from "pg";
+import { createPool } from "mysql2/promise";
+import { Pool } from "pg";
 import sql from "mssql";
 import { BSON, MongoClient, ObjectId } from "mongodb";
 import jsonata from "jsonata";
@@ -70,9 +70,26 @@ const ALLOWED_CONNECTION_OPTIONS = {
 	fs: new Set(["extensions"])
 };
 const MAX_API_PAGES = 100;
+const DEFAULT_API_TIMEOUT_MS = 30000;
 const oauthTokens = new Map();
 const oauthTokenRequests = new Map();
 let oauthGeneration = 0;
+
+function apiFetchTimeoutMs() {
+	const raw = envGet("API_TIMEOUT_MS", "").trim();
+	if (/^\d+$/.test(raw)) {
+		const value = Number(raw);
+		if (Number.isSafeInteger(value) && value > 0) return value;
+	}
+	return DEFAULT_API_TIMEOUT_MS;
+}
+
+function isTransientSqlDisconnect(type, error) {
+	const message = error instanceof Error ? error.message : String(error);
+	if (type === "mysql") return /closed|gone away|ECONNRESET|PROTOCOL_CONNECTION_LOST/i.test(message);
+	if (type === "postgres") return /terminat|closed|ECONNRESET|EPIPE|not queryable|connection error/i.test(message);
+	return false;
+}
 
 function parseConnectionBoolean(value, name) {
 	const normalized = String(value).trim().toLowerCase();
@@ -520,7 +537,8 @@ async function getOAuthToken(configuration) {
 				method: "POST",
 				headers,
 				body: form.toString(),
-				redirect: "error"
+				redirect: "error",
+				signal: AbortSignal.timeout(apiFetchTimeoutMs())
 			});
 		} catch (error) {
 			throw new Error("OAuth token request failed", { cause: error });
@@ -578,7 +596,8 @@ async function apiActionHeaders(configuration, method) {
 	const csrfResponse = await fetch(oauth.csrfTokenUrl, {
 		method: "GET",
 		headers: new Headers([...headers, ["X-CSRF-Token", "Fetch"]]),
-		redirect: "error"
+		redirect: "error",
+		signal: AbortSignal.timeout(apiFetchTimeoutMs())
 	});
 	if (!csrfResponse.ok) {
 		throw new Error(`API CSRF token request failed with status ${csrfResponse.status}`);
@@ -634,6 +653,7 @@ class STWConnectors {
 	static #initializationPromise = null;
 	static #initializationError = null;
 	static #connectorErrors = new Map();
+	static #sqlReconnectPromises = new Map();
 	static connectorConfigs = new Map();
 	static async getConfigurations() {
 		const path = envGet("CONNECTORS") || "./.data/connectors.json";
@@ -705,6 +725,7 @@ class STWConnectors {
 			}
 		}
 		this.connectors.clear();
+		this.#sqlReconnectPromises.clear();
 		oauthTokens.clear();
 		oauthTokenRequests.clear();
 		oauthGeneration++;
@@ -955,32 +976,51 @@ class STWConnectors {
 		try {
 			return await executeSql(connection, query, values);
 		} catch (error) {
-			if (connection.type !== "mysql" || !/closed|gone away/i.test(error instanceof Error ? error.message : String(error))) {
+			if (!isTransientSqlDisconnect(connection.type, error)) {
 				throw error;
 			}
-			const reconnected = await this.getMySqlConnection(name);
+			const reconnected = connection.type === "mysql"
+				? await this.getMySqlConnection(name)
+				: await this.reconnectSqlConnection(name, connection.type);
 			if (!reconnected) throw error;
 			return await executeSql(reconnected, query, values);
 		}
 	}
-	static async getMySqlConnection(name) {
+	static async reconnectSqlConnection(name, expectedType) {
 		const connection = this.connectors.get(name);
-		if (!connection || connection.type !== "mysql") return null;
-		try {
-			await executeSql(connection, "SELECT 1");
-			return connection;
-		} catch {
-			const settings = this.connectorConfigs.get(name);
-			if (!settings) return null;
+		if (!connection || connection.type !== expectedType) return null;
+		const existing = this.#sqlReconnectPromises.get(name);
+		if (existing) return await existing;
+		const label = expectedType === "postgres" ? "PostgreSQL" : expectedType === "mysql" ? "MySQL" : expectedType.toUpperCase();
+		const promise = (async () => {
 			try {
-				const reconnected = await this.connectDatabase(settings);
-				this.connectors.set(name, reconnected);
-				return reconnected;
-			} catch (error) {
-				console.warn(`MySQL reconnect failed for connector "${name}": ${connectorErrorMessage(error)}`);
-				throw new Error(`Connector "${name}" failed to reconnect: ${connectorErrorMessage(error)}`, { cause: error });
+				await executeSql(connection, "SELECT 1");
+				return connection;
+			} catch {
+				const settings = this.connectorConfigs.get(name);
+				if (!settings) return null;
+				try {
+					const reconnected = await this.connectDatabase(settings);
+					this.connectors.set(name, reconnected);
+					await closeDatabaseConnection(connection).catch(() => {});
+					return reconnected;
+				} catch (error) {
+					console.warn(`${label} reconnect failed for connector "${name}": ${connectorErrorMessage(error)}`);
+					throw new Error(`Connector "${name}" failed to reconnect: ${connectorErrorMessage(error)}`, { cause: error });
+				}
+			}
+		})();
+		this.#sqlReconnectPromises.set(name, promise);
+		try {
+			return await promise;
+		} finally {
+			if (this.#sqlReconnectPromises.get(name) === promise) {
+				this.#sqlReconnectPromises.delete(name);
 			}
 		}
+	}
+	static async getMySqlConnection(name) {
+		return await this.reconnectSqlConnection(name, "mysql");
 	}
 	static async getType(connector, session = undefined) {
 		if (connector === "node") return "node";
@@ -1050,6 +1090,7 @@ class STWConnectors {
 			const response = await fetch(endpoint, {
 				method,
 				headers,
+				signal: AbortSignal.timeout(apiFetchTimeoutMs()),
 				...(method === "GET" ? {} : { body: JSON.stringify(actionFields) })
 			});
 			if (!response.ok) {
@@ -1173,6 +1214,8 @@ class STWConnectors {
 						console.warn(`MySQL query failed for connector "${resolvedConnector}": ${message}`);
 						records = { affectedRows: 0, fields: [], rows: [] };
 					}
+				} else if (configuration.type === "postgres") {
+					records = await this.executeSqlCommand(resolvedConnector, configuration, command);
 				} else {
 					records = await executeSql(configuration, command);
 				}
@@ -1230,24 +1273,48 @@ function requireSqlConnection(name, connection) {
 async function createDatabaseConnection(settings) {
 	switch (settings.type) {
 		case "mysql": {
-			const client = await createConnection({
+			const client = createPool({
 				host: settings.host,
 				port: settings.port ?? 3306,
 				user: settings.user,
 				password: settings.password,
-				database: settings.database
+				database: settings.database,
+				waitForConnections: true,
+				connectionLimit: 10,
+				queueLimit: 0,
+				enableKeepAlive: true,
+				keepAliveInitialDelay: 0,
+				connectTimeout: 10000
 			});
+			try {
+				await client.query("SELECT 1");
+			} catch (error) {
+				await client.end().catch(() => {});
+				throw error;
+			}
 			return { type: settings.type, client };
 		}
 		case "postgres": {
-			const client = new Client({
+			const client = new Pool({
 				host: settings.host,
 				port: settings.port ?? 5432,
 				user: settings.user,
 				password: settings.password,
-				database: settings.database
+				database: settings.database,
+				max: 10,
+				idleTimeoutMillis: 30000,
+				connectionTimeoutMillis: 10000,
+				keepAlive: true
 			});
-			await client.connect();
+			client.on("error", (error) => {
+				console.warn(`PostgreSQL pool error for connector "${settings.id ?? settings.database}": ${connectorErrorMessage(error)}`);
+			});
+			try {
+				await client.query("SELECT 1");
+			} catch (error) {
+				await client.end().catch(() => {});
+				throw error;
+			}
 			return { type: settings.type, client };
 		}
 		case "mssql": {
@@ -1500,7 +1567,10 @@ async function fetchAPIData(session, content, connector) {
 	const url = resolveApiUrl(connector.host, WBPL(content.params, session.placeholders));
 	const baseOrigin = new URL(connector.host).origin;
 	const visited = new Set([new URL(url).href]);
-	const response = await fetch(url, { headers: await apiRequestHeaders(connector) });
+	const response = await fetch(url, {
+		headers: await apiRequestHeaders(connector),
+		signal: AbortSignal.timeout(apiFetchTimeoutMs())
+	});
 	if (!response.ok) throw new Error(`API query failed with status ${response.status}`);
 	let json = await response.json();
 	const page = getODataPage(json);
@@ -1520,7 +1590,10 @@ async function fetchAPIData(session, content, connector) {
 				throw new TypeError("OData pagination returned a repeated nextLink");
 			}
 			visited.add(nextUrl.href);
-			const nextResponse = await fetch(nextUrl, { headers: await apiRequestHeaders(connector) });
+			const nextResponse = await fetch(nextUrl, {
+				headers: await apiRequestHeaders(connector),
+				signal: AbortSignal.timeout(apiFetchTimeoutMs())
+			});
 			if (!nextResponse.ok) throw new Error(`API query failed with status ${nextResponse.status}`);
 			const nextJson = await nextResponse.json();
 			const nextPage = getODataPage(nextJson);

@@ -17,7 +17,7 @@
  * @requires ./stwElement.js
  * @requires ./stwIndex.js
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { STWArea } from "./stwArea.js";
 import { STWElement } from "./stwElement.js";

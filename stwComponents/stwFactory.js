@@ -8,7 +8,7 @@
  * @version 1.0.0
  * @module stwFactory
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 const STWFactory = {};
 function registerElement(name, ctor) {

@@ -8,7 +8,7 @@
  * @version 1.0.0
  * @module stwActionToken
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 

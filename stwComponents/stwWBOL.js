@@ -10,7 +10,7 @@
  * @module stwWBOL
  * @requires @xmldom/xmldom
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { readFileSync } from "node:fs";
 import { DOMParser } from "@xmldom/xmldom";

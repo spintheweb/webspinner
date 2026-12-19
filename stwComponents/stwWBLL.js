@@ -7,11 +7,65 @@
  * @version 1.0.0
  * @module stwWBLL
  * @note Copilot-assisted
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { WBPL } from "./stwWBPL.js";
 import { signAction } from "./stwActionToken.js";
 import { newId } from "./stwIds.js";
+import { isPrivateOrLoopbackHost } from "./stwNetGuard.js";
+
+const MAX_EMBED_SIZE = 1024 * 1024;
+const EMBED_FETCH_TIMEOUT_MS = 10000;
+const MAX_EMBED_REDIRECTS = 5;
+
+function assertSafeEmbedUrl(raw) {
+	let parsed;
+	try {
+		parsed = new URL(String(raw ?? "").trim());
+	} catch {
+		throw new TypeError(`Invalid embed URL: ${raw}`);
+	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+		throw new TypeError(`Embed URL must use HTTP or HTTPS: ${parsed.protocol}`);
+	}
+	if (parsed.username || parsed.password) {
+		throw new TypeError("Embed URL must not include credentials");
+	}
+	if (isPrivateOrLoopbackHost(parsed.hostname)) {
+		throw new TypeError(`Blocked private or loopback embed host: ${parsed.hostname}`);
+	}
+	return parsed.href;
+}
+
+async function fetchSafeEmbed(initialUrl) {
+	let url = new URL(assertSafeEmbedUrl(initialUrl));
+	for (let redirects = 0; redirects <= MAX_EMBED_REDIRECTS; redirects++) {
+		assertSafeEmbedUrl(url.href);
+		const response = await fetch(url, {
+			redirect: "manual",
+			signal: AbortSignal.timeout(EMBED_FETCH_TIMEOUT_MS)
+		});
+		if ([301, 302, 303, 307, 308].includes(response.status)) {
+			const location = response.headers?.get?.("location");
+			if (!location) throw new Error(`Embed redirect has no location: ${url.href}`);
+			await response.body?.cancel?.();
+			url = new URL(assertSafeEmbedUrl(new URL(location, url).href));
+			continue;
+		}
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const contentLength = Number(response.headers?.get?.("content-length") || 0);
+		if (Number.isFinite(contentLength) && contentLength > MAX_EMBED_SIZE) {
+			await response.body?.cancel?.();
+			throw new TypeError(`Embedded response exceeds ${MAX_EMBED_SIZE} byte limit`);
+		}
+		const text = await response.text();
+		if (Buffer.byteLength(text, "utf8") > MAX_EMBED_SIZE) {
+			throw new TypeError(`Embedded response exceeds ${MAX_EMBED_SIZE} byte limit`);
+		}
+		return text;
+	}
+	throw new Error(`Too many redirects for embed URL: ${initialUrl}`);
+}
 
 const WBLL = { a, A, b, c, C, d, D, e, f, h, i, j, k, l, L, m, n, o, O, r, s, S, t, u, v, w, x, y, z, $s, $a, $A, $r, $n, $t, $mc, $formatAttrs: formatAttrs };
 const FLAGS = {
@@ -1294,9 +1348,7 @@ class EmbedSymbol extends BaseSymbol {
 			this.runtime.HTML += super.toString();
 		} else {
 			try {
-				const response = await fetch(this.url);
-				if (!response.ok) throw new Error(`HTTP ${response.status}`);
-				this.runtime.HTML += await response.text();
+				this.runtime.HTML += await fetchSafeEmbed(this.url.href);
 			} catch (error) {
 				throw new EmbedFetchError(`Embedded content request failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
 			}
@@ -1991,6 +2043,7 @@ function normalizeLayoutSlugPaths(wbll, portal, session) {
 //#endregion
 
 export {
+	EmbedFetchError,
 	FLAGS,
 	STWLayout,
 	humanizeLayoutUuids,
