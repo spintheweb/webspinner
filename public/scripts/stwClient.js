@@ -764,7 +764,8 @@ function stwStartWebsocket() {
 			_stwMakeDialogDraggable(dialog);
 		} else {
 			// Replace or delete existing element by id first (for modal/modeless, only replace an existing open dialog copy)
-			const dialogSection = data.section === "modal" || data.section === "modeless";
+			const isModalSection = data.section === "modal" || data.section === "message";
+			const dialogSection = isModalSection || data.section === "modeless";
 			const contentDocument = dialogSection && stwIsEmbedded ? window.top.document : document;
 			const existing = data.method === "PUT" ? contentDocument.getElementById(data.id) : null;
 			const element = dialogSection
@@ -774,15 +775,15 @@ function stwStartWebsocket() {
 				const dialog = dialogSection ? element.closest("dialog") : null;
 				element.insertAdjacentHTML("afterend", data.body);
 				element.remove();
-				if (dialog && data.section === "modal") _stwSyncDialogExpandState(dialog);
-			} else if (data.section === "modal" || data.section === "modeless") {
+				if (dialog && isModalSection) _stwSyncDialogExpandState(dialog);
+			} else if (dialogSection) {
 				if (window.self !== window.top && data.pathname?.startsWith("/stws/")) return;
 
 				contentDocument.body.insertAdjacentHTML("afterbegin", `<dialog onclose="this.remove()">${data.body}</dialog>`);
 				const dialog = contentDocument.querySelector("dialog");
 				if (dialog && data.section === "modal" && data.modalMenu === true)
 					_stwPrepareModalMenu(dialog);
-				if (data.section === "modal")
+				if (isModalSection)
 					dialog?.showModal();
 				else
 					dialog?.show();

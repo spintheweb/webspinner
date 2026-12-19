@@ -319,7 +319,7 @@ class STWText extends STWContent {
 			return this.renderRawBody(session, records, meta);
 		}
 		const effectiveSection = (ref || this).section;
-		const isPromotedModal = Boolean(ref) && ["modal", "modeless"].includes(effectiveSection) && effectiveSection !== this.section;
+		const isPromotedModal = Boolean(ref) && ["modal", "modeless", "message"].includes(effectiveSection) && effectiveSection !== this.section;
 		const heading = isPromotedModal
 			? `<h1>${this.localize(session, "name") || "Text"} <i class="fa-light fa-xmark" onclick="this.closest('dialog').close()" style="float:right; cursor:pointer;"></i></h1>`
 			: "";

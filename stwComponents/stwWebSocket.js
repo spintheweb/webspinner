@@ -175,7 +175,7 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 						continue;
 					}
 					try {
-						const modalSection = ["modal", "modeless"].includes(options.section) ? options.section : "";
+						const modalSection = ["modal", "modeless", "message"].includes(options.section) ? options.section : "";
 						const refOverride = modalSection
 							? {
 								uuid: content.uuid,

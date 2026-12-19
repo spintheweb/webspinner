@@ -59,12 +59,12 @@ class STWPage extends STWElement {
 				if (entry.node !== entry.target && !(entry.node.isVisible(session) & 1)) return [];
 			}
 		}
-		const contents = this.children.filter((content) => content.section && !/(modal|modeless)/.test(content.section) && content.isVisible(session) & 1).map((content) => content.uuid);
+		const contents = this.children.filter((content) => content.section && !["modal", "modeless", "message"].includes(content.section) && content.isVisible(session) & 1).map((content) => content.uuid);
 		if (recurse) {
 			if (Array.isArray(trail) && trail.length) {
 				const pushSectioned = (element) => {
 					element.children
-						.filter((content) => content.section && !/(modal|modeless)/.test(content.section) && content.isVisible(session) & 1)
+						.filter((content) => content.section && !["modal", "modeless", "message"].includes(content.section) && content.isVisible(session) & 1)
 						.forEach((content) => contents.push(content.uuid));
 				};
 				let stopped = false;
@@ -93,7 +93,7 @@ class STWPage extends STWElement {
 		return contents;
 		function climb(element, contents2, recurse2) {
 			if (element) {
-				element.children.filter((content) => content.section && !/(modal|modeless)/.test(content.section) && content.isVisible(session) & 1).map((content) => contents2.push(content.uuid));
+				element.children.filter((content) => content.section && !["modal", "modeless", "message"].includes(content.section) && content.isVisible(session) & 1).map((content) => contents2.push(content.uuid));
 				if (element.inheritContents !== false)
 					climb(element.parent, contents2, recurse2);
 			}

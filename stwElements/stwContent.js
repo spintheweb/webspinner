@@ -150,7 +150,7 @@ class STWContent extends STWElement {
 				HTML = `<form id="stwFA${this.uuid}"><input type="hidden" name="stwOrigin" value="${this.uuid}"></form>${HTML}`;
 			}
 			const effectiveSection = (ref || this).section;
-			const isPromotedModal = Boolean(ref) && ["modal", "modeless"].includes(effectiveSection) && effectiveSection !== this.section && this.type !== "Menus";
+			const isPromotedModal = Boolean(ref) && ["modal", "modeless", "message"].includes(effectiveSection) && effectiveSection !== this.section && this.type !== "Menus";
 			const heading = settings.has("caption")
 				? settings.get("caption")
 				: isPromotedModal ? (this.localize(session, "name") || this.type) : "";
@@ -176,7 +176,7 @@ class STWContent extends STWElement {
 			return settings.has("collapsible") ? ` class="stwExpanded" onclick="stwToggleCollapse(event)"` : "";
 		}
 		function dialogControls(section) {
-			if (!["modal", "modeless"].includes(section)) return "";
+			if (!["modal", "modeless", "message"].includes(section)) return "";
 			const expandIcon = section === "modal"
 				? ` <i class="fa-light fa-expand stwDialogExpand" role="button" tabindex="0" title="Expand dialog" aria-label="Expand dialog" onclick="stwToggleDialogExpand(event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();stwToggleDialogExpand(event)}"></i>`
 				: "";

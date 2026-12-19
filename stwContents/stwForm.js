@@ -39,7 +39,7 @@ class STWForm extends STWContent {
 			return "";
 		if (hasEmbeddedContent && !hasFormFields)
 			return body;
-		return `<form${this.section === "modal" ? ` method="dialog"` : ""}>${body}<input type="hidden" name="stwOrigin" value="${this.uuid}"></form>`;
+		return `<form${["modal", "message"].includes(this.section) ? ` method="dialog"` : ""}>${body}<input type="hidden" name="stwOrigin" value="${this.uuid}"></form>`;
 	}
 }
 

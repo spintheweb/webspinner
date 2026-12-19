@@ -27,7 +27,7 @@ import { invalidateLanguageReview, localizedReviewSnapshot } from "./stwLanguage
 const localized = ["name", "slug", "metadata", "layout"];
 const contentOnly = new Set(["query", "params", "cssClass", "layout", "section", "sequence"]);
 const allowed = new Set([...localized, "query", "params", "cssClass", "section", "sequence"]);
-const validSections = new Set(["header", "footer", "main", "leftPanel", "rightPanel", "modeless", "modal", "alert"]);
+const validSections = new Set(["header", "leftPanel", "main", "rightPanel", "footer", "modal", "modeless", "message"]);
 const decimalPattern = /^-?\d+(?:\.\d+)?$/;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -154,7 +154,7 @@ function validateChanges(element, locale, changes) {
 		throw new TypeError("Slug must contain only lowercase letters, digits, underscores, hyphens or periods");
 	}
 	if ("section" in changes && changes.section !== "" && !validSections.has(changes.section)) {
-		throw new TypeError("Section must be empty or one of: header, footer, main, leftPanel, rightPanel, modeless, modal, alert");
+		throw new TypeError("Section must be empty or one of: header, leftPanel, main, rightPanel, footer, modal, modeless, message");
 	}
 	if ("sequence" in changes && changes.sequence !== "" && !decimalPattern.test(changes.sequence)) {
 		throw new TypeError("Sequence must be a valid decimal number or empty");
@@ -638,7 +638,7 @@ function validateMoves(portal, locale, moves, createPlan = []) {
 		if (raw.section !== undefined) {
 			if (!(element instanceof STWContent)) throw new TypeError("Only content elements have a section");
 			if (typeof raw.section !== "string" || (raw.section !== "" && !validSections.has(raw.section))) {
-				throw new TypeError("Section must be empty or one of: header, footer, main, leftPanel, rightPanel, modeless, modal, alert");
+				throw new TypeError("Section must be empty or one of: header, leftPanel, main, rightPanel, footer, modal, modeless, message");
 			}
 			moveItem.section = raw.section;
 		}

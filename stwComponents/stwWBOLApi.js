@@ -94,6 +94,7 @@ import { invalidateLanguageReview, localizedReviewSnapshot } from "./stwLanguage
 const MAX_BODY_SIZE = 2 * 1024 * 1024;
 const MAX_SEARCH_QUERY_LENGTH = 1000;
 const RAW_LAYOUT_TYPES = new Set(["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"]);
+const VALID_SECTIONS = new Set(["header", "leftPanel", "main", "rightPanel", "footer", "modal", "modeless", "message"]);
 const elementBlocks = new Map();
 const editorReservations = new Map();
 const optionIds = new WeakMap();
@@ -612,6 +613,14 @@ async function handleWbolApi(request, session) {
 			for (const field of ["name", "slug", "metadata"]) delete updates[field];
 			for (const field of ["uuid", "subtype", "icon", "children", "parent", "modified", "blocked", "verified"]) {
 				if (field in updates) return jsonResponse({ error: `${field} cannot be changed through PATCH` }, 400);
+			}
+			if ("section" in updates) {
+				if (!(element instanceof STWContent)) {
+					return jsonResponse({ error: "Only content elements have a section" }, 400);
+				}
+				if (typeof updates.section !== "string" || (updates.section !== "" && !VALID_SECTIONS.has(updates.section))) {
+					return jsonResponse({ error: "Section must be empty or one of: header, leftPanel, main, rightPanel, footer, modal, modeless, message" }, 400);
+				}
 			}
 			const localizedSession = withLocale(session, locale);
 			let layoutWarnings = [];
@@ -1809,6 +1818,14 @@ function validateDefinitionTree(definition) {
 	const kind = typeof definition.subtype === "string" ? definition.subtype : definition.type;
 	if (typeof kind !== "string" || !STWFactory[kind] || kind === "Portal") {
 		throw new TypeError(`Unknown or unsupported element type: ${String(kind || "")}`);
+	}
+	if (definition.section !== undefined) {
+		if (!(STWFactory[kind]?.prototype instanceof STWContent)) {
+			throw new TypeError("Only content elements have a section");
+		}
+		if (typeof definition.section !== "string" || (definition.section !== "" && !VALID_SECTIONS.has(definition.section))) {
+			throw new TypeError("Section must be empty or one of: header, leftPanel, main, rightPanel, footer, modal, modeless, message");
+		}
 	}
 	if ((definition.type === "Area" || definition.type === "Page") && definition.ref &&
 		Array.isArray(definition.children) && definition.children.length > 0) {

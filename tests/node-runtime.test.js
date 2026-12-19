@@ -8562,7 +8562,7 @@ test("stwMessage uses stwCommon Message modal over WebSocket and falls back to a
 	assert.equal(alerts.length, 1);
 
 	// Successful PUT clears pending fallback
-	await socket.onmessage({ data: JSON.stringify({ method: "PUT", id: "c8HsLk3VqP0aWm2NyR6DfZ", section: "modal", body: "<article></article>" }) });
+	await socket.onmessage({ data: JSON.stringify({ method: "PUT", id: "c8HsLk3VqP0aWm2NyR6DfZ", section: "message", body: "<article></article>" }) });
 	assert.equal(alerts.length, 1);
 
 	// DELETE response for Message widget falls back to window.alert
@@ -8588,7 +8588,7 @@ test("stwMessage uses stwCommon Message modal over WebSocket and falls back to a
 	const res = await widget.serve(req, renderSession);
 	assert.equal(res.status, 200);
 	const payload = await res.json();
-	assert.equal(payload.section, "modal");
+	assert.equal(payload.section, "message");
 	assert.match(payload.body, /fa-circle-xmark/);
 	assert.match(payload.body, /Bad "quote" &amp; &lt;script&gt;alert\(1\)&lt;\/script&gt;\nLine 2/);
 	assert.doesNotMatch(payload.body, /<script>alert\(1\)<\/script>/);
@@ -15843,4 +15843,294 @@ test("handleHttp adds security headers to 303 action redirects", async () => {
 	} finally {
 		STWIndex.delete(originUuid);
 	}
+});
+
+test("Studio tree uses single stacked section+visibility badge for Content, eye badges for Portal/Area/Page, and restricts section to select", async () => {
+	const jsonata = (await import("jsonata")).default;
+	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+	const studioDef = WBOL(studioXml);
+	const findDef = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findDef(ch, id), null);
+
+	// 1. JSONata tree query emits one [data-stw-visibility] badge per node.
+	const treeDef = findDef(studioDef, "c4dbQEFRScZngYaMWKoW8em");
+	assert.ok(treeDef, "Studio webbase tree definition must exist");
+	const expectedIcons = [
+		["header", "fa-border-top"],
+		["leftPanel", "fa-border-left"],
+		["main", "fa-frame"],
+		["rightPanel", "fa-border-right"],
+		["footer", "fa-border-bottom"],
+		["", "fa-rectangle"],
+		["modal", "fa-window-restore"],
+		["modeless", "fa-window-maximize"],
+		["message", "fa-message"]
+	];
+	const sampleRoot = {
+		uuid: "wRoot000000000000000001",
+		type: "Portal",
+		icon: "globe",
+		langs: ["en", "it"],
+		name: { en: "Root", it: "Root" },
+		pathname: "/",
+		visibility: 1,
+		children: [
+			{
+				uuid: "aArea000000000000000001",
+				type: "Area",
+				icon: "folder",
+				name: { en: "Area", it: "Area" },
+				pathname: "/area",
+				visibility: 0,
+				children: [
+					{
+						uuid: "pPage000000000000000001",
+						type: "Page",
+						icon: "file-lines",
+						name: { en: "Page", it: "Pagina" },
+						pathname: "/area/page",
+						visibility: 2,
+						children: expectedIcons.map(([section], idx) => ({
+							uuid: `cSec${String(idx).padStart(18, "0")}`,
+							type: "Content",
+							icon: "table",
+							section,
+							sequence: String(idx),
+							name: { en: `C-${section || "none"}`, it: `C-${section || "none"}` },
+							visibility: idx % 4
+						}))
+					}
+				]
+			}
+		]
+	};
+	const expr = jsonata(treeDef.query);
+	expr.registerFunction("stwplaceholder", () => "en");
+	const treeResult = await expr.evaluate(sampleRoot);
+	// Portal, Area, Page retain eye / eye-slash icons.
+	assert.match(treeResult.icon, /data-stw-visibility class='fa-light fa-fw fa-eye'/);
+	const areaNode = treeResult.children[0];
+	assert.match(areaNode.icon, /data-stw-visibility class='fa-light fa-fw fa-eye-slash'/);
+	const pageNode = areaNode.children[0];
+	assert.match(pageNode.icon, /data-stw-visibility class='fa-thin fa-fw fa-eye-slash'/);
+	// Every Content node has exactly one [data-stw-visibility] stacked section badge (no separate section badge).
+	const byUuid = new Map(pageNode.children.map((node) => [node.uuid, node]));
+	expectedIcons.forEach(([section, iconClass], idx) => {
+		const uuid = `cSec${String(idx).padStart(18, "0")}`;
+		const node = byUuid.get(uuid);
+		const vis = idx % 4;
+		const weight = vis >= 2 ? "fa-thin" : "fa-light";
+		const hidden = vis === 0 || vis === 2;
+		assert.equal((node.icon.match(/data-stw-visibility/g) || []).length, 1, `Single badge for ${section}`);
+		assert.match(node.icon, new RegExp(`data-stw-section='${section}' class='fa-stack stwStudioSectionStack'`));
+		assert.match(node.icon, new RegExp(`<i class='${weight} ${iconClass} fa-stack-1x' aria-hidden='true'></i>`));
+		assert.match(node.icon, new RegExp(`<i class='${weight}${hidden ? " fa-slash" : ""} fa-stack-1x' aria-hidden='true'></i>`));
+		assert.equal(node.sectionless, section === "" ? "data-stw-sectionless" : "");
+	});
+
+	// 2. _stwStudioUpdateTreeVisibility updates stacked Content badges and preserves eye badges.
+	const scriptStart = studioXml.indexOf("function _stwStudioSectionBadgeInfo(section)");
+	const scriptEnd = studioXml.indexOf("function _stwRefreshStudioTree()");
+	assert.ok(scriptStart > 0 && scriptEnd > scriptStart);
+	const makeBadge = (section) => ({
+		className: "",
+		title: "",
+		attrs: new Map(section !== null ? [["data-stw-section", section]] : []),
+		dataset: section !== null ? { stwSection: section } : {},
+		firstElementChild: { className: "" },
+		lastElementChild: { className: "" },
+		hasAttribute(name) { return this.attrs.has(name); },
+		setAttribute(name, value) { this.attrs.set(name, value); }
+	});
+	const areaBadge = makeBadge(null);
+	const modalBadge = makeBadge("modal");
+	const headerBadge = makeBadge("header");
+	const mockAnchors = [
+		{ dataset: { uuid: "a1" }, closest: () => ({ firstElementChild: { querySelector: () => areaBadge } }) },
+		{ dataset: { uuid: "c1" }, closest: () => ({ firstElementChild: { querySelector: () => modalBadge } }) },
+		{ dataset: { uuid: "c2" }, closest: () => ({ firstElementChild: { querySelector: () => headerBadge } }) }
+	];
+	const mockTree = { isConnected: true, querySelectorAll: () => mockAnchors };
+	const visCtx = {
+		document: { getElementById: (id) => id === "c4dbQEFRScZngYaMWKoW8em" ? mockTree : null },
+		stwStudioVisibilityRoles: new Set(["user"]),
+		stwStudioVisibilityTree: undefined,
+		stwStudioVisibilityGeneration: 0,
+		_stwStudioT: (en) => en,
+		_stwStudioFetch: async () => ({
+			uuid: "w1", visibility: 1,
+			children: [
+				{ uuid: "a1", visibility: 2, children: [
+					{ uuid: "c1", visibility: 2 },
+					{ uuid: "c2", visibility: 3 }
+				] }
+			]
+		}),
+		_stwStudioReportError: (err) => { throw err; },
+		URLSearchParams
+	};
+	runInNewContext(`${studioXml.slice(scriptStart, scriptEnd)}; _stwStudioUpdateTreeVisibility();`, visCtx);
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(areaBadge.className, "fa-thin fa-fw fa-eye-slash");
+	assert.equal(modalBadge.firstElementChild.className, "fa-thin fa-window-restore fa-stack-1x");
+	assert.equal(modalBadge.lastElementChild.className, "fa-thin fa-slash fa-stack-1x");
+	assert.equal(modalBadge.title, "Modal (Hidden by inheritance)");
+	assert.equal(headerBadge.firstElementChild.className, "fa-thin fa-border-top fa-stack-1x");
+	assert.equal(headerBadge.lastElementChild.className, "fa-thin fa-stack-1x");
+	assert.equal(headerBadge.title, "Header (Visible by inheritance)");
+
+	// 3. Content General Editor uses <select name="section"> with the 9 canonical values in en and it.
+	const contentEditorDef = findDef(studioDef, "c6ContEd3N8mQ5wS2kV9pR4");
+	const editorByLayout = contentEditorDef || (function findByQuery(node) {
+		if (node.layout?.en?.includes("name=\"section\"") || node.layout?.en?.includes("D('section;")) return node;
+		for (const ch of node.children || []) {
+			const hit = findByQuery(ch);
+			if (hit) return hit;
+		}
+		return null;
+	})(studioDef);
+	assert.ok(editorByLayout, "Content general editor must define section select");
+	const sessionEn = { sessionId: "sec-sel-en", roles: ["developer"], placeholders: new Map([["@@stwlanguage", "en"], ["@@section", "message"], ["@@metadatalocked", "false"]]), baseurl: "", tz: "UTC" };
+	const enHtml = (await new STWLayout(editorByLayout.layout.en).render([], sessionEn.placeholders, sessionEn, "")).HTML;
+	const itHtml = (await new STWLayout(editorByLayout.layout.it).render([], new Map([["@@stwlanguage", "it"], ["@@section", "leftPanel"], ["@@metadatalocked", "false"]]), { ...sessionEn, placeholders: new Map([["@@stwlanguage", "it"]]) }, "")).HTML;
+	for (const html of [enHtml, itHtml]) {
+		const selectMatch = html.match(/<select\b[^>]*name="section"[^>]*>([\s\S]*?)<\/select>/);
+		assert.ok(selectMatch, "section must render as <select>");
+		const values = [...selectMatch[1].matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]);
+		assert.deepEqual(values, ["", "header", "leftPanel", "main", "rightPanel", "footer", "modal", "modeless", "message"]);
+	}
+	assert.match(enHtml, /<option value="message" selected>/);
+	assert.match(itHtml, /<option value="leftPanel" selected>/);
+
+	// 4. PATCH /wbol/:uuid and POST /wbol accept canonical sections and reject invalid ones (e.g. alert, bogus).
+	const portal = new STWPortal({ uuid: "wSecApi0000000000000001", visibility: { developer: true } });
+	const page = new STWPage({ uuid: "pSecApi0000000000000001", visibility: { developer: true } });
+	const content = new STWContent({ uuid: "cSecApi0000000000000001", subtype: "Text", section: "main" });
+	page.parent = portal;
+	content.parent = page;
+	portal.children.push(page);
+	page.children.push(content);
+	STWIndex.set(portal.uuid, portal);
+	STWIndex.set(page.uuid, page);
+	STWIndex.set(content.uuid, content);
+	const devSession = { user: "dev", roles: ["developer"], portal, placeholders: new Map([["@@stwlanguage", "en"]]) };
+	try {
+		for (const section of ["", "header", "leftPanel", "main", "rightPanel", "footer", "modal", "modeless", "message"]) {
+			const res = await handleWbolApi(new Request(`http://localhost/wbol/${content.uuid}`, {
+				method: "PATCH",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ section })
+			}), devSession);
+			assert.equal(res.status, 200, `PATCH should accept section="${section}"`);
+			assert.equal(content.section, section);
+		}
+		for (const bad of ["alert", "warning", "messages", "bogus"]) {
+			const res = await handleWbolApi(new Request(`http://localhost/wbol/${content.uuid}`, {
+				method: "PATCH",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ section: bad })
+			}), devSession);
+			assert.equal(res.status, 400, `PATCH should reject section="${bad}"`);
+		}
+		const badPost = await handleWbolApi(new Request("http://localhost/wbol", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				parentId: page.uuid,
+				element: { uuid: "cSecBad0000000000000001", type: "Content", subtype: "Text", section: "alert", name: { en: "Bad" } }
+			})
+		}), devSession);
+		assert.equal(badPost.status, 400, "POST should reject section=\"alert\"");
+		const goodPost = await handleWbolApi(new Request("http://localhost/wbol", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				parentId: page.uuid,
+				element: { uuid: "cSecMsg0000000000000001", type: "Content", subtype: "Text", section: "message", name: { en: "Msg" } }
+			})
+		}), devSession);
+		assert.equal(goodPost.status, 201, "POST should accept section=\"message\"");
+	} finally {
+		STWIndex.delete("cSecMsg0000000000000001");
+		STWIndex.delete(content.uuid);
+		STWIndex.delete(page.uuid);
+		STWIndex.delete(portal.uuid);
+	}
+});
+
+test("section=\"message\" is excluded from auto-render and renders as a modal dialog", async () => {
+	// 1. STWPage.contents() excludes section="message" alongside modal and modeless.
+	const portal = new STWPortal({ uuid: "wMsgDlg0000000000000001", visibility: { guest: true } });
+	const page = new STWPage({ uuid: "pMsgDlg0000000000000001", visibility: { guest: true } });
+	const mainContent = new STWContent({ uuid: "cMsgMain000000000000001", subtype: "Text", section: "main", visibility: { guest: true } });
+	const messageContent = new STWForm({
+		uuid: "cMsgBox0000000000000001",
+		subtype: "Form",
+		section: "message",
+		connector: "json",
+		query: "{\"message\":\"Saved\"}",
+		layout: { en: "\\s('caption=\"Message\"')f" },
+		visibility: { guest: true }
+	});
+	page.parent = portal;
+	mainContent.parent = page;
+	messageContent.parent = page;
+	portal.children.push(page);
+	page.children.push(mainContent, messageContent);
+	const guestSession = { sessionId: "msg-dlg-session", roles: ["guest"], portal, placeholders: new Map([["@@stwlanguage", "en"]]), baseurl: "", tz: "UTC" };
+	assert.deepEqual(page.contents(guestSession), [mainContent.uuid]);
+
+	// 2. STWForm renders method="dialog" and STWContent.serve() adds close icon without expand icon.
+	const response = await messageContent.serve(new Request("http://localhost/"), guestSession);
+	assert.equal(response.status, 200);
+	const payload = await response.json();
+	assert.equal(payload.section, "message");
+	assert.match(payload.body, /<form method="dialog">/);
+	assert.match(payload.body, /fa-xmark/);
+	assert.doesNotMatch(payload.body, /stwDialogExpand/);
+
+	// 3. stwClient.js opens section="message" via dialog.showModal() (not show()).
+	const clientSource = await readFile("./public/scripts/stwClient.js", "utf8");
+	let modalOpened = 0;
+	let modelessOpened = 0;
+	let insertedHtml = "";
+	let fakeSocket;
+	const dialog = {
+		showModal() { modalOpened++; },
+		show() { modelessOpened++; },
+		addEventListener() {},
+		querySelector() { return null; },
+		closest() { return this; }
+	};
+	const context = {
+		window: {
+			location: { href: "http://localhost/home", origin: "http://localhost", pathname: "/home", search: "" },
+			addEventListener() {},
+			alert() {},
+			matchMedia: () => ({ matches: false, addEventListener() {} })
+		},
+		document: {
+			addEventListener() {},
+			getElementById: () => null,
+			querySelector: (sel) => sel === "dialog" ? dialog : null,
+			querySelectorAll: () => [],
+			body: { insertAdjacentHTML(_pos, html) { insertedHtml = html; } }
+		},
+		sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+		WebSocket: class {
+			static OPEN = 1;
+			constructor() { fakeSocket = this; this.readyState = 1; }
+			send() {}
+		},
+		URL,
+		URLSearchParams,
+		crypto,
+		setTimeout,
+		console
+	};
+	context.window.self = context.window.top = context.window;
+	runInNewContext(`${clientSource}; stwStartWebsocket();`, context);
+	await fakeSocket.onmessage({ data: JSON.stringify({ method: "PUT", id: messageContent.uuid, section: "message", body: payload.body }) });
+	assert.match(insertedHtml, /^<dialog onclose="this\.remove\(\)">/);
+	assert.equal(modalOpened, 1);
+	assert.equal(modelessOpened, 0);
 });

@@ -175,7 +175,7 @@
 	"domain": "navigation"
 }]]></text>
 					</metadata>
-				</content><content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal" sequence="0">
+				</content><content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="message" sequence="0">
 					<name><text xml:lang="en" slug="message">Message</text><text xml:lang="it" slug="message">Messaggio</text></name>
 					<query connector="wbol" parameters="/session">(
 	$s := $lowercase($stwplaceholder("\@severity"));
@@ -200,7 +200,7 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')</text><
 					<metadata><text xml:lang="en">{
 	"purpose": "Reusable modal dialog displaying a severity icon (info, success, warning, error) and message text.",
 	"domain": "navigation",
-	"modified": "2026-12-17T23:30:28.923Z"
+	"modified": "2026-12-19T21:22:11.349Z"
 }</text></metadata>
 					<visibility>
 						<role id="guest" visibility="true"/>

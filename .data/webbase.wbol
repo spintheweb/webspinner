@@ -89,7 +89,7 @@ FROM
 { ORDER BY
     [@orderby] }</query>
 					<layout><text xml:lang="en">\s('caption="Customers @customernumber" rows="30" nodata="&lt;span&gt;No customer name found that includes &lt;b&gt;@txt&lt;/b&gt;&lt;/span&gt;"')
-l('Name;1')a('/registry/customer')pe
+l('Name;1')a('p6J0NxukuNOpxjfvLNmV7XN')pe
 l('Contact last name;')f
 l('Contact name;')f
 lf
@@ -105,7 +105,7 @@ b(';stwsearch')b(';stwreset')</text></layout>
 						<role id="guest" visibility="true"/>
 					</visibility>
 					<metadata><text xml:lang="en">{
-	"modified": "2026-12-15T08:21:49.026Z"
+	"modified": "2026-12-19T21:31:52.370Z"
 }</text></metadata>
 				</content></children>
 			
@@ -786,7 +786,7 @@ l('Type;type')f</text></layout></content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i"
 	"created": "2026-12-19T06:53:33.566Z",
 	"author": "john.h",
 	"modified": "2026-12-19T06:54:58.828Z"
-}</text></metadata><query></query><layout><text xml:lang="en">{"text":"Hello world","pi":3.1415}</text></layout></content></children>
+}</text></metadata><query/><layout><text xml:lang="en">{"text":"Hello world","pi":3.1415}</text></layout></content></children>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-13T06:20:01.391Z"
 }</text></metadata></page><page uuid="p1A2qniQRLBnJMB0nkXiuse" origin="w4xSP56cYx8n53DB5oxNXXH">

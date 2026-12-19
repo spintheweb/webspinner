@@ -200,17 +200,15 @@
 		<xs:restriction base="xs:token">
 			<!-- Layout sections -->
 			<xs:enumeration value="header" />
-			<xs:enumeration value="footer" />
-			<xs:enumeration value="main" />
 			<xs:enumeration value="leftPanel" />
+			<xs:enumeration value="main" />
 			<xs:enumeration value="rightPanel" />
+			<xs:enumeration value="footer" />
 			<!-- Overlay sections -->
-			<xs:enumeration value="modeless" />
 			<xs:enumeration value="modal" />
-			<!-- Notification sections -->
-			<xs:enumeration value="alert" />
-			<xs:enumeration value="warning" />
-			<xs:enumeration value="messages" />
+			<xs:enumeration value="modeless" />
+			<!-- Notification section -->
+			<xs:enumeration value="message" />
 		</xs:restriction>
 	</xs:simpleType>
 

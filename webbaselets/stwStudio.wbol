@@ -1831,9 +1831,9 @@ function _stwStudioBuildPickerCatalog(webbase, language) {
 		const areasPages = list.filter(c => c.type === "Area" || c.type === "Page");
 		const seq = v => Number.isFinite(Number(v)) ? Number(v) : 0;
 		const sectioned = list
-			.filter(c => c.type === "Content" && c.section && c.section !== "modal" && c.section !== "modeless")
+			.filter(c => c.type === "Content" && c.section && c.section !== "modal" && c.section !== "modeless" && c.section !== "message")
 			.sort((a, b) => a.section !== b.section ? (a.section > b.section ? 1 : -1) : seq(a.sequence) - seq(b.sequence));
-		const dialogs = list.filter(c => c.type === "Content" && (c.section === "modal" || c.section === "modeless"));
+		const dialogs = list.filter(c => c.type === "Content" && (c.section === "modal" || c.section === "modeless" || c.section === "message"));
 		const sectionless = list.filter(c => c.type === "Content" && !c.section);
 		return [...areasPages, ...sectioned, ...dialogs, ...sectionless];
 	};
@@ -3519,6 +3519,20 @@ function _stwStudioPreviewRolesChanged(box) {
 	if (search) _stwStudioSearch(search);
 }
 
+function _stwStudioSectionBadgeInfo(section) {
+	switch (section) {
+		case "header": return ["fa-border-top", _stwStudioT("Header", "Intestazione")];
+		case "leftPanel": return ["fa-border-left", _stwStudioT("Left panel", "Pannello sinistro")];
+		case "main": return ["fa-frame", _stwStudioT("Main", "Principale")];
+		case "rightPanel": return ["fa-border-right", _stwStudioT("Right panel", "Pannello destro")];
+		case "footer": return ["fa-border-bottom", _stwStudioT("Footer", "Piè di pagina")];
+		case "modal": return ["fa-window-restore", _stwStudioT("Modal", "Modale")];
+		case "modeless": return ["fa-window-maximize", _stwStudioT("Modeless", "Non modale")];
+		case "message": return ["fa-message", _stwStudioT("Message", "Messaggio")];
+		default: return ["fa-rectangle", section || _stwStudioT("No section", "Nessuna sezione")];
+	}
+}
+
 async function _stwStudioUpdateTreeVisibility() {
 	const tree = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
 	if (!tree || tree === stwStudioVisibilityTree) return;
@@ -3546,10 +3560,22 @@ async function _stwStudioUpdateTreeVisibility() {
 		for (const anchor of tree.querySelectorAll("a[data-uuid]")) {
 			const badge = anchor.closest("li")?.firstElementChild?.querySelector("[data-stw-visibility]");
 			if (!badge || !states.has(anchor.dataset.uuid)) continue;
-			const [className, label] = icons[states.get(anchor.dataset.uuid)];
-			badge.className = className;
-			badge.setAttribute("aria-label", label);
-			badge.title = label;
+			const state = states.get(anchor.dataset.uuid);
+			const [className, label] = icons[state];
+			if (badge.hasAttribute("data-stw-section")) {
+				const weight = state >= 2 ? "fa-thin" : "fa-light";
+				const hidden = state === 0 || state === 2;
+				const [sectionIcon, sectionLabel] = _stwStudioSectionBadgeInfo(badge.dataset.stwSection || "");
+				const combined = `${sectionLabel} (${label})`;
+				badge.firstElementChild.className = `${weight} ${sectionIcon} fa-stack-1x`;
+				badge.lastElementChild.className = `${weight}${hidden ? " fa-slash" : ""} fa-stack-1x`;
+				badge.setAttribute("aria-label", combined);
+				badge.title = combined;
+			} else {
+				badge.className = className;
+				badge.setAttribute("aria-label", label);
+				badge.title = label;
+			}
 		}
 	} catch (error) {
 		if (generation !== stwStudioVisibilityGeneration) return;
@@ -4900,6 +4926,13 @@ dialog.stwStudioAceFullscreen .stwCodeeditor {
 		cursor: pointer;
 	}
 
+	.stwStudioSectionStack {
+		width: 1.25em;
+		height: 1em;
+		line-height: 1em;
+		vertical-align: middle;
+	}
+
 	.stwStudioIconBtn {
 		cursor: pointer;
 	}
@@ -5211,7 +5244,6 @@ dialog[data-stw-editor] .stwStudioConnectorBindings {
 	align-items: center;
 	width: 100%;
 	min-width: 0;
-	margin: var(--padding) 0 0;
 	gap: 0.25rem;
 }
 
@@ -6783,12 +6815,12 @@ $seq := function($value) {
 $order := function($children) {(
 	$areasPages := [$filter($children, function($c) { $c.type != "Content" })];
 	$sectioned := [$sort(
-		[$filter($children, function($c) { $c.type = "Content" and $c.section != "" and $c.section != "modal" and $c.section != "modeless" })],
+		[$filter($children, function($c) { $c.type = "Content" and $c.section != "" and $c.section != "modal" and $c.section != "modeless" and $c.section != "message" })],
 		function($a, $b) {
 			$a.section != $b.section ? $a.section &gt; $b.section : $seq($a.sequence) &gt; $seq($b.sequence)
 		}
 	)];
-	$dialogs := [$filter($children, function($c) { $c.type = "Content" and ($c.section = "modal" or $c.section = "modeless") })];
+	$dialogs := [$filter($children, function($c) { $c.type = "Content" and ($c.section = "modal" or $c.section = "modeless" or $c.section = "message") })];
 	$sectionless := [$filter($children, function($c) { $c.type = "Content" and $c.section = "" })];
 	$append($append($append($areasPages, $sectioned), $dialogs), $sectionless)
 )};
@@ -6805,24 +6837,44 @@ $tree := function($node, $parentpath) {(
 	$nodeIcon := $isShortcut ?
 		"&lt;span class='stwStudioShortcutIcon' title='" &amp; $shortcutLabel &amp; "' aria-label='" &amp; $shortcutLabel &amp; "'&gt;&lt;span class='fa-light fa-fw fa-" &amp; $node.icon &amp; "'&gt;&lt;/span&gt;&lt;span class='fa-solid fa-arrow-up-right stwStudioShortcutArrow' aria-hidden='true'&gt;&lt;/span&gt;&lt;/span&gt;" :
 		"&lt;span class='fa-light fa-fw fa-" &amp; $node.icon &amp; "'&gt;&lt;/span&gt;";
-	$noSection := $it ? "Nessuna sezione" : "No section";
-	$modale := $it ? "Modale" : "Modal";
-	$modeless := $it ? "Non modale" : "Modeless";
-	$section := $node.type = "Content" ? (
-		$node.section = "" ? "&lt;span class='fa-light fa-fw fa-rectangle' aria-label='" &amp; $noSection &amp; "'&gt;&lt;/span&gt;" :
-		$node.section = "modal" ? "&lt;span class='fa-light fa-fw fa-window-maximize' aria-label='" &amp; $modale &amp; "'&gt;&lt;/span&gt;" :
-		$node.section = "modeless" ? "&lt;span class='fa-light fa-fw fa-window-restore' aria-label='" &amp; $modeless &amp; "'&gt;&lt;/span&gt;" : ""
-	) : "";
-	$visibility := $node.visibility = 0 ? "&lt;span data-stw-visibility class='fa-light fa-fw fa-eye-slash' aria-label='" &amp; ($it ? "Nascosto" : "Hidden") &amp; "'&gt;&lt;/span&gt;" :
-		$node.visibility = 1 ? "&lt;span data-stw-visibility class='fa-light fa-fw fa-eye' aria-label='" &amp; ($it ? "Visibile" : "Visible") &amp; "'&gt;&lt;/span&gt;" :
-		$node.visibility = 2 ? "&lt;span data-stw-visibility class='fa-thin fa-fw fa-eye-slash' aria-label='" &amp; ($it ? "Nascosto per ereditarietà" : "Hidden by inheritance") &amp; "'&gt;&lt;/span&gt;" :
-		$node.visibility = 3 ? "&lt;span data-stw-visibility class='fa-thin fa-fw fa-eye' aria-label='" &amp; ($it ? "Visibile per ereditarietà" : "Visible by inheritance") &amp; "'&gt;&lt;/span&gt;" : "";
+	$secIcon := $node.section = "header" ? "fa-border-top" :
+		$node.section = "leftPanel" ? "fa-border-left" :
+		$node.section = "main" ? "fa-frame" :
+		$node.section = "rightPanel" ? "fa-border-right" :
+		$node.section = "footer" ? "fa-border-bottom" :
+		$node.section = "modal" ? "fa-window-restore" :
+		$node.section = "modeless" ? "fa-window-maximize" :
+		$node.section = "message" ? "fa-message" : "fa-rectangle";
+	$secLabel := $node.section = "header" ? ($it ? "Intestazione" : "Header") :
+		$node.section = "leftPanel" ? ($it ? "Pannello sinistro" : "Left panel") :
+		$node.section = "main" ? ($it ? "Principale" : "Main") :
+		$node.section = "rightPanel" ? ($it ? "Pannello destro" : "Right panel") :
+		$node.section = "footer" ? ($it ? "Piè di pagina" : "Footer") :
+		$node.section = "modal" ? ($it ? "Modale" : "Modal") :
+		$node.section = "modeless" ? ($it ? "Non modale" : "Modeless") :
+		$node.section = "message" ? ($it ? "Messaggio" : "Message") :
+		($it ? "Nessuna sezione" : "No section");
+	$visLabel := $node.visibility = 0 ? ($it ? "Nascosto" : "Hidden") :
+		$node.visibility = 1 ? ($it ? "Visibile" : "Visible") :
+		$node.visibility = 2 ? ($it ? "Nascosto per ereditarietà" : "Hidden by inheritance") :
+		$node.visibility = 3 ? ($it ? "Visibile per ereditarietà" : "Visible by inheritance") : "";
+	$visWeight := $node.visibility = 2 or $node.visibility = 3 ? "fa-thin" : "fa-light";
+	$visHidden := $node.visibility = 0 or $node.visibility = 2;
+	$combinedLabel := $secLabel &amp; " (" &amp; $visLabel &amp; ")";
+	$visibility := $node.type = "Content" ? (
+		$visLabel ? "&lt;span data-stw-visibility data-stw-section='" &amp; $escape($node.section) &amp; "' class='fa-stack stwStudioSectionStack' title='" &amp; $escape($combinedLabel) &amp; "' aria-label='" &amp; $escape($combinedLabel) &amp; "'&gt;&lt;i class='" &amp; $visWeight &amp; " " &amp; $secIcon &amp; " fa-stack-1x' aria-hidden='true'&gt;&lt;/i&gt;&lt;i class='" &amp; $visWeight &amp; ($visHidden ? " fa-slash" : "") &amp; " fa-stack-1x' aria-hidden='true'&gt;&lt;/i&gt;&lt;/span&gt;" : ""
+	) : (
+		$node.visibility = 0 ? "&lt;span data-stw-visibility class='fa-light fa-fw fa-eye-slash' title='" &amp; $visLabel &amp; "' aria-label='" &amp; $visLabel &amp; "'&gt;&lt;/span&gt;" :
+		$node.visibility = 1 ? "&lt;span data-stw-visibility class='fa-light fa-fw fa-eye' title='" &amp; $visLabel &amp; "' aria-label='" &amp; $visLabel &amp; "'&gt;&lt;/span&gt;" :
+		$node.visibility = 2 ? "&lt;span data-stw-visibility class='fa-thin fa-fw fa-eye-slash' title='" &amp; $visLabel &amp; "' aria-label='" &amp; $visLabel &amp; "'&gt;&lt;/span&gt;" :
+		$node.visibility = 3 ? "&lt;span data-stw-visibility class='fa-thin fa-fw fa-eye' title='" &amp; $visLabel &amp; "' aria-label='" &amp; $visLabel &amp; "'&gt;&lt;/span&gt;" : ""
+	);
 	$review := $multilingual and $node.verified = false;
 	$reviewLabel := $it ? "Revisione linguistica richiesta" : "Language review needed";
 	$language := $review ? "&lt;span class='fa-light fa-fw fa-language' title='" &amp; $reviewLabel &amp; "' aria-label='" &amp; $reviewLabel &amp; "'&gt;&lt;/span&gt;" : "";
 	$actionsLabel := $it ? "Azioni elemento" : "Element actions";
 	$actions := "&lt;i class='fa-light fa-fw fa-ellipsis stwStudioMenuIcon' role='button' tabindex='0' title='" &amp; $actionsLabel &amp; "' aria-label='" &amp; $actionsLabel &amp; "' aria-haspopup='dialog' onclick='_stwStudioTreeMenuClick(event)' onkeydown='_stwStudioIconKey(event)'&gt;&lt;/i&gt;";
-	$badges := $lock &amp; $section &amp; $language &amp; $visibility &amp; $actions;
+	$badges := $lock &amp; $language &amp; $visibility &amp; $actions;
 	$editorurl := "/stws/edit/edit";
 	{
 		"icon": ($badges ? "&lt;span class='stwStudioTreeBadges'&gt;" &amp; $badges &amp; "&lt;/span&gt;" : "") &amp; $nodeIcon,
@@ -7393,7 +7445,7 @@ j('_stwStudioPrepareEditors()')</text></layout>
 						<text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
 h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')\tl('Slug')e(';slug;@@slug')\n
 l('CSS class')e(';cssClass;@@cssclass')\n
-l('Type')D('type;@@type;wbol;/content-types') \tl('Section')e(';section;@@section')\tl('Sequence')e('0.00;sequence;@@sequence')\n
+l('Type')D('type;@@type;wbol;/content-types') \tl('Section')D('section;@@section;2;;No section;header;Header;leftPanel;Left panel;main;Main;rightPanel;Right panel;footer;Footer;modal;Modal;modeless;Modeless;message;Message')\tl('Sequence')e('0.00;sequence;@@sequence')\n
 l('Reference')\a('data-stw-shortcut-only="@@type" data-stw-readonly-ref="@@ref" data-stw-picker-language="@@stwlanguage"')e(';ref;@@ref')\a('data-stw-element-picker="shortcut" data-stw-picker-title="Select shortcut target" data-stw-picker-language="@@stwlanguage" data-stw-picker-exclude="@@uuid" data-stw-picker-clear="true" placeholder="Click to select target content"')\n
 l('Connector')d('connector;@@connector;wbol;/connectors/names')\tl('Parameters')e(';params;@@params')\n
 l('Command')m('text;query;@@query')\n
@@ -7402,7 +7454,7 @@ b(';stwupdate;wbol;/@@uuid?layoutRefs=slugs')\a('hidden')t('Save')j('_stwStudioP
 						<text xml:lang="it"><![CDATA[\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
 h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Nome')e(';name;@@name')\tl('Slug')e(';slug;@@slug')\n
 l('Classe CSS')e(';cssClass;@@cssclass')\n
-l('Tipo')D('type;@@type;wbol;/content-types') \tl('Sezione')e(';section;@@section')\tl('Sequenza')e('0.00;sequence;@@sequence')\n
+l('Tipo')D('type;@@type;wbol;/content-types') \tl('Sezione')D('section;@@section;2;;Nessuna sezione;header;Intestazione;leftPanel;Pannello sinistro;main;Principale;rightPanel;Pannello destro;footer;Piè di pagina;modal;Modale;modeless;Non modale;message;Messaggio')\tl('Sequenza')e('0.00;sequence;@@sequence')\n
 l('Riferimento')\a('data-stw-shortcut-only="@@type" data-stw-readonly-ref="@@ref" data-stw-picker-language="@@stwlanguage"')e(';ref;@@ref')\a('data-stw-element-picker="shortcut" data-stw-picker-title="Seleziona destinazione collegamento" data-stw-picker-language="@@stwlanguage" data-stw-picker-exclude="@@uuid" data-stw-picker-clear="true" placeholder="Clicca per selezionare il contenuto di destinazione"')\n
 l('Connettore')d('connector;@@connector;wbol;/connectors/names')\tl('Parametri')e(';params;@@params')\n
 l('Comando')m('text;query;@@query')\n
