@@ -3,7 +3,8 @@
 	grid-template-columns: auto minmax(0, 1fr) auto;
 	gap: 1rem;
 	line-height: 2rem;
-	padding: var(--padding);
+	padding: 0 var(--padding);
+	background-color: var(--bg);
 }
 
 .stwBreadcrumbs > h1 {

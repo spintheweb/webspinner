@@ -70,7 +70,7 @@ fieldset.stwGroup {
 	--special-purple: color-mix(in srgb, #b39ddb 70%, white);
 	--special-gray: color-mix(in srgb, #b0b0b0 60%, white);
 
-	--special: var(--special-blue);
+	--special: var(--special-purple);
 	--special-hover: color-mix(in srgb, var(--special) 60%, white);
 	--on-special: hsl(0, 0%, 98%);
 	--error: var(--special-red);
@@ -127,12 +127,12 @@ body:not(.stwStudioPage) > #header {
 	position: sticky;
 	top: 0;
 	z-index: 1001;
-	background-color: var(--bg);
+	color: var(--text);
+	background-color: var(--special);
 }
 
 h1 {
-	font-size: larger;
-	color: var(--special);
+	font-size: large;
 	margin: var(--padding);
 }
 
@@ -287,4 +287,31 @@ button:has(i[class*="fa-"]),
 
 a {
 	color: CanvasText;
+}
+
+label:has(> output) {
+	display: inline-flex;
+	flex-direction: column;
+	gap: var(--padding-compact);
+	font-size: small;
+	min-width: 0;
+}
+
+label > output,
+output[aria-live="off"] {
+	display: block;
+	box-sizing: border-box;
+	margin: 0;
+	padding: var(--padding);
+	min-height: calc(var(--line-height) + 2 * var(--padding));
+	font-size: 1rem;
+	line-height: var(--line-height);
+	color: var(--text);
+	background-color: var(--bg-faint);
+	border-bottom: thin solid var(--border);
+	overflow-wrap: anywhere;
+}
+
+output.stwMultiline {
+	min-height: 5rem;
 }

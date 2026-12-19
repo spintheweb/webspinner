@@ -27,7 +27,7 @@
     "user": "john.h",
     "name": "John Hack",
     "password": "5cd19fd1bad016c5ff9debc3cf49d74c:259cb8d4f3a528fa27116c5b8e9354355ba54f48f929c7774f603851f101bd9e",
-    "roles": "leaddeveloper",
+    "roles": "leaddeveloper, CSA",
     "email": "info@spintheweb.org",
     "id": 0,
     "disabled": false
@@ -45,7 +45,7 @@
     "user": "john.d",
     "name": "John Developer",
     "password": "5cd19fd1bad016c5ff9debc3cf49d74c:259cb8d4f3a528fa27116c5b8e9354355ba54f48f929c7774f603851f101bd9e",
-    "roles": "developer",
+    "roles": "developer, CSA",
     "email": "user@spintheweb.org",
     "id": 2,
     "disabled": false

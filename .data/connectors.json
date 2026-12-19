@@ -39,15 +39,16 @@
     "connection": "mssql://localhost/DataCSAVI;windowsAuth=true;odbcDriver=ODBC Driver 18 for SQL Server"
   },
   {
-    "id": "eSite",
-    "name": "eSite",
-    "language": "sql",
-    "connection": "mssql://localhost/WebCSAVI;windowsAuth=true;odbcDriver=ODBC Driver 18 for SQL Server"
-  },
-  {
     "id": "webbase",
     "name": "webbase",
     "language": "sql",
     "connection": "mssql://localhost/WebCSAVI;windowsAuth=true;odbcDriver=ODBC Driver 18 for SQL Server"
+  },
+  {
+    "id": "postgres",
+    "name": "postgres",
+    "language": "sql",
+    "connection": "postgres://localhost/postgres;user=postgres",
+    "passwordEnv": "POSTGRES_PASSWORD"
   }
 ]

@@ -307,6 +307,22 @@ document.addEventListener("submit", async (event) => {
 			const message = await response.text();
 			throw new Error(message || `Action failed (${response.status})`);
 		}
+		const disposition = response.headers.get("Content-Disposition") || "";
+		if (/^\s*attachment\b/i.test(disposition)) {
+			const filenameMatch = /filename\*?=(?:UTF-8'')?(?:"([^"]+)"|([^;\s]+))/i.exec(disposition);
+			const fallbackName = new URL(response.url || target.href, window.location.href).pathname.split("/").pop() || "download";
+			const filename = decodeURIComponent(filenameMatch?.[1] || filenameMatch?.[2] || fallbackName);
+			const blob = await response.blob();
+			const blobUrl = URL.createObjectURL(blob);
+			const link = document.createElement("a");
+			link.href = blobUrl;
+			link.download = filename;
+			document.body.appendChild(link);
+			link.click();
+			link.remove();
+			setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+			return;
+		}
 		const editor = form.closest("dialog[data-stw-editor]");
 		if (editor) {
 			editor.close();
@@ -690,6 +706,13 @@ function stwStartWebsocket() {
 		if (data.method === "STW_BLOCK") {
 			if (typeof _stwStudioBlockChanged === "function") _stwStudioBlockChanged(data);
 			else stwPendingStudioBlocks.set(data.id, data);
+			return;
+		}
+
+		if (data.method === "STW_MESSAGE") {
+			if (!stwIsEmbedded && typeof data.message === "string" && data.message) {
+				stwMessage(data.message, data.severity);
+			}
 			return;
 		}
 

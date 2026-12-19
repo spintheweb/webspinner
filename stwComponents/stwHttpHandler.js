@@ -94,6 +94,7 @@ async function authenticateBasicAiAgent(request, session) {
 	placeholders.set("@@stwlogin", identity.user);
 	placeholders.set("@@stwloginname", identity.name);
 	placeholders.set("@@stwloginid", identity.id);
+	placeholders.set("@@stwroles", "ai_agent");
 	return {
 		stateless: true,
 		session: {
@@ -177,8 +178,14 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 			response = await serveFile(request, `./public${pathname}`);
 		else if (element?.type === "Page" || element?.type === "Area" || element?.type === "Portal")
 			response = await resolved.node.serve(request, session, resolved);
-		else if (!api && typeof element?.serveResource === "function")
-			response = await element.serveResource(request, session);
+		else if (!api && typeof element?.serveResource === "function" && (typeof element.isResource !== "function" || element.isResource(activeSession, resolved))) {
+			try {
+				response = await element.serveResource(request, activeSession, resolved);
+			} catch (error) {
+				console.error(`Resource content ${element.uuid} failed:`, error);
+				response = secureResponse("Resource content failed", { status: 500 });
+			}
+		}
 		else if (api) {
 			try {
 				response = await api.serveResource(request, session, element === api ? undefined : element);

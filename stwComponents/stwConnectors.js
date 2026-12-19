@@ -22,6 +22,7 @@ import sql from "mssql";
 import { BSON, MongoClient, ObjectId } from "mongodb";
 import jsonata from "jsonata";
 import { isNotFoundError, runCommand } from "./stwNode.js";
+import { executeFsQuery } from "./stwFsConnector.js";
 import { executeImapQuery, executeSmtpAction } from "./stwMailConnector.js";
 import { isDeployed } from "./stwWebbaselets.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -43,7 +44,8 @@ const CONNECTION_SCHEMES = new Map([
 	["imaps", "imap"],
 	["smtp", "smtp"],
 	["smtps", "smtp"],
-	["node", "node"]
+	["node", "node"],
+	["file", "fs"]
 ]);
 const CONNECTION_OPTION_KEYS = new Map([
 	["from", "from"],
@@ -53,7 +55,8 @@ const CONNECTION_OPTION_KEYS = new Map([
 	["secure", "secure"],
 	["port", "port"],
 	["database", "database"],
-	["user", "user"]
+	["user", "user"],
+	["extensions", "extensions"]
 ]);
 const ALLOWED_CONNECTION_OPTIONS = {
 	mysql: new Set(["port", "user", "database"]),
@@ -63,7 +66,8 @@ const ALLOWED_CONNECTION_OPTIONS = {
 	api: new Set(["contentType"]),
 	imap: new Set(["port", "secure", "user"]),
 	smtp: new Set(["port", "secure", "user", "from"]),
-	node: new Set()
+	node: new Set(),
+	fs: new Set(["extensions"])
 };
 const MAX_API_PAGES = 100;
 const oauthTokens = new Map();
@@ -141,13 +145,62 @@ function parseAuthorityHostPort(hostPort) {
 function inferConnectorType(rawConnection = "") {
 	const match = /^([a-z][a-z0-9+.-]*):\/\//i.exec(String(rawConnection ?? "").trim());
 	if (!match) {
-		throw new TypeError("Connector connection must start with a supported scheme (http://, https://, mysql://, postgres://, mssql://, mongodb://, imap://, smtp://, node://)");
+		throw new TypeError("Connector connection must start with a supported scheme (http://, https://, mysql://, postgres://, mssql://, mongodb://, imap://, smtp://, node://, file://)");
 	}
 	const type = CONNECTION_SCHEMES.get(match[1].toLowerCase());
 	if (!type) {
 		throw new TypeError(`Unsupported connector scheme: ${match[1]}://`);
 	}
 	return type;
+}
+
+function parseFileConnectorExtensions(raw) {
+	const parts = String(raw ?? "").split(",").map((part) => part.trim()).filter(Boolean);
+	if (!parts.length) {
+		throw new TypeError("extensions must be a comma-separated list of file extensions");
+	}
+	const seen = new Set();
+	const result = [];
+	for (const part of parts) {
+		const cleaned = part.replace(/^\./, "").toLowerCase();
+		if (!/^[a-z0-9][a-z0-9+-]{0,15}$/.test(cleaned)) {
+			throw new TypeError("extensions must be a comma-separated list of file extensions");
+		}
+		const normalized = `.${cleaned}`;
+		if (!seen.has(normalized)) {
+			seen.add(normalized);
+			result.push(normalized);
+		}
+	}
+	return result;
+}
+
+function parseFileConnectorRoot(base) {
+	const raw = String(base ?? "").replace(/^file:\/\//i, "");
+	if (!raw || /[\0\r\n]/.test(raw)) {
+		throw new TypeError("fs connector requires an absolute directory path in connection");
+	}
+	let root;
+	if (/^(?:\/\/|\\\\)[^\\/]+[\\/][^\\/]+/.test(raw)) {
+		const parts = raw.replace(/^[\\/]+/, "").split(/[\\/]+/).filter(Boolean).map(decodeConnectionComponent);
+		if (parts.length < 2 || !parts[0] || !parts[1]) {
+			throw new TypeError("fs connector requires an absolute directory path in connection");
+		}
+		root = `\\\\${parts[0]}\\${parts[1]}${parts.length > 2 ? `\\${parts.slice(2).join("\\")}` : ""}`;
+	} else if (/^\/[A-Za-z]:(?:[\\/]|$)/.test(raw)) {
+		root = decodeConnectionComponent(raw.slice(1));
+	} else if (/^[A-Za-z]:(?:[\\/]|$)/.test(raw)) {
+		root = decodeConnectionComponent(raw);
+	} else if (raw.startsWith("/")) {
+		root = decodeConnectionComponent(raw);
+	} else {
+		throw new TypeError("fs connector requires an absolute directory path in connection");
+	}
+	const isValidRoot = isAbsolute(root) || /^[A-Za-z]:(?:[\\/]|$)/.test(root) || /^\\\\[^\\/]+\\[^\\/]+/.test(root);
+	if (!isValidRoot) {
+		throw new TypeError("fs connector requires an absolute directory path in connection");
+	}
+	return root;
 }
 
 function parseConnectorConnection(rawConnection = "") {
@@ -161,6 +214,18 @@ function parseConnectorConnection(rawConnection = "") {
 			throw new TypeError("node connector requires an absolute launcher path in connection");
 		}
 		return { type, host: launcher, connection: `node://${launcher}` };
+	}
+
+	if (type === "fs") {
+		const root = parseFileConnectorRoot(base);
+		const extensions = options.has("extensions") ? parseFileConnectorExtensions(options.get("extensions")) : undefined;
+		const canonicalSuffix = extensions ? `;extensions=${extensions.join(",")}` : "";
+		return {
+			type,
+			root,
+			...(extensions ? { extensions } : {}),
+			connection: `${base}${canonicalSuffix}`
+		};
 	}
 
 	if (type === "api") {
@@ -682,6 +747,9 @@ class STWConnectors {
 							case "node":
 								this.connectors.set(settings.id, settings);
 								break;
+							case "fs":
+								this.connectors.set(settings.id, settings);
+								break;
 							case "mysql":
 							case "postgres":
 							case "mssql":
@@ -956,6 +1024,9 @@ class STWConnectors {
 		if (configuration.type === "node") {
 			return await executeNodeConnector(configuration, WBPL(command, session.placeholders));
 		}
+		if (configuration.type === "fs") {
+			throw new TypeError("Filesystem connectors are read-only");
+		}
 		if (configuration.type === "api") {
 			const base = new URL(configuration.host);
 			const endpoint = new URL(WBPL(command, session.placeholders), base);
@@ -1085,6 +1156,8 @@ class STWConnectors {
 				records = await fetchAPIData(session, content, configuration);
 			} else if (configuration.type === "imap") {
 				return await executeImapQuery(session, configuration, content.query);
+			} else if (configuration.type === "fs") {
+				return await executeFsQuery(session, configuration, content.query);
 			} else if (configuration.type === "node") {
 				records = await executeNodeConnector(configuration, WBPL(content.query, session.placeholders));
 			} else if (isDatabaseConnection(configuration)) {

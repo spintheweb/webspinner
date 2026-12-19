@@ -72,4 +72,12 @@ function broadcastStudioTreeChange() {
 	}
 }
 
-export { registerStudioConnection, broadcastElementBlock, broadcastElementDeletion, broadcastStudioTreeChange };
+function sendStudioMessage(session, message, severity = "info") {
+	if (!session?.sessionId || !message) return;
+	for (const { socket, session: target } of connections) {
+		if (socket.readyState !== WebSocket.OPEN || target?.sessionId !== session.sessionId) continue;
+		send(socket, { method: "STW_MESSAGE", message: String(message), severity });
+	}
+}
+
+export { registerStudioConnection, broadcastElementBlock, broadcastElementDeletion, broadcastStudioTreeChange, sendStudioMessage };

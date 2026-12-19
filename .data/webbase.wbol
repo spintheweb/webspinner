@@ -23,8 +23,8 @@
 		
 		
 		
-	<content uuid="c3L56h3psyZNWRcV6hISjFv" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="0" verified="false">
-			<name><text xml:lang="en" slug="top-menu">Top menu</text><text xml:lang="it" slug="top-menu">Top menu</text></name>
+	<content uuid="c3L56h3psyZNWRcV6hISjFv" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="1" verified="false">
+			<name><text xml:lang="en" slug="top-bar">Top bar</text><text xml:lang="it" slug="top-menu">Top menu</text></name>
 			<layout><text xml:lang="en">\s('mode="horizontal" ')</text><text xml:lang="it">\s('mode="horizontal" ')</text></layout>
 			<visibility>
 				<role id="guest" visibility="true"/>
@@ -32,8 +32,12 @@
 			</visibility>
 			<options><option ref="c71FTIWQJ1oO1U7tbtJi1Gj"/><option/><option><text xml:lang="en">&lt;i class="fa-light fa-user" title="Log on" aria-label="Log on"&gt;&lt;/i&gt;</text><visibility><role id="guest" visibility="true"/><role id="user" visibility="false"/></visibility><options><option ref="c5NFNrQaPOxr4yZ4Po3oMwV"/></options></option><option ref="c3E8j7GKWTKU1z92E74cWfk"/></options>
 		<metadata><text xml:lang="en">{
-	"modified": "2026-12-15T14:29:04.047Z"
-}</text></metadata></content><content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="1">
+	"modified": "2026-12-18T14:19:33.524Z"
+}</text></metadata></content><content uuid="c6XRraFKxfaL3MTwIKwuw1O" origin="w4xSP56cYx8n53DB5oxNXXH" section="header" sequence="2" verified="false" type="text"><name><text xml:lang="en" slug="hero">Hero</text></name><metadata><text xml:lang="en">{
+	"created": "2026-12-18T14:20:00.357Z",
+	"author": "john.h",
+	"modified": "2026-12-18T14:20:51.654Z"
+}</text></metadata><visibility><role id="developer" visibility="true"/></visibility><query/><layout><text xml:lang="en"/></layout></content><content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="3" verified="false">
 			<name>
 				<text xml:lang="en" slug="menus"><![CDATA[Menus]]></text>
 			</name>
@@ -46,8 +50,8 @@
 			</visibility>
 			<options><option ref="/home"/><option><text xml:lang="en">Data</text><options><option ref="/sales"/><option ref="p6v9TviSz2iiLu9StaJrhVk"><text xml:lang="en"/></option><option ref="/contents"/></options></option><option ref="/quality"><text xml:lang="en">Quality</text></option><option ref="p62eCggnWTgLCY38i1hS3Mo"/><option ref="p1hQ1ew1IUeWeAtyBFsgkjb"/><option ref="p2QRzp9e4jh4XK8EEMPXEMH"/><option/><option ref="c5hu0R0BOZqvwaeyvZ9Q0Mh"/></options>
 		<metadata><text xml:lang="en">{
-	"modified": "2026-12-10T19:04:38.835Z"
-}</text></metadata></content><content uuid="c3lA1gupRRNqK7HuXGuCdTY" ref="c5frCCWxZlrOqrWFI3Mb0wd" origin="w4xSP56cYx8n53DB5oxNXXH" type="shortcut" section="header" sequence="2">
+	"modified": "2026-12-18T17:56:22.861Z"
+}</text></metadata></content><content uuid="c3lA1gupRRNqK7HuXGuCdTY" ref="c5frCCWxZlrOqrWFI3Mb0wd" origin="w4xSP56cYx8n53DB5oxNXXH" type="shortcut" section="header" sequence="4" verified="false">
 			<name>
 				<text xml:lang="en" slug="breadcrumbs"><![CDATA[Breadcrumbs]]></text>
 			</name>
@@ -55,7 +59,9 @@
 				<role id="guest" visibility="true"/>
 				<role id="user" visibility="true"/>
 			</visibility>
-		</content><area uuid="a0BjSdqsQcOeixEnhQoYFXI" origin="w4xSP56cYx8n53DB5oxNXXH" inheritContents="true" mainpage="p6v9TviSz2iiLu9StaJrhVk" verified="false"><name><text xml:lang="en" slug="registry">Registry</text><text xml:lang="it" slug="registry">Registry</text></name><metadata><text xml:lang="en">{
+		<metadata><text xml:lang="en">{
+	"modified": "2026-12-18T17:25:50.228Z"
+}</text></metadata><layout><text xml:lang="en"/></layout></content><area uuid="a0BjSdqsQcOeixEnhQoYFXI" origin="w4xSP56cYx8n53DB5oxNXXH" inheritContents="true" mainpage="p6v9TviSz2iiLu9StaJrhVk" verified="false"><name><text xml:lang="en" slug="registry">Registry</text><text xml:lang="it" slug="registry">Registry</text></name><metadata><text xml:lang="en">{
 	"created": "2026-12-10T19:01:24.380Z",
 	"author": "john.h",
 	"modified": "2026-12-15T08:20:31.985Z"
@@ -335,36 +341,36 @@ l('Line total')f('#,##0.00')
 				
 				
 				
-			<content uuid="c4MzsdUNqYB23SMZlLoSXwQ" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1">
+			<content uuid="c4MzsdUNqYB23SMZlLoSXwQ" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1" verified="false">
 					<name><text xml:lang="en" slug="types">Content types</text><text xml:lang="it" slug="types">Content types</text></name>
 					<layout><text xml:lang="en">\s('caption="These are the types of contents"')
-							\n('style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(22rem,(100% - 2rem)/3)),1fr));gap:1rem;flex-basis:100%;"')
-							o('/contents/form')\t
-							o('/contents/table')\t
-							o('/contents/menus')\t
-							o('/contents/accordion')\t
-							o('/contents/api')\t
-							o('/contents/bpmn')\t
-							o('/contents/breadcrumbs')\t
-							o('/contents/calendar')\t
-							o('/contents/chart')\t
-							o('/contents/clientside')\t
-							o('/contents/error')\t
-							o('/contents/geomap')\t
-							o('/contents/graph')\t
-							o('/contents/imagemap')\t
-							o('/contents/keypad')\t
-							o('/contents/languages')\t
-							o('/contents/list')\t
-							o('/contents/pivot')\t
-							o('/contents/script')\t
-							o('/contents/shortcut')\t
-							o('/contents/style')\t
-							o('/contents/tabs')\t
-							o('/contents/text')\t
-							o('/contents/tree')</text></layout>
+\A('style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(22rem,(100% - 2rem)/3)),1fr));align-items:start;"')
+o('/contents/form')
+o('/contents/table')
+o('/contents/menus')
+o('/contents/accordion')
+o('/contents/api')
+o('/contents/bpmn')
+o('/contents/breadcrumbs')
+o('/contents/calendar')
+o('/contents/chart')
+o('/contents/clientside')
+o('/contents/error')
+o('/contents/geomap')
+o('/contents/graph')
+o('/contents/imagemap')
+o('/contents/keypad')
+o('/contents/languages')
+o('/contents/list')
+o('/contents/pivot')
+o('/contents/script')
+o('/contents/shortcut')
+o('/contents/style')
+o('/contents/tabs')
+o('/contents/text')
+o('/contents/tree')</text></layout>
 					<metadata><text xml:lang="en">{
-	"modified": "2026-12-03T23:23:06.643Z"
+	"modified": "2026-12-17T23:42:34.174Z"
 }</text></metadata>
 				</content><content uuid="c5WH962xt5GIwQqNqmm6XpI" origin="w4xSP56cYx8n53DB5oxNXXH" type="form">
 					<name>
@@ -400,7 +406,7 @@ l('Line total')f('#,##0.00')
 							"modified": "2026-12-03T07:36:37.463Z"
 							}</text>
 					</metadata>
-				</content><content uuid="c4Kucb5FlCd7Y4UCq6mhEOq" origin="w4xSP56cYx8n53DB5oxNXXH" type="accordion">
+				</content><content uuid="c4Kucb5FlCd7Y4UCq6mhEOq" origin="w4xSP56cYx8n53DB5oxNXXH" type="accordion" sequence="0">
 					<name>
 						<text xml:lang="en" slug="accordion"><![CDATA[Accordion]]></text>
 					</name>
@@ -411,7 +417,9 @@ l('Line total')f('#,##0.00')
 						<option ref="/contents/text"/>
 						<option ref="/contents/list"/>
 					</options>
-				</content><content uuid="c7KjQst2ia4XlwIWZ3inRjD" origin="w4xSP56cYx8n53DB5oxNXXH" type="api" sequence="10" section="main">
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-17T23:42:45.648Z"
+}</text></metadata></content><content uuid="c7KjQst2ia4XlwIWZ3inRjD" origin="w4xSP56cYx8n53DB5oxNXXH" type="api" sequence="10" section="main">
 					<name>
 						<text xml:lang="en" slug="api">API</text>
 						<text xml:lang="it" slug="api">API</text>
@@ -670,7 +678,7 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
-				</content><content uuid="c3wlBbkAmqeXp1h6wE8T6FS" origin="w4xSP56cYx8n53DB5oxNXXH" type="chart" section="leftPanel" sequence="14">
+				</content><content uuid="c3wlBbkAmqeXp1h6wE8T6FS" origin="w4xSP56cYx8n53DB5oxNXXH" type="chart" section="leftPanel" sequence="12">
 					<name>
 						<text xml:lang="en" slug="line-chart"><![CDATA[Line Chart]]></text>
 					</name>
@@ -774,7 +782,11 @@ l('Type;type')f</text></layout></content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i"
 					</visibility>
 				</content><content uuid="c4ixIiRryZsIaDe03jTQ2eJ" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="leftPanel" sequence="11" verified="false"><name><text xml:lang="en" slug="menu">Menu</text></name><layout><text xml:lang="en">\s('mode="vertical"')</text></layout><options><option ref="a0BjSdqsQcOeixEnhQoYFXI"><text xml:lang="en">Registry</text></option><option ref="a47tXeNOmP2wM11l88YdWco"><text xml:lang="en">Quality</text></option><option ref="p6tx8Vo7CQBgQzzkfzmwAXb"><text xml:lang="en">Contents</text></option></options><metadata><text xml:lang="en">{
 	"modified": "2026-12-16T02:11:42.686Z"
-}</text></metadata></content></children>
+}</text></metadata></content><content uuid="c0tBgIBAMxL3ruNcXQ0wpPr" origin="w4xSP56cYx8n53DB5oxNXXH" sequence="0" verified="false" type="text"><name><text xml:lang="en" slug="data.json">This is some json</text></name><metadata><text xml:lang="en">{
+	"created": "2026-12-19T06:53:33.566Z",
+	"author": "john.h",
+	"modified": "2026-12-19T06:54:58.828Z"
+}</text></metadata><query></query><layout><text xml:lang="en">{"text":"Hello world","pi":3.1415}</text></layout></content></children>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-13T06:20:01.391Z"
 }</text></metadata></page><page uuid="p1A2qniQRLBnJMB0nkXiuse" origin="w4xSP56cYx8n53DB5oxNXXH">
@@ -803,9 +815,9 @@ l('Type;type')f</text></layout></content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i"
 	"modified": "2026-12-13T06:19:35.659Z"
 }</text></metadata></content><content uuid="c7vXbGLD0BU8csgY8SgO6aF" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="1" verified="false">
 					<name><text xml:lang="en" slug="employees">Employees</text><text xml:lang="it" slug="employees">Employees</text></name>
-					<query connector="mysqlsample">select * from employees order by jobTitle</query>
-					<layout><text xml:lang="en">\s('caption="Employees" break="jobTitle" ')
-l('Name;1')a('dashboard')pp('fufi;@@foo')ff
+					<query connector="mysqlsample">select * from employees order by jobTitle{, [[@@stworderby]]}</query>
+					<layout><text xml:lang="en">\s('caption="Employees" break="jobTitle" rows="15"')
+l('Name;1')&gt;ft(' ')f
 l('Ext.')f
 l('eMail;2')a('mailto:@@email')f
 lf
@@ -820,7 +832,7 @@ lf
 lf
 l('Title;3')f</text></layout>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-17T12:46:26.952Z"
+	"modified": "2026-12-17T23:30:08.283Z"
 }</text></metadata></content></children>
 			<metadata>
 				<text xml:lang="en">{
@@ -884,5 +896,5 @@ l('Title;3')f</text></layout>
 				</content></children>
 		</page></children>
 <metadata><text xml:lang="en">{
-	"modified": "2026-12-16T02:10:09.172Z"
-}</text></metadata><connectors><connector id="stw_tickets" queryLanguage="sql" connection-string="data"/></connectors></webbase>
+	"modified": "2026-12-18T17:42:50.926Z"
+}</text></metadata><connectors><connector id="stw_tickets" queryLanguage="sql" connection-string="data"/><connector id="a7abUaSrglesSVp50Mc1N0q" queryLanguage="sql" connection-string="postgres"/><connector id="a7pjCXSDaGn2LyFrP7HCktI" queryLanguage="sql" connection-string="postgres"/></connectors></webbase>

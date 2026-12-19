@@ -10,15 +10,24 @@
  * @note Copilot-assisted
  * @license Apache-2.0
  */
+function formatStwNow(date = new Date()) {
+	const pad = (n) => String(n).padStart(2, "0");
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 class PlaceholderMap extends Map {
 	set(name, value) {
 		return super.set(name.toLowerCase(), value);
 	}
 	get(name) {
-		return super.get(name.toLowerCase());
+		const key = name.toLowerCase();
+		if (super.has(key)) return super.get(key);
+		if (key === "@@stwnow") return formatStwNow();
+		return undefined;
 	}
 	has(name) {
-		return super.has(name.toLowerCase());
+		const key = name.toLowerCase();
+		return key === "@@stwnow" || super.has(key);
 	}
 	delete(name) {
 		return super.delete(name.toLowerCase());
@@ -63,11 +72,24 @@ function cleanBrackets(input, EMPTY, VALUED) {
 function WBPL(text, placeholders) {
 	if (!text || text.indexOf("@") === -1) return text ?? "";
 	const ESCAPED_AT = "\u0001", EMPTY = "\u0002", VALUED = "\u0003";
+	let cachedNow;
+	const resolvePlaceholder = (ph) => {
+		const key = ph.toLowerCase();
+		if (key === "@@stwnow") {
+			const hasExplicit = placeholders instanceof PlaceholderMap
+				? Map.prototype.has.call(placeholders, key)
+				: placeholders.has(key);
+			if (hasExplicit) return placeholders.get(key)?.toString() ?? "";
+			if (cachedNow === undefined) cachedNow = formatStwNow();
+			return cachedNow;
+		}
+		return placeholders.get(key)?.toString() ?? "";
+	};
 	let result = text.replace(/\\@/gm, ESCAPED_AT);
 	result = result.replace(
 		/(['"])(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\1\.\.\./gm,
 		(_, quote, ph) => {
-			const val = placeholders.get(ph.toLowerCase())?.toString() ?? "";
+			const val = resolvePlaceholder(ph);
 			if (!val) return quote + EMPTY + quote;
 			return VALUED + val.split(",").map((v) => quote + v.replace(new RegExp(quote, "gm"), quote + quote) + quote).join(",");
 		}
@@ -75,7 +97,7 @@ function WBPL(text, placeholders) {
 	result = result.replace(
 		/(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\.\.\./gm,
 		(_, ph) => {
-			const val = placeholders.get(ph.toLowerCase())?.toString() ?? "";
+			const val = resolvePlaceholder(ph);
 			const items = val.split(",").map((v) => v.trim()).filter(Boolean);
 			if (!items.length) return EMPTY;
 			return VALUED + items.join(",");
@@ -84,7 +106,7 @@ function WBPL(text, placeholders) {
 	result = result.replace(
 		/(['"])(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\1/gm,
 		(_, quote, ph) => {
-			const val = placeholders.get(ph.toLowerCase())?.toString() ?? "";
+			const val = resolvePlaceholder(ph);
 			if (!val) return quote + EMPTY + quote;
 			return VALUED + quote + val.replace(new RegExp(quote, "gm"), quote + quote) + quote;
 		}
@@ -92,7 +114,7 @@ function WBPL(text, placeholders) {
 	result = result.replace(
 		/(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])/gm,
 		(ph) => {
-			const val = placeholders.get(ph.toLowerCase())?.toString() ?? "";
+			const val = resolvePlaceholder(ph);
 			return val ? VALUED + val : EMPTY;
 		}
 	);

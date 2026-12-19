@@ -149,7 +149,18 @@ async function dispatchHttp(incoming, outgoing) {
 		outgoing.end();
 		return;
 	}
-	Readable.fromWeb(response.body).pipe(outgoing);
+	const bodyStream = Readable.fromWeb(response.body);
+	const destroyStream = () => {
+		if (!bodyStream.destroyed) bodyStream.destroy();
+	};
+	outgoing.on("close", () => {
+		if (!outgoing.writableEnded) destroyStream();
+	});
+	bodyStream.on("error", (error) => {
+		console.error("Response stream error:", error);
+		if (!outgoing.destroyed) outgoing.destroy(error);
+	});
+	bodyStream.pipe(outgoing);
 }
 
 function getSession(request, incoming, sessionId = getCookies(request.headers).sessionId) {

@@ -11,6 +11,10 @@
 	font-size: small;
 }
 
+.stwCompact output {
+	font-size: inherit;
+}
+
 .stwHorizontal form {
 	padding: 0 !important;
 	align-items: center;
@@ -30,7 +34,6 @@
 
 .stwForm label {
 	font-size: small;
-	font-weight: bolder;
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
@@ -40,7 +43,7 @@
 .stwForm textarea,
 .stwForm select {
 	box-sizing: border-box;
-	margin: var(--padding) 0 0;
+	margin: 0;
 	padding: var(--padding);
 }
 
@@ -54,12 +57,14 @@
 
 .stwForm label:has(> input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="button"]):not([type="submit"])),
 .stwForm label:has(> textarea),
-.stwForm label:has(> select) {
+.stwForm label:has(> select),
+.stwForm label:has(> output) {
 	flex: 1 1 12rem;
 }
 
 .stwForm label > input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="button"]):not([type="submit"]),
 .stwForm label > select,
+.stwForm label > output,
 .stwForm input[type="text"] {
 	width: 100%;
 }

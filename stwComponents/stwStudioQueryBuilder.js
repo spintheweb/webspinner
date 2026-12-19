@@ -455,7 +455,7 @@ async function executeQueryBuilderCommand(session, payload) {
 	try {
 		const ph = new PlaceholderMap();
 		if (session?.placeholders) {
-			for (const key of ["@@stwlanguage", "@@stwdefaultlanguage", "@@stwlogin", "@@stwloginid"]) {
+			for (const key of ["@@stwlanguage", "@@stwdefaultlanguage", "@@stwlogin", "@@stwloginid", "@@stwroles"]) {
 				const value = session.placeholders.get(key);
 				if (value !== undefined && value !== null && value !== "") ph.set(key, String(value));
 			}

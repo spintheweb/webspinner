@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer as createTcpServer } from "node:net";
 import { Readable } from "node:stream";
@@ -2069,6 +2069,8 @@ test("menus use the 1024px viewport breakpoint and restore authored modes", asyn
 	assert.match(menusCss, /\.stwMenusNav\[data-stw-menu="vertical"\]\s+\.stwMenuRoot\s*>\s*\.stwMenuItems\s*\{[^}]*display:\s*block;[^}]*position:\s*static/);
 	assert.match(menusCss, /@media \(max-width: 1024px\)[\s\S]*\.stwMenusNav:not\(\.stwVerticalMenu\)\s+\.stwMenuRoot\s*>\s*\.stwMenuItems\s*\{[^}]*flex-wrap:\s*wrap/);
 	assert.match(menusCss, /@media \(max-width: 1024px\)[\s\S]*\.stwMenusNav\.stwVerticalMenu\s+\.stwMenuItems\s+li\s*>\s*menu\s*\{[^}]*position:\s*static/);
+	assert.match(menusCss, /\.stwMenusNav:not\(\.stwVerticalMenu,\s*\.stwModalVerticalMenu\)\s*>\s*menu\s*\{[^}]*border-bottom:\s*thin solid Canvas;/);
+	assert.match(menusCss, /\.stwMenus li\.stwNotOption \.stwMenusNav\s*>\s*menu[\s\S]*?border-bottom:\s*0;/);
 });
 
 test("section backgrounds resolve transparent and translucent colors for articles and menus", async () => {
@@ -3580,6 +3582,53 @@ test("@@stwversion placeholder reflects package.json version and survives reques
 	assert.equal(session.placeholders.get("@@stwversion"), pkg.version);
 	session.setPlaceholders(new Request("http://localhost/?page=home"));
 	assert.equal(session.placeholders.get("@@stwversion"), pkg.version);
+});
+
+test("@@stwnow placeholder resolves realtime local ISO timestamp without Z and works in WBPL/WBLL", async () => {
+	const ISO_LOCAL_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
+	const session = new STWSession("now-test", {}, null);
+	assert.equal(session.placeholders.has("@@stwnow"), true);
+	assert.equal(session.placeholders.has("@@STWNOW"), true);
+	assert.match(session.placeholders.get("@@stwnow"), ISO_LOCAL_RE);
+	assert.match(session.getPlaceholder("@@stwnow"), ISO_LOCAL_RE);
+	assert.equal([...session.placeholders.keys()].includes("@@stwnow"), false);
+
+	session.setPlaceholders(new Request("http://localhost/?page=home"));
+	const copied = new PlaceholderMap(session.placeholders);
+	assert.match(copied.get("@@stwnow"), ISO_LOCAL_RE);
+
+	assert.match(WBPL("'@@stwnow'", new Map()), /^'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}'$/);
+	const [left, right] = WBPL("@@stwnow|@@STWNOW", new Map()).split("|");
+	assert.equal(left, right);
+	assert.match(left, ISO_LOCAL_RE);
+
+	const ph = new PlaceholderMap();
+	ph.set("@@stwnow", "2026-01-02T03:04:05");
+	assert.equal(ph.get("@@stwnow"), "2026-01-02T03:04:05");
+	assert.equal(WBPL("@@stwnow", ph), "2026-01-02T03:04:05");
+	assert.equal(ph.delete("@@stwnow"), true);
+	assert.match(ph.get("@@stwnow"), ISO_LOCAL_RE);
+
+	const { HTML } = await new STWLayout("v(';;@@stwnow')h('fDataUltimaModifica;@@stwnow')e('datetime-local;fCreated;@@stwnow')").render([], session.placeholders, session);
+	assert.match(HTML, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+	assert.doesNotMatch(HTML, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/);
+});
+
+test("@@stwroles placeholder reflects effective session roles and expands in WBPL lists", async () => {
+	const session = new STWSession("roles-test", {}, null);
+	assert.equal(session.placeholders.get("@@stwroles"), "guest");
+
+	session.roles = ["user", "Livello_3", "CSA"];
+	session.setPlaceholders(new Request("http://localhost/"));
+	assert.equal(session.placeholders.get("@@stwroles"), "user,Livello_3,CSA");
+	assert.equal(
+		WBPL("('CSA' IN ('@@stwroles'...) OR 'root' IN ('@@stwroles'...))", session.placeholders),
+		"('CSA' IN ('user','Livello_3','CSA') OR 'root' IN ('user','Livello_3','CSA'))"
+	);
+
+	const router = new STWActionRouter();
+	await router.handleLogoff({ session, url: "http://localhost/" });
+	assert.equal(session.placeholders.get("@@stwroles"), "guest");
 });
 
 test("placeholder names are normalized without changing their values", async () => {
@@ -11375,14 +11424,15 @@ test("disabled and enabled layout settings disable inputs in forms and map symbo
 			layout: { en: `\\s('${flag}') ${bodyLayout}` }
 		});
 		const formHtml = await form.render(null, session, { fields, rows: [row] });
-		// In non-table contents, form controls remain rendered with disabled and action buttons are omitted.
-		assert.match(formHtml, /<input[^>]*name="id"[^>]*\bdisabled\b[^>]*type="hidden">/);
-		assert.match(formHtml, /<input[^>]*type="number"[^>]*name="amount"[^>]*value="1234\.5"[^>]*\bdisabled\b/);
-		assert.match(formHtml, /<input[^>]*name="secret"[^>]*value="top-secret"[^>]*\bdisabled\b[^>]*type="password">/);
-		assert.match(formHtml, /<textarea[^>]*name="notes"[^>]*\bdisabled\b[^>]*>Line 1\r\nLine 2\nLine &lt;3&gt;<\/textarea>/);
-		assert.match(formHtml, /<select[^>]*name="role"[^>]*\bdisabled\b[^>]*>.*<option value="2" selected>Editor<\/option>/);
-		assert.match(formHtml, /<select[^>]*name="tags"[^>]*\bdisabled\b[^>]*>.*<option value="a" selected>Alpha<\/option><option value="b" selected>Beta<\/option>/);
-		assert.match(formHtml, /<input[^>]*name="doc"[^>]*\bdisabled\b[^>]*type="file">/);
+		// In non-table contents, downgraded fields render inside <output aria-live="off"> elements while h, u, and action buttons are omitted.
+		assert.doesNotMatch(formHtml, /<input[^>]*name="id"/);
+		assert.match(formHtml, /<label for="stwE1">Amount<output id="stwE1" name="amount" aria-live="off">1,234\.50<\/output><\/label>/);
+		assert.match(formHtml, /<label for="stwE2">Secret<output id="stwE2" name="secret" aria-live="off">top-secret<\/output><\/label>/);
+		assert.match(formHtml, /<label for="stwE3">Notes<output id="stwE3" name="notes" class="stwMultiline" aria-live="off">Line 1<br>Line 2<br>Line &lt;3&gt;<\/output><\/label>/);
+		assert.match(formHtml, /<label for="stwE4">Role<output id="stwE4" name="role" aria-live="off">Editor<\/output><\/label>/);
+		assert.match(formHtml, /<label for="stwE5">Tags<output id="stwE5" name="tags" aria-live="off">Alpha, Beta<\/output><\/label>/);
+		assert.doesNotMatch(formHtml, /<input[^>]*type="file"/);
+		assert.doesNotMatch(formHtml, /<textarea\b|<select\b|<input[^>]*name="amount"|<input[^>]*type="password"/);
 		// c & r remain rendered as disabled inputs (including standalone c)
 		assert.match(formHtml, /type="checkbox" value="1" checked disabled> Read/);
 		assert.match(formHtml, /type="checkbox" value="2" disabled> Write/);
@@ -14258,14 +14308,17 @@ test("WBLL stwismember and stwisnotmember settings evaluate session roles and by
 	});
 
 	const enabledLayout = new STWLayout(`\\s('enabled="stwismember;Livello_3,CSA"')e(';code')`);
-	assert.doesNotMatch((await enabledLayout.render([], new Map(), makeSession(["user", "Livello_3"]), "")).HTML, /\bdisabled\b/);
-	assert.doesNotMatch((await enabledLayout.render([], new Map(), makeSession(["root"]), "")).HTML, /\bdisabled\b/);
-	assert.match((await enabledLayout.render([], new Map(), makeSession(["user", "Livello_1"]), "")).HTML, /\bdisabled\b/);
+	assert.match((await enabledLayout.render([], new Map(), makeSession(["user", "Livello_3"]), "")).HTML, /<input\b/);
+	assert.doesNotMatch((await enabledLayout.render([], new Map(), makeSession(["user", "Livello_3"]), "")).HTML, /<output\b/);
+	assert.match((await enabledLayout.render([], new Map(), makeSession(["root"]), "")).HTML, /<input\b/);
+	assert.match((await enabledLayout.render([], new Map(), makeSession(["user", "Livello_1"]), "")).HTML, /<output\b/);
+	assert.doesNotMatch((await enabledLayout.render([], new Map(), makeSession(["user", "Livello_1"]), "")).HTML, /<input\b/);
 
 	const notMemberLayout = new STWLayout(`\\s('enabled="stwisnotmember;guest"')e(';code')`);
-	assert.doesNotMatch((await notMemberLayout.render([], new Map(), makeSession(["user"]), "")).HTML, /\bdisabled\b/);
-	assert.doesNotMatch((await notMemberLayout.render([], new Map(), makeSession(["root"]), "")).HTML, /\bdisabled\b/);
-	assert.match((await notMemberLayout.render([], new Map(), makeSession(["guest"]), "")).HTML, /\bdisabled\b/);
+	assert.match((await notMemberLayout.render([], new Map(), makeSession(["user"]), "")).HTML, /<input\b/);
+	assert.match((await notMemberLayout.render([], new Map(), makeSession(["root"]), "")).HTML, /<input\b/);
+	assert.match((await notMemberLayout.render([], new Map(), makeSession(["guest"]), "")).HTML, /<output\b/);
+	assert.doesNotMatch((await notMemberLayout.render([], new Map(), makeSession(["guest"]), "")).HTML, /<input\b/);
 
 	const visibleLayout = new STWLayout(`\\s('visible="stwismember;CSA"')t('Secret')`);
 	assert.equal((await visibleLayout.render([], new Map(), makeSession(["CSA"]), "")).settings.get("visible"), "true");
@@ -14434,4 +14487,1073 @@ test("Edit connector modal uses General and OAuth tabs and preserves fields acro
 		else process.env.CONNECTORS = previousConnectorsPath;
 		await rm(directory, { recursive: true, force: true });
 	}
+});
+
+test("WBLL \\a(...) chains onto \\t/\\n/\\A and works standalone after \\s or at layout start", async () => {
+	const { STWLayout } = await import("../stwComponents/stwWBLL.js");
+	const session = {
+		sessionId: "test-wbll-a",
+		roles: ["user"],
+		placeholders: new Map([["@@stwlanguage", "en"]]),
+		baseurl: "",
+		tz: "UTC"
+	};
+
+	const chainedTabAndLine = new STWLayout(`\\n\\a('class="row"')t('A')\\t\\a('style="text-align:right"')t('B')`);
+	const r1 = await chainedTabAndLine.render([], new Map(), session, "");
+	assert.match(r1.HTML, /class="stwLine row"/);
+	assert.match(r1.HTML, /<span class="stwTab" style="text-align:right">B<\/span>/);
+
+	const formWithBand = new STWLayout(`\\A('class="band"')\\a('style="text-align:left"')t('X')`);
+	const r2 = await formWithBand.render([], new Map(), session, "");
+	assert.match(r2.HTML, /class="band" style="display:flex;flex-basis:100%; text-align:left"/);
+
+	const tbodyWithRowAttr = new STWLayout(`\\A('data-row="1"')\\a('class="hilite"')l('Col')f`);
+	const r3 = await tbodyWithRowAttr.render(["Col"], new Map([["@@col", "Val"]]), session, "tbody");
+	assert.match(r3.HTML, /^<tr data-row="1" class="hilite"><td>Val<\/td><\/tr>$/);
+
+	const afterSettings = new STWLayout(`\\s('caption="Filtri"')\\a('style="width:1em"')l('Tipo')`);
+	const r4 = await afterSettings.render([], new Map(), session, "");
+	assert.match(r4.HTML, /<span style="width:1em"><\/span><label>Tipo<\/label>/);
+
+	const leadingAttr = new STWLayout(`\\a('style="padding-top:5em"')\\nt('Sede')`);
+	const r5 = await leadingAttr.render([], new Map(), session, "");
+	assert.match(r5.HTML, /<span style="padding-top:5em"><\/span><div class="stwLine"/);
+});
+
+test("STW Common and STW Studio provide complete Italian (it) localization while preserving slugs and English output", async () => {
+	const commonXml = await readFile("./webbaselets/stwCommon.wbol", "utf8");
+	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+	assert.doesNotMatch(commonXml, /\/stwc\//);
+
+	for (const [label, xml] of [["stwCommon", commonXml], ["stwStudio", studioXml]]) {
+		const parseErrors = [];
+		const doc = new DOMParser({
+			errorHandler: {
+				error: (msg) => parseErrors.push(msg),
+				fatalError: (msg) => parseErrors.push(msg)
+			}
+		}).parseFromString(xml, "application/xml");
+		assert.equal(parseErrors.length, 0, `${label} XML should parse without errors`);
+		assert.equal(doc.getElementsByTagName("parsererror").length, 0, `${label} XML should have no parsererror`);
+
+		const def = WBOL(xml);
+		assert.ok(def.langs.includes("en") && def.langs.includes("it"), `${label} should declare en and it in langs`);
+
+		const walkDef = (node) => {
+			assert.notEqual(node.verified, false, `${label} element ${node.uuid} should not have verified=false`);
+			assert.notEqual(node.verified, "false", `${label} element ${node.uuid} should not have verified="false"`);
+			assert.ok(typeof node.name?.it === "string" && node.name.it.trim().length > 0, `${label} element ${node.uuid} must have non-empty name.it`);
+			if (node.slug?.en !== undefined) {
+				assert.equal(node.slug.it, node.slug.en, `${label} element ${node.uuid} must preserve slug across en/it`);
+			}
+			const walkOptions = (opts) => {
+				for (const opt of opts || []) {
+					if (opt.name && Object.hasOwn(opt.name, "en")) {
+						assert.ok(Object.hasOwn(opt.name, "it"), `${label} option in ${node.uuid} must have it text`);
+					}
+					walkOptions(opt.options);
+				}
+			};
+			walkOptions(node.options);
+			for (const child of node.children || []) walkDef(child);
+		};
+		walkDef(def);
+	}
+
+	const portal = STWPortal.instance;
+	await portal.readyWebbaselets();
+	const findNode = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findNode(ch, id), null);
+	const commonDef = WBOL(commonXml);
+	const studioDef = WBOL(studioXml);
+
+	const makeSession = (id, lang, roles = ["user", "developer", "leaddeveloper", "root"]) => {
+		const s = new STWSession(id, {}, portal);
+		s.setLanguage(lang);
+		s.roles = roles;
+		s.placeholders.set("@@stwlanguage", lang);
+		s.placeholders.set("@@stwdefaultlanguage", "en");
+		s.placeholders.set("@@stwlogin", "root");
+		s.placeholders.set("@@stwloginname", "Root");
+		s.placeholders.set("@@stwallow_ai", "true");
+		return s;
+	};
+
+	const serveContent = async (def, uuid, Ctor, lang, extraPlaceholders = {}) => {
+		const nodeDef = findNode(def, uuid);
+		const instance = new Ctor(nodeDef);
+		instance.visibility.set("guest", true);
+		instance.visibility.set("user", true);
+		instance.visibility.set("developer", true);
+		instance.visibility.set("leaddeveloper", true);
+		instance.visibility.set("root", true);
+		const session = makeSession(`i18n-${uuid}-${lang}`, lang);
+		for (const [k, v] of Object.entries(extraPlaceholders)) session.placeholders.set(k, v);
+		const prev = STWIndex.get(instance.uuid);
+		STWIndex.set(instance.uuid, instance);
+		try {
+			const res = await instance.serve(new Request("http://localhost/"), session);
+			assert.equal(res.status, 200, `${uuid} (${lang}) should serve 200`);
+			return await res.json();
+		} finally {
+			if (prev) STWIndex.set(instance.uuid, prev);
+			else STWIndex.delete(instance.uuid);
+		}
+	};
+
+	// STW Common representative checks (it vs en)
+	const logonIt = await serveContent(commonDef, "c5NFNrQaPOxr4yZ4Po3oMwV", STWForm, "it");
+	const logonEn = await serveContent(commonDef, "c5NFNrQaPOxr4yZ4Po3oMwV", STWForm, "en");
+	assert.match(logonIt.body, /Accedi/);
+	assert.match(logonIt.body, /Password dimenticata\?/);
+	assert.match(logonEn.body, /Log on/);
+	assert.match(logonEn.body, /Forgot password\?/);
+
+	const logoffIt = await serveContent(commonDef, "c3E8j7GKWTKU1z92E74cWfk", STWForm, "it");
+	const logoffEn = await serveContent(commonDef, "c3E8j7GKWTKU1z92E74cWfk", STWForm, "en");
+	assert.match(logoffIt.body, /Apri\/chiudi Studio \(Alt\+F12\)/);
+	assert.match(logoffEn.body, /Toggle Studio \(Alt\+F12\)/);
+
+	const msgIt = await serveContent(commonDef, "c8HsLk3VqP0aWm2NyR6DfZ", STWForm, "it", { "@severity": "info", "@message": "Fatto" });
+	const msgEn = await serveContent(commonDef, "c8HsLk3VqP0aWm2NyR6DfZ", STWForm, "en", { "@severity": "info", "@message": "Done" });
+	assert.match(msgIt.body, /Messaggio/);
+	assert.doesNotMatch(msgIt.body, /justify-content:\s*flex-end/);
+	assert.match(msgIt.body, /value="stw"[^>]*>OK<\/button>/);
+	assert.match(msgEn.body, /Message/);
+
+	const aiAdminIt = await serveContent(commonDef, "c1FZgoPu6iNiYDD3wvf8OOX", STWForm, "it");
+	const aiAdminEn = await serveContent(commonDef, "c1FZgoPu6iNiYDD3wvf8OOX", STWForm, "en");
+	assert.match(aiAdminIt.body, /Salva Impostazioni AI/);
+	assert.match(aiAdminIt.body, /Token:/);
+	assert.match(aiAdminEn.body, /Save AI Settings/);
+
+	const authIt = await serveContent(commonDef, "c8AuthCfg2M9kP4vR7nX1qT", STWForm, "it");
+	const authEn = await serveContent(commonDef, "c8AuthCfg2M9kP4vR7nX1qT", STWForm, "en");
+	assert.match(authIt.body, /Salva impostazioni autenticazione/);
+	assert.match(authEn.body, /Save Authentication Settings/);
+
+	const newTicketIt = await serveContent(commonDef, "c367hIF1KhlO2SzOG4lcqdq", STWForm, "it");
+	const newTicketEn = await serveContent(commonDef, "c367hIF1KhlO2SzOG4lcqdq", STWForm, "en");
+	assert.match(newTicketIt.body, /Nuovo ticket/);
+	assert.match(newTicketIt.body, /value="malfunction"[^>]*>Malfunzionamento|Malfunzionamento/);
+	assert.match(newTicketEn.body, /New Ticket/);
+
+	// STW Studio representative checks (it vs en)
+	const treeIt = await serveContent(studioDef, "c4dbQEFRScZngYaMWKoW8em", STWTree, "it");
+	const treeEn = await serveContent(studioDef, "c4dbQEFRScZngYaMWKoW8em", STWTree, "en");
+	assert.match(treeIt.body, /Azioni elemento/);
+	assert.match(treeEn.body, /Element actions/);
+
+	const searchIt = await serveContent(studioDef, "c64HscPpcM9pByUEWIVTocq", STWForm, "it");
+	const searchEn = await serveContent(studioDef, "c64HscPpcM9pByUEWIVTocq", STWForm, "en");
+	assert.match(searchIt.body, /Maiuscole\/minuscole/);
+	assert.match(searchIt.body, /placeholder="Sostituisci"/);
+	assert.match(searchEn.body, /Match case/);
+	assert.match(searchEn.body, /placeholder="Replace"/);
+
+	const editorTabsIt = await serveContent(studioDef, "c2wTDvvpusYceXR3MtZdGZQ", STWTabs, "it", { "@uuid": portal.uuid });
+	const editorTabsEn = await serveContent(studioDef, "c2wTDvvpusYceXR3MtZdGZQ", STWTabs, "en", { "@uuid": portal.uuid });
+	assert.match(editorTabsIt.body, /Generale/);
+	assert.match(editorTabsIt.body, /Associazioni connettori/);
+	assert.match(editorTabsEn.body, /General/);
+	assert.match(editorTabsEn.body, /Connector bindings/);
+
+	const treeMenuIt = await serveContent(studioDef, "c1h3f8WvEtz7e1RaMga8egc", STWMenus, "it");
+	const treeMenuEn = await serveContent(studioDef, "c1h3f8WvEtz7e1RaMga8egc", STWMenus, "en");
+	assert.match(treeMenuIt.body, /Apri nel Portale/);
+	assert.match(treeMenuIt.body, /Conferma revisione lingue/);
+	assert.match(treeMenuEn.body, /Open in Portal/);
+
+	const metaIt = await serveContent(studioDef, "c3K5qDV2B2M7YXc4kUzTwll", STWForm, "it", { "@uuid": portal.uuid });
+	const metaEn = await serveContent(studioDef, "c3K5qDV2B2M7YXc4kUzTwll", STWForm, "en", { "@uuid": portal.uuid });
+	assert.match(metaIt.body, /Scopo/);
+	assert.match(metaIt.body, /Annulla/);
+	assert.match(metaEn.body, /Purpose/);
+	assert.match(metaEn.body, /Cancel/);
+
+	const pickerIt = await serveContent(studioDef, "c6ElemPick3N8mQ5wS2kV9p", STWForm, "it");
+	const pickerEn = await serveContent(studioDef, "c6ElemPick3N8mQ5wS2kV9p", STWForm, "en");
+	assert.match(pickerIt.body, /Seleziona elemento/);
+	assert.match(pickerIt.body, /Pulisci/);
+	assert.match(pickerEn.body, /Select element/);
+	assert.match(pickerEn.body, /Clear/);
+
+	const qbIt = await serveContent(studioDef, "c1HtWsQlMPhwi4Z9GjxVJLl", STWForm, "it");
+	const qbEn = await serveContent(studioDef, "c1HtWsQlMPhwi4Z9GjxVJLl", STWForm, "en");
+	assert.match(qbIt.body, /Esegui/);
+	assert.match(qbIt.body, /Annulla/);
+	assert.match(qbEn.body, /Run/);
+	assert.match(qbEn.body, /Cancel/);
+
+	const aiIt = await serveContent(studioDef, "c2qbIP9n0eN3sladhfm26yB", STWForm, "it");
+	const aiEn = await serveContent(studioDef, "c2qbIP9n0eN3sladhfm26yB", STWForm, "en");
+	assert.match(aiIt.body, /Nuova conversazione/);
+	assert.match(aiEn.body, /New conversation/);
+
+	// Verify connector general & OAuth forms serve cleanly in it & en
+	const prevConnectors = process.env.CONNECTORS;
+	const connDir = await mkdtemp(join(tmpdir(), "webspinner-i18n-conn-"));
+	const connFile = join(connDir, "connectors.json");
+	await writeFile(connFile, JSON.stringify([{
+		id: "sample_api",
+		name: "Sample API",
+		language: "json",
+		connection: "https://api.example.test",
+		oauth: { tokenUrl: "https://auth.example.test/token", clientId: "cid", clientSecretEnv: "SECRET_ENV", clientAuthMethod: "client_secret_post" }
+	}]), "utf8");
+	process.env.CONNECTORS = connFile;
+	try {
+		const connGenIt = await serveContent(studioDef, "c5ConnGen3M7kP2wR8vN4xQ", STWForm, "it", { "@connector": "sample_api" });
+		const connGenEn = await serveContent(studioDef, "c5ConnGen3M7kP2wR8vN4xQ", STWForm, "en", { "@connector": "sample_api" });
+		assert.match(connGenIt.body, /Descrizione/);
+		assert.match(connGenIt.body, /Elimina/);
+		assert.match(connGenEn.body, /Description/);
+
+		const connOauthIt = await serveContent(studioDef, "c6ConnOau9H4tL7zB3mY5pK", STWForm, "it", { "@connector": "sample_api" });
+		const connOauthEn = await serveContent(studioDef, "c6ConnOau9H4tL7zB3mY5pK", STWForm, "en", { "@connector": "sample_api" });
+		assert.match(connOauthIt.body, /Autenticazione client/);
+		assert.match(connOauthEn.body, /Client authentication/);
+	} finally {
+		if (prevConnectors === undefined) delete process.env.CONNECTORS;
+		else process.env.CONNECTORS = prevConnectors;
+		await rm(connDir, { recursive: true, force: true });
+	}
+});
+
+test("STW Studio Query Builder renders placeholders container, spans, and uses standard inner CSS classes", async () => {
+	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+	const studioDef = WBOL(studioXml);
+	const findNode = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findNode(ch, id), null);
+
+	const portal = STWPortal.instance;
+	await portal.readyWebbaselets();
+	const session = new STWSession("qb-regression", {}, portal);
+	session.setLanguage("en");
+	session.roles = ["user", "developer", "leaddeveloper", "root"];
+	session.placeholders.set("@@stwlanguage", "en");
+	session.placeholders.set("@@stwdefaultlanguage", "en");
+	session.placeholders.set("@stwquerytoken", "tok-qb-test");
+
+	const placeholdersDef = findNode(studioDef, "c7kS9zdwgr5zoU6CKmmHOOw");
+	const placeholdersForm = new STWForm(placeholdersDef);
+	placeholdersForm.visibility.set("developer", true);
+	const phRes = await placeholdersForm.serve(new Request("http://localhost/c7kS9zdwgr5zoU6CKmmHOOw?stwQueryToken=tok-qb-test"), session);
+	assert.equal(phRes.status, 200);
+	const phData = await phRes.json();
+	assert.match(phData.body, /<span class="stwStudioQBPhList" data-qb-placeholders="tok-qb-test"> <\/span>/);
+	assert.match(phData.body, /_stwStudioQBPlaceholdersReady\("tok-qb-test"\)/);
+
+	const qbDef = findNode(studioDef, "c1HtWsQlMPhwi4Z9GjxVJLl");
+	const qbForm = new STWForm(qbDef);
+	qbForm.visibility.set("developer", true);
+	const qbRes = await qbForm.serve(new Request("http://localhost/c1HtWsQlMPhwi4Z9GjxVJLl?stwQueryToken=tok-qb-test"), session);
+	assert.equal(qbRes.status, 200);
+	const qbData = await qbRes.json();
+	assert.match(qbData.body, /<span class="stwStudioQBStatus" data-qb-status role="status"> <\/span>/);
+	assert.match(qbData.body, /<span class="stwStudioQBSplitterH" role="separator"/);
+
+	const { STWLayout } = await import("../stwComponents/stwWBLL.js");
+	const schemaDef = findNode(studioDef, "c7ItKXDErNNXNIMchSzFaxi");
+	const schemaLayout = new STWLayout(schemaDef.layout.en);
+	const schemaPlaceholders = new Map([
+		["@@insert", "SELECT * FROM users"],
+		["@@kind", "table"],
+		["@@meta", "table"],
+		["@@role", "treeitem"]
+	]);
+	const schemaRendered = await schemaLayout.render(["label"], schemaPlaceholders, session, "li", "c7ItKXDErNNXNIMchSzFaxi", true);
+	assert.match(schemaRendered.HTML, /<span data-qb-insert="SELECT \* FROM users" data-qb-kind="table"/);
+
+	assert.equal(findNode(studioDef, "c2c5mLHYDOA3a0KERQ22K5Y")?.class, "stwAccordion");
+	assert.equal(findNode(studioDef, "c7ItKXDErNNXNIMchSzFaxi")?.class, "stwTree");
+	assert.equal(findNode(studioDef, "c7kS9zdwgr5zoU6CKmmHOOw")?.class, "stwForm stwCompact");
+	assert.equal(findNode(studioDef, "c0IxXghoLfc509b8Xf7F69G")?.class, "stwTable");
+	for (const removedClass of ["stwStudioQBSidebar", "stwStudioQBSchema", "stwStudioQBPlaceholders", "stwStudioQBResults"]) {
+		assert.doesNotMatch(studioXml, new RegExp(`\\b${removedClass}\\b`));
+	}
+});
+
+test("humanizeLayoutUuids and normalizeLayoutSlugPaths round-trip WBLL destinations and preserve shortcuts", async () => {
+	const { humanizeLayoutUuids, normalizeLayoutSlugPaths } = await import("../stwComponents/stwWBLL.js");
+	const portalDef = WBOL(`<?xml version="1.0" encoding="utf-8"?>
+<webbase uuid="wTestLayoutRefs00000001" mainpage="pHomeLayoutRefs0000001" langs="en it" version="1.0">
+	<name><text xml:lang="en">Test Portal</text><text xml:lang="it">Portale Test</text></name>
+	<children>
+		<area uuid="aRegLayoutRefs00000001" origin="wTestLayoutRefs00000001">
+			<name><text xml:lang="en" slug="registry">Registry</text><text xml:lang="it" slug="anagrafica">Anagrafica</text></name>
+			<children>
+				<page uuid="pHomeLayoutRefs0000001" origin="wTestLayoutRefs00000001">
+					<name><text xml:lang="en" slug="orders">Orders</text><text xml:lang="it" slug="ordini">Ordini</text></name>
+					<children>
+						<content uuid="cGridLayoutRefs0000001" origin="wTestLayoutRefs00000001" type="table" section="main">
+							<name><text xml:lang="en" slug="order-grid">Order Grid</text><text xml:lang="it" slug="griglia-ordini">Griglia Ordini</text></name>
+						</content>
+						<content uuid="cShortcutLayoutRef0001" origin="wTestLayoutRefs00000001" type="shortcut" ref="cGridLayoutRefs0000001" section="rightPanel" sequence="5">
+							<name><text xml:lang="en" slug="grid-shortcut">Grid Shortcut</text><text xml:lang="it" slug="collegamento-griglia">Collegamento Griglia</text></name>
+						</content>
+					</children>
+				</page>
+			</children>
+		</area>
+		<area uuid="aMountLayoutRefs000001" origin="wTestLayoutRefs00000001" ref="aRegLayoutRefs00000001">
+			<name><text xml:lang="en" slug="mounted">Mounted</text><text xml:lang="it" slug="montato">Montato</text></name>
+		</area>
+		<area uuid="aDupLayoutRefs00000001" origin="wTestLayoutRefs00000001">
+			<name><text xml:lang="en" slug="dup">Dup</text><text xml:lang="it" slug="dup">Dup</text></name>
+			<children>
+				<page uuid="pDup1LayoutRefs0000001" origin="wTestLayoutRefs00000001">
+					<name><text xml:lang="en" slug="item">Item 1</text><text xml:lang="it" slug="elemento">Elemento 1</text></name>
+				</page>
+				<page uuid="pDup2LayoutRefs0000001" origin="wTestLayoutRefs00000001">
+					<name><text xml:lang="en" slug="item">Item 2</text><text xml:lang="it" slug="elemento">Elemento 2</text></name>
+				</page>
+			</children>
+		</area>
+	</children>
+</webbase>`);
+	const portal = new STWPortal(portalDef);
+	const prevIndex = new Map(STWIndex);
+	const register = (node) => {
+		STWIndex.set(node.uuid, node);
+		for (const child of node.children || []) register(child);
+	};
+	register(portal);
+
+	try {
+		const sessionEn = {
+			portal,
+			roles: ["developer"],
+			placeholders: new PlaceholderMap([["@@stwlanguage", "en"], ["@@stwdefaultlanguage", "en"]])
+		};
+		const sessionIt = {
+			portal,
+			roles: ["developer"],
+			placeholders: new PlaceholderMap([["@@stwlanguage", "it"], ["@@stwdefaultlanguage", "en"]])
+		};
+
+		const rawWbll = [
+			`// comment with a('pHomeLayoutRefs0000001')`,
+			`/* block o('cGridLayoutRefs0000001') */`,
+			`t('pHomeLayoutRefs0000001')`,
+			`j('console.log("cGridLayoutRefs0000001")')`,
+			`a('pHomeLayoutRefs0000001?id=@@id#top')t('Orders')`,
+			`A('aMountLayoutRefs000001')t('Mounted')`,
+			`b('cGridLayoutRefs0000001;stwsubmit;wbol;/ping')t('Go')`,
+			`o('cShortcutLayoutRef0001')`,
+			`O('pHomeLayoutRefs0000001')`,
+			`a('https://example.com/pHomeLayoutRefs0000001')t('Ext')`,
+			`a('/stw/language/it')t('IT')`,
+			`a('/@dynamic/page')t('Dyn')`,
+			`b('.;stwupdate;wbol;/@@uuid')`,
+			`b(';stwlogoff')`,
+			`a('pDup1LayoutRefs0000001')t('Dup')`
+		].join("\n");
+
+		const humanizedEn = humanizeLayoutUuids(rawWbll, portal, sessionEn);
+		assert.match(humanizedEn, /^\/\/ comment with a\('pHomeLayoutRefs0000001'\)/m);
+		assert.match(humanizedEn, /^\/\* block o\('cGridLayoutRefs0000001'\) \*\//m);
+		assert.match(humanizedEn, /^t\('pHomeLayoutRefs0000001'\)/m);
+		assert.match(humanizedEn, /^j\('console\.log\("cGridLayoutRefs0000001"\)'\)/m);
+		assert.match(humanizedEn, /^a\('\/registry\/orders\?id=@@id#top'\)t\('Orders'\)/m);
+		assert.match(humanizedEn, /^A\('\/mounted'\)t\('Mounted'\)/m);
+		assert.match(humanizedEn, /^b\('\/registry\/orders\/order-grid;stwsubmit;wbol;\/ping'\)t\('Go'\)/m);
+		assert.match(humanizedEn, /^o\('\/registry\/orders\/grid-shortcut'\)/m);
+		assert.match(humanizedEn, /^O\('\/registry\/orders'\)/m);
+		assert.match(humanizedEn, /^a\('https:\/\/example\.com\/pHomeLayoutRefs0000001'\)t\('Ext'\)/m);
+		assert.match(humanizedEn, /^a\('\/stw\/language\/it'\)t\('IT'\)/m);
+		assert.match(humanizedEn, /^a\('\/@dynamic\/page'\)t\('Dyn'\)/m);
+		assert.match(humanizedEn, /^b\('\.;stwupdate;wbol;\/@@uuid'\)/m);
+		assert.match(humanizedEn, /^b\(';stwlogoff'\)/m);
+		// Ambiguous sibling slug keeps UUID on open
+		assert.match(humanizedEn, /^a\('pDup1LayoutRefs0000001'\)t\('Dup'\)/m);
+
+		const roundTripped = normalizeLayoutSlugPaths(humanizedEn, portal, sessionEn);
+		assert.deepEqual(roundTripped.warnings, []);
+		assert.equal(roundTripped.layout, rawWbll);
+
+		// Italian locale round-trips Italian slug paths
+		const humanizedIt = humanizeLayoutUuids(`a('pHomeLayoutRefs0000001')o('cShortcutLayoutRef0001')`, portal, sessionIt);
+		assert.equal(humanizedIt, `a('/anagrafica/ordini')o('/anagrafica/ordini/collegamento-griglia')`);
+		const normalizedIt = normalizeLayoutSlugPaths(humanizedIt, portal, sessionIt);
+		assert.deepEqual(normalizedIt.warnings, []);
+		assert.equal(normalizedIt.layout, `a('pHomeLayoutRefs0000001')o('cShortcutLayoutRef0001')`);
+
+		// Path traversing through an Area shortcut mount is preserved without warning or collapsing
+		const mountedChild = normalizeLayoutSlugPaths(`a('/mounted/orders')`, portal, sessionEn);
+		assert.deepEqual(mountedChild.warnings, []);
+		assert.equal(mountedChild.layout, `a('/mounted/orders')`);
+
+		// Unresolved and ambiguous paths warn and are preserved as-is
+		const withWarnings = normalizeLayoutSlugPaths(`a('/does/not/exist')a('/dup/item')`, portal, sessionEn);
+		assert.equal(withWarnings.layout, `a('/does/not/exist')a('/dup/item')`);
+		assert.equal(withWarnings.warnings.length, 2);
+	} finally {
+		STWIndex.clear();
+		for (const [k, v] of prevIndex) STWIndex.set(k, v);
+	}
+});
+
+test("WBOL API GET/PATCH ?layoutRefs=slugs converts layout refs, warns and saves, and Studio editor wires layoutRefs=slugs", async () => {
+	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+	assert.match(studioXml, /uuid="c2jRaNVKsjvqdp0ojbtcsUv"[\s\S]*?<query connector="wbol" parameters="\/@uuid\?layoutRefs=slugs">/);
+	assert.match(studioXml, /b\(';stwupdate;wbol;\/@@uuid\?layoutRefs=slugs'\)/);
+
+	const portal = STWPortal.instance;
+	await portal.readyWebbaselets();
+	const devSession = {
+		sessionId: "layout-refs-api-test",
+		user: "dev",
+		roles: ["developer", "leaddeveloper", "root"],
+		portal,
+		placeholders: new PlaceholderMap([
+			["@@stwlanguage", "en"],
+			["@@stwdefaultlanguage", "en"],
+			["@@stwlogin", "dev"],
+			["@@stwloginid", "1"]
+		])
+	};
+
+	const testArea = new STWArea({
+		type: "Area",
+		uuid: "aApiLayoutRefs00000001",
+		origin: portal.uuid,
+		name: { en: "Layout Refs Area" },
+		slug: { en: "layout-refs-area" },
+		visibility: { developer: true },
+		children: [
+			{
+				type: "Page",
+				uuid: "pApiLayoutRefs00000001",
+				origin: portal.uuid,
+				name: { en: "Target Page" },
+				slug: { en: "target-page" },
+				visibility: { developer: true },
+				children: []
+			},
+			{
+				type: "Page",
+				uuid: "pApiLayoutRefsHost0001",
+				origin: portal.uuid,
+				name: { en: "Host Page" },
+				slug: { en: "host-page" },
+				visibility: { developer: true },
+				children: [
+					{
+						type: "Content",
+						subtype: "Form",
+						uuid: "cApiLayoutRefsForm0001",
+						origin: portal.uuid,
+						name: { en: "Host Form" },
+						slug: { en: "host-form" },
+						section: "main",
+						visibility: { developer: true },
+						layout: { en: `a('pApiLayoutRefs00000001')t('Target')` }
+					},
+					{
+						type: "Content",
+						subtype: "Text",
+						uuid: "cApiLayoutRefsText0001",
+						origin: portal.uuid,
+						name: { en: "Raw Text" },
+						slug: { en: "raw-text" },
+						section: "main",
+						visibility: { developer: true },
+						layout: { en: `a('pApiLayoutRefs00000001')` }
+					}
+				]
+			}
+		]
+	});
+	testArea.parent = portal;
+	portal.children.push(testArea);
+	const register = (node) => {
+		STWIndex.set(node.uuid, node);
+		for (const child of node.children || []) register(child);
+	};
+	register(testArea);
+
+	try {
+		// Default GET keeps raw UUID
+		const rawGet = await (await handleWbolApi(new Request("http://localhost/wbol/cApiLayoutRefsForm0001"), devSession)).json();
+		assert.equal(rawGet.layout, `a('pApiLayoutRefs00000001')t('Target')`);
+
+		// Studio GET with ?layoutRefs=slugs converts UUID to slug path
+		const slugGet = await (await handleWbolApi(new Request("http://localhost/wbol/cApiLayoutRefsForm0001?layoutRefs=slugs"), devSession)).json();
+		assert.equal(slugGet.layout, `a('/layout-refs-area/target-page')t('Target')`);
+
+		// Raw content types (Text) are never transformed
+		const textSlugGet = await (await handleWbolApi(new Request("http://localhost/wbol/cApiLayoutRefsText0001?layoutRefs=slugs"), devSession)).json();
+		assert.equal(textSlugGet.layout, `a('pApiLayoutRefs00000001')`);
+
+		// PATCH with human-typed slug path normalizes to UUID automatically
+		const validPatchRes = await handleWbolApi(new Request("http://localhost/wbol/cApiLayoutRefsForm0001?layoutRefs=slugs", {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ layout: `a('/layout-refs-area/target-page?tab=1')t('Target')` })
+		}), devSession);
+		assert.equal(validPatchRes.status, 200);
+		const validPatch = await validPatchRes.json();
+		assert.equal(validPatch.layoutWarnings, undefined);
+		assert.equal(STWIndex.get("cApiLayoutRefsForm0001").layout.get("en").wbll, `a('pApiLayoutRefs00000001?tab=1')t('Target')`);
+
+		// PATCH with unresolved path warns and still saves
+		const warnPatchRes = await handleWbolApi(new Request("http://localhost/wbol/cApiLayoutRefsForm0001?layoutRefs=slugs", {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ layout: `a('/layout-refs-area/missing')t('Missing')` })
+		}), devSession);
+		assert.equal(warnPatchRes.status, 200);
+		const warnPatch = await warnPatchRes.json();
+		assert.equal(warnPatch.layoutWarnings?.length, 1);
+		assert.match(warnPatch.layoutWarnings[0], /\/layout-refs-area\/missing/);
+		assert.equal(STWIndex.get("cApiLayoutRefsForm0001").layout.get("en").wbll, `a('/layout-refs-area/missing')t('Missing')`);
+	} finally {
+		const idx = portal.children.indexOf(testArea);
+		if (idx >= 0) portal.children.splice(idx, 1);
+		const unregister = (node) => {
+			STWIndex.delete(node.uuid);
+			for (const child of node.children || []) unregister(child);
+		};
+		unregister(testArea);
+	}
+});
+
+test("STWText text resource MIME inference from slug, leading \\s(...) overrides, and dynamic MIME guard", async () => {
+	const portal = STWPortal.instance;
+	assert.ok(portal, "STWPortal.instance must be initialized");
+
+	const csvContent = new STWText({
+		uuid: "cTextResCsv000000000001",
+		origin: portal.uuid,
+		subtype: "Text",
+		name: { en: "Report CSV" },
+		slug: { en: "report.csv" },
+		connector: "json",
+		query: JSON.stringify([{ name: "Ada, L.", note: 'He said "Hi"' }, { name: "Grace", note: "OK" }]),
+		visibility: { user: true }
+	});
+	const xmlContent = new STWText({
+		uuid: "cTextResXml000000000001",
+		origin: portal.uuid,
+		subtype: "Text",
+		name: { en: "Feed XML" },
+		slug: { en: "feed.xml" },
+		connector: "json",
+		query: JSON.stringify([{ name: "Ada" }, { name: "Grace" }]),
+		layout: { en: "\\s('header=\"<items>\" footer=\"</items>\"')\n<item>@@name</item>" },
+		visibility: { user: true }
+	});
+	const jsonContent = new STWText({
+		uuid: "cTextResJson00000000001",
+		origin: portal.uuid,
+		subtype: "Text",
+		name: { en: "Data JSON" },
+		slug: { en: "data.json" },
+		connector: "json",
+		query: JSON.stringify([{ ok: true }]),
+		visibility: { user: true }
+	});
+	const autoXmlContent = new STWText({
+		uuid: "cTextResAutoXml00000001",
+		origin: portal.uuid,
+		subtype: "Text",
+		name: { en: "Data XML" },
+		slug: { en: "data.xml" },
+		connector: "json",
+		query: JSON.stringify([{ name: "Ada & Grace", "1st score": 10, empty: null }]),
+		layout: { en: "\\s('disposition=\"attachment\"')" },
+		visibility: { user: true }
+	});
+	const emptyXmlContent = new STWText({
+		uuid: "cTextResEmptyXml0000001",
+		origin: portal.uuid,
+		subtype: "Text",
+		name: { en: "Empty XML" },
+		slug: { en: "empty.xml" },
+		connector: "json",
+		query: JSON.stringify([]),
+		visibility: { user: true }
+	});
+	const rawXmlContent = new STWText({
+		uuid: "cTextResRawXml000000001",
+		origin: portal.uuid,
+		subtype: "Text",
+		name: { en: "Raw XML" },
+		slug: { en: "raw.xml" },
+		connector: "json",
+		query: JSON.stringify([{ value: "<custom><ok/></custom>" }]),
+		visibility: { user: true }
+	});
+	const dynContent = new STWText({
+		uuid: "cTextResDyn000000000001",
+		origin: portal.uuid,
+		subtype: "Text",
+		name: { en: "Dynamic Export" },
+		slug: { en: "export" },
+		layout: { en: "\\s('mime=\"@mime\" filename=\"@filename\"')\nhello @@stwlogin" },
+		visibility: { user: true }
+	});
+	const excelContent = new STWText({
+		uuid: "cTextResExcel0000000001",
+		origin: portal.uuid,
+		subtype: "Text",
+		name: { en: "Excel Export" },
+		slug: { en: "excel-export" },
+		layout: { en: "\\s('mime=\"application/vnd.ms-excel\" filename=\"export.csv\"')\na;b\n1;2" },
+		visibility: { user: true }
+	});
+	const versionedContent = new STWText({
+		uuid: "cTextResVer000000000001",
+		origin: portal.uuid,
+		subtype: "Text",
+		name: { en: "Release 2.0" },
+		slug: { en: "release-2.0" },
+		layout: { en: "<p>Notes</p>" },
+		visibility: { user: true }
+	});
+	const plainContent = new STWText({
+		uuid: "cTextResPlain0000000001",
+		origin: portal.uuid,
+		subtype: "Text",
+		name: { en: "Intro" },
+		slug: { en: "intro" },
+		layout: { en: "<p>Intro</p>" },
+		visibility: { user: true }
+	});
+	const hiddenContent = new STWText({
+		uuid: "cTextResHidden000000001",
+		origin: portal.uuid,
+		subtype: "Text",
+		name: { en: "Secret CSV" },
+		slug: { en: "secret.csv" },
+		visibility: { guest: false, user: false }
+	});
+
+	const testPage = new STWPage({
+		uuid: "pTextResPage00000000001",
+		origin: portal.uuid,
+		name: { en: "Exports" },
+		slug: { en: "exports" },
+		visibility: { user: true }
+	});
+	testPage.children = [
+		csvContent, xmlContent, jsonContent, autoXmlContent, emptyXmlContent, rawXmlContent,
+		dynContent, excelContent, versionedContent, plainContent, hiddenContent
+	];
+	const testArea = new STWArea({
+		uuid: "aTextResArea00000000001",
+		origin: portal.uuid,
+		name: { en: "Text Resources" },
+		slug: { en: "text-res-area" },
+		mainpage: testPage.uuid,
+		visibility: { user: true }
+	});
+	testArea.children = [testPage];
+	testArea.parent = portal;
+	testPage.parent = testArea;
+	for (const child of testPage.children) child.parent = testPage;
+	portal.children.push(testArea);
+
+	const register = (node) => {
+		STWIndex.set(node.uuid, node);
+		for (const child of node.children || []) register(child);
+	};
+	register(testArea);
+
+	const makeSession = (url, roles = ["user"]) => {
+		const sess = new STWSession("text-res-session", "127.0.0.1", portal);
+		sess.user = "alice";
+		sess.name = "Alice";
+		sess.loginId = "7";
+		sess.roles = roles;
+		sess.setPlaceholders(new Request(url));
+		return sess;
+	};
+
+	try {
+		// 1. Slug extension inference: .csv, .xml, .json
+		const csvReq = new Request("http://localhost/text-res-area/exports/report.csv");
+		const csvRes = await handleHttp(csvReq, makeSession(csvReq.url), "text-res-session", () => {});
+		assert.equal(csvRes.status, 200);
+		assert.equal(csvRes.headers.get("Content-Type"), "text/csv;charset=utf-8");
+		assert.equal(csvRes.headers.get("X-Content-Type-Options"), "nosniff");
+		assert.equal(await csvRes.text(), 'name,note\r\n"Ada, L.","He said ""Hi"""\r\nGrace,OK');
+
+		const xmlReq = new Request("http://localhost/text-res-area/exports/feed.xml");
+		const xmlRes = await handleHttp(xmlReq, makeSession(xmlReq.url), "text-res-session", () => {});
+		assert.equal(xmlRes.status, 200);
+		assert.equal(xmlRes.headers.get("Content-Type"), "application/xml;charset=utf-8");
+		assert.equal(await xmlRes.text(), "<items><item>Ada</item><item>Grace</item></items>");
+
+		const jsonReq = new Request("http://localhost/text-res-area/exports/data.json");
+		const jsonRes = await handleHttp(jsonReq, makeSession(jsonReq.url), "text-res-session", () => {});
+		assert.equal(jsonRes.status, 200);
+		assert.equal(jsonRes.headers.get("Content-Type"), "application/json;charset=utf-8");
+		assert.deepEqual(JSON.parse(await jsonRes.text()).rows, [{ ok: true }]);
+
+		// 1b. Auto XML serialization + disposition="attachment" defaulting filename to slug (both slug & UUID URLs)
+		for (const targetPath of ["/text-res-area/exports/data.xml", `/${autoXmlContent.uuid}`]) {
+			const autoXmlReq = new Request(`http://localhost${targetPath}`);
+			const autoXmlRes = await handleHttp(autoXmlReq, makeSession(autoXmlReq.url), "text-res-session", () => {});
+			assert.equal(autoXmlRes.status, 200);
+			assert.equal(autoXmlRes.headers.get("Content-Type"), "application/xml;charset=utf-8");
+			assert.equal(autoXmlRes.headers.get("Content-Disposition"), 'attachment; filename="data.xml"');
+			const autoXmlText = await autoXmlRes.text();
+			assert.match(autoXmlText, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+			assert.match(autoXmlText, /<name>Ada &amp; Grace<\/name>/);
+			assert.match(autoXmlText, /<_1st_score>10<\/_1st_score>/);
+			assert.match(autoXmlText, /<empty\/>/);
+			const parsedDoc = new DOMParser().parseFromString(autoXmlText, "application/xml");
+			assert.equal(parsedDoc.documentElement.tagName, "rows");
+		}
+
+		const emptyXmlReq = new Request("http://localhost/text-res-area/exports/empty.xml");
+		const emptyXmlRes = await handleHttp(emptyXmlReq, makeSession(emptyXmlReq.url), "text-res-session", () => {});
+		assert.equal(emptyXmlRes.status, 200);
+		assert.equal(await emptyXmlRes.text(), '<?xml version="1.0" encoding="UTF-8"?>\n<rows/>');
+
+		const rawXmlReq = new Request("http://localhost/text-res-area/exports/raw.xml");
+		const rawXmlRes = await handleHttp(rawXmlReq, makeSession(rawXmlReq.url), "text-res-session", () => {});
+		assert.equal(rawXmlRes.status, 200);
+		assert.equal(await rawXmlRes.text(), "<custom><ok/></custom>");
+
+		// 2. Leading \s(...) dynamic override + sanitized Content-Disposition
+		const dynReq = new Request("http://localhost/text-res-area/exports/export?mime=text/plain&filename=../my%20report.txt");
+		const dynRes = await handleHttp(dynReq, makeSession(dynReq.url), "text-res-session", () => {});
+		assert.equal(dynRes.status, 200);
+		assert.equal(dynRes.headers.get("Content-Type"), "text/plain;charset=utf-8");
+		assert.equal(dynRes.headers.get("Content-Disposition"), 'attachment; filename="my report.txt"');
+		assert.equal(await dynRes.text(), "hello alice");
+
+		// Static custom MIME (application/vnd.ms-excel)
+		const excelReq = new Request("http://localhost/text-res-area/exports/excel-export");
+		const excelRes = await handleHttp(excelReq, makeSession(excelReq.url), "text-res-session", () => {});
+		assert.equal(excelRes.status, 200);
+		assert.equal(excelRes.headers.get("Content-Type"), "application/vnd.ms-excel");
+		assert.equal(excelRes.headers.get("Content-Disposition"), 'attachment; filename="export.csv"');
+		assert.equal(await excelRes.text(), "a;b\n1;2");
+
+		// 3. Security guard: dynamic mime=@mime must reject text/html and image/svg+xml
+		for (const badMime of ["text/html", "image/svg+xml"]) {
+			const badReq = new Request(`http://localhost/text-res-area/exports/export?mime=${encodeURIComponent(badMime)}`);
+			const badSess = makeSession(badReq.url);
+			await assert.rejects(() => dynContent.serveResource(badReq, badSess), TypeError);
+			const badRes = await handleHttp(badReq, badSess, "text-res-session", () => {});
+			assert.equal(badRes.status, 500);
+		}
+
+		// 4. Backwards compatibility & visibility
+		const verSess = makeSession("http://localhost/text-res-area/exports/release-2.0");
+		assert.equal(versionedContent.isResource(verSess), false);
+		assert.match(await versionedContent.render(null, verSess, { fields: [], rows: [] }), /^<article\b[^>]*><p>Notes<\/p><\/article>$/);
+
+		const plainSess = makeSession("http://localhost/text-res-area/exports/intro");
+		assert.equal(plainContent.isResource(plainSess), false);
+		assert.match(await plainContent.render(null, plainSess, { fields: [], rows: [] }), /^<article\b[^>]*><p>Intro<\/p><\/article>$/);
+
+		const hiddenReq = new Request("http://localhost/text-res-area/exports/secret.csv");
+		const hiddenRes = await hiddenContent.serveResource(hiddenReq, makeSession(hiddenReq.url));
+		assert.equal(hiddenRes.status, 403);
+	} finally {
+		const idx = portal.children.indexOf(testArea);
+		if (idx >= 0) portal.children.splice(idx, 1);
+		const unregister = (node) => {
+			STWIndex.delete(node.uuid);
+			for (const child of node.children || []) unregister(child);
+		};
+		unregister(testArea);
+	}
+});
+
+test("Filesystem (fs) connector parses file:// connections and enforces root-only admin access", async () => {
+	const posix = parseConnectorConnection("file:///mnt/rd-drawings");
+	assert.equal(posix.type, "fs");
+	assert.equal(posix.root, "/mnt/rd-drawings");
+
+	const winSlash = parseConnectorConnection("file:///C:/drawings");
+	assert.equal(winSlash.type, "fs");
+	assert.equal(winSlash.root, "C:/drawings");
+
+	const winDirect = parseConnectorConnection("file://C:\\drawings\\sub");
+	assert.equal(winDirect.type, "fs");
+	assert.equal(winDirect.root, "C:\\drawings\\sub");
+
+	const uncForward = parseConnectorConnection("file:////rd-server/drawings/cad;extensions=.PDF, dwg , .step");
+	assert.equal(uncForward.type, "fs");
+	assert.equal(uncForward.root, "\\\\rd-server\\drawings\\cad");
+	assert.deepEqual(uncForward.extensions, [".pdf", ".dwg", ".step"]);
+	assert.equal(uncForward.connection, "file:////rd-server/drawings/cad;extensions=.pdf,.dwg,.step");
+
+	const uncBack = parseConnectorConnection("file://\\\\rd-server\\drawings");
+	assert.equal(uncBack.type, "fs");
+	assert.equal(uncBack.root, "\\\\rd-server\\drawings");
+
+	assert.throws(() => parseConnectorConnection("file://"), /absolute directory path/);
+	assert.throws(() => parseConnectorConnection("file://relative/path"), /absolute directory path/);
+	assert.throws(() => parseConnectorConnection("file:///mnt/drawings;extensions=*.pdf"), /comma-separated list/);
+
+	const previousConnectorsPath = process.env.CONNECTORS;
+	const directory = await mkdtemp(join(tmpdir(), "webspinner-fs-admin-"));
+	const connectorsPath = join(directory, "connectors.json");
+	await writeFile(connectorsPath, "[]");
+	process.env.CONNECTORS = connectorsPath;
+	try {
+		await STWConnectors.resetRuntime();
+		const call = (roles, method, path = "", body = undefined) => handleWbolApi(new Request(`http://localhost/wbol/connectors${path}`, {
+			method,
+			headers: { "Content-Type": "application/json" },
+			...(body === undefined ? {} : { body: JSON.stringify(body) })
+		}), { roles });
+
+		const fsConnector = { id: "rd_drawings", name: "R&D Drawings", connection: `file:///${directory.replaceAll("\\", "/")};extensions=.pdf,.dwg` };
+		assert.equal((await call(["leaddeveloper"], "POST", "", fsConnector)).status, 403);
+		assert.equal((await call(["root"], "POST", "", fsConnector)).status, 201);
+		assert.equal((await call(["leaddeveloper"], "PATCH", "/rd_drawings", { name: "Renamed" })).status, 403);
+		assert.equal((await call(["root"], "PATCH", "/rd_drawings", { name: "Renamed" })).status, 200);
+		assert.equal((await call(["leaddeveloper"], "DELETE", "/rd_drawings")).status, 403);
+
+		// LeadDeveloper cannot convert a regular connector to file:// either
+		assert.equal((await call(["leaddeveloper"], "POST", "", { id: "api_tmp", connection: "https://example.test" })).status, 201);
+		assert.equal((await call(["leaddeveloper"], "PATCH", "/api_tmp", { connection: `file:///${directory.replaceAll("\\", "/")}` })).status, 403);
+		assert.equal((await call(["root"], "DELETE", "/rd_drawings")).status, 204);
+		assert.equal((await call(["leaddeveloper"], "DELETE", "/api_tmp")).status, 204);
+	} finally {
+		await STWConnectors.resetRuntime();
+		if (previousConnectorsPath === undefined) delete process.env.CONNECTORS;
+		else process.env.CONNECTORS = previousConnectorsPath;
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("Filesystem (fs) connector lists, stats, jails paths, and streams with ranges and Content-Disposition via STWAPI", async () => {
+	const previousConnectorsPath = process.env.CONNECTORS;
+	const rootDir = await mkdtemp(join(tmpdir(), "webspinner-fs-root-"));
+	const outsideDir = await mkdtemp(join(tmpdir(), "webspinner-fs-outside-"));
+	const connectorsDir = await mkdtemp(join(tmpdir(), "webspinner-fs-cfg-"));
+	const connectorsPath = join(connectorsDir, "connectors.json");
+	const portal = STWPortal.instance;
+	const previousFind = portal.find;
+	const hadOwnFind = Object.hasOwn(portal, "find");
+
+	try {
+		await mkdir(join(rootDir, "sub"), { recursive: true });
+		await writeFile(join(rootDir, "drawing.pdf"), Buffer.from("0123456789ABCDEF"));
+		await writeFile(join(rootDir, "sub", "part.dwg"), Buffer.from("DWG-DATA"));
+		await writeFile(join(rootDir, "sub", "disegno-caf\u00e9.pdf"), Buffer.from("CAFE-PDF"));
+		await writeFile(join(rootDir, "secret.txt"), "not allowed by extension filter");
+		await writeFile(join(rootDir, "page.html"), "<script>alert(1)</script>");
+		await writeFile(join(outsideDir, "outside.pdf"), "OUTSIDE-SECRET");
+
+		let symlinkCreated = false;
+		try {
+			await symlink(join(outsideDir, "outside.pdf"), join(rootDir, "escape.pdf"));
+			symlinkCreated = true;
+		} catch (error) {
+			if (error?.code !== "EPERM" && error?.code !== "EACCES") throw error;
+		}
+
+		const rootConnUrl = `file:///${rootDir.replaceAll("\\", "/")}`;
+		await writeFile(connectorsPath, JSON.stringify([
+			{ id: "rd_filtered", name: "R&D Filtered", connection: `${rootConnUrl};extensions=.pdf,.dwg` },
+			{ id: "rd_all", name: "R&D All", connection: rootConnUrl }
+		]));
+		process.env.CONNECTORS = connectorsPath;
+		await STWConnectors.resetRuntime();
+		await STWConnectors.initialize(true);
+
+		const session = new STWSession("fs-test-session", { roles: ["user"] }, portal);
+		const listRes = await STWConnectors.command(session, {
+			connector: "rd_filtered",
+			query: JSON.stringify({ action: "list", recursive: true })
+		});
+		assert.deepEqual(
+			listRes.rows.map((r) => `${r.type}:${r.path}`),
+			["directory:sub", "file:drawing.pdf", "file:sub/disegno-caf\u00e9.pdf", "file:sub/part.dwg"]
+		);
+
+		const statRes = await STWConnectors.command(session, {
+			connector: "rd_filtered",
+			query: JSON.stringify({ action: "stat", path: "sub/part.dwg" })
+		});
+		assert.equal(statRes.rows[0].mime, "image/vnd.dwg");
+		assert.equal(statRes.rows[0].size, 8);
+
+		// Read-only enforcement
+		await assert.rejects(
+			() => STWConnectors.executeAction(session, "rd_filtered", "{}", "POST", {}),
+			/read-only/
+		);
+
+		// API content backed by fs connector
+		const apiFiltered = new STWAPI({
+			uuid: "fs-api-filtered",
+			subtype: "Api",
+			section: "main",
+			connector: "rd_filtered",
+			query: JSON.stringify({ action: "read", path: "@file", disposition: "@disp" })
+		});
+		apiFiltered.visibility.set("user", true);
+
+		const apiAll = new STWAPI({
+			uuid: "fs-api-all",
+			subtype: "Api",
+			connector: "rd_all",
+			query: JSON.stringify({ action: "read", path: "@file", disposition: "@disp" })
+		});
+		apiAll.visibility.set("user", true);
+
+		const apiSpoof = new STWAPI({
+			uuid: "fs-api-spoof",
+			subtype: "Api",
+			connector: "json",
+			query: JSON.stringify({ mime: "text/plain", encoding: "stream", content: "" })
+		});
+		apiSpoof.visibility.set("user", true);
+
+		portal.find = (_sess, path) => {
+			if (path === "/fs-filtered") return apiFiltered;
+			if (path === "/fs-all") return apiAll;
+			if (path === "/fs-spoof") return apiSpoof;
+			return null;
+		};
+
+		const doHttp = async (path, headers = {}, roles = ["user"]) => {
+			const sess = new STWSession("fs-http-session", {}, portal);
+			sess.roles = roles;
+			const req = new Request(`http://localhost${path}`, { method: "GET", headers });
+			sess.setPlaceholders(req);
+			return handleHttp(req, sess, sess.sessionId);
+		};
+
+		// Full download (200)
+		let res = await doHttp("/fs-filtered?file=drawing.pdf&disp=attachment");
+		assert.equal(res.status, 200);
+		assert.equal(res.headers.get("content-type"), "application/pdf");
+		assert.equal(res.headers.get("content-length"), "16");
+		assert.equal(res.headers.get("accept-ranges"), "bytes");
+		assert.equal(res.headers.get("cache-control"), "private, no-store");
+		assert.equal(res.headers.get("content-disposition"), 'attachment; filename="drawing.pdf"');
+		assert.equal(await res.text(), "0123456789ABCDEF");
+
+		// Inline PDF & RFC 5987 UTF-8 filename
+		res = await doHttp("/fs-filtered?file=sub%2Fdisegno-caf%C3%A9.pdf&disp=inline");
+		assert.equal(res.status, 200);
+		assert.match(res.headers.get("content-disposition"), /^inline; filename="disegno-caf_\.pdf"; filename\*=UTF-8''disegno-caf%C3%A9\.pdf$/);
+
+		// Active web types force attachment even when inline is requested
+		res = await doHttp("/fs-all?file=page.html&disp=inline");
+		assert.equal(res.status, 200);
+		assert.equal(res.headers.get("content-disposition"), 'attachment; filename="page.html"');
+
+		// Byte ranges (206 & 416)
+		res = await doHttp("/fs-filtered?file=drawing.pdf&disp=inline", { Range: "bytes=0-3" });
+		assert.equal(res.status, 206);
+		assert.equal(res.headers.get("content-range"), "bytes 0-3/16");
+		assert.equal(res.headers.get("content-length"), "4");
+		assert.equal(await res.text(), "0123");
+
+		res = await doHttp("/fs-filtered?file=drawing.pdf&disp=inline", { Range: "bytes=-4" });
+		assert.equal(res.status, 206);
+		assert.equal(res.headers.get("content-range"), "bytes 12-15/16");
+		assert.equal(await res.text(), "CDEF");
+
+		res = await doHttp("/fs-filtered?file=drawing.pdf&disp=inline", { Range: "bytes=10-" });
+		assert.equal(res.status, 206);
+		assert.equal(res.headers.get("content-range"), "bytes 10-15/16");
+		assert.equal(await res.text(), "ABCDEF");
+
+		res = await doHttp("/fs-filtered?file=drawing.pdf&disp=inline", { Range: "bytes=9999-" });
+		assert.equal(res.status, 416);
+		assert.equal(res.headers.get("content-range"), "bytes */16");
+
+		// Security: traversal, drive/UNC, disallowed extension, missing file, symlink escape, RBV, stream spoofing
+		for (const badPath of ["../outside.pdf", "sub/../../outside.pdf", "C:/Windows/win.ini", "//server/share/a.pdf", "secret.txt"]) {
+			res = await doHttp(`/fs-filtered?file=${encodeURIComponent(badPath)}&disp=attachment`);
+			assert.equal(res.status, 403, `Expected 403 for ${badPath}`);
+		}
+		if (symlinkCreated) {
+			res = await doHttp("/fs-filtered?file=escape.pdf&disp=attachment");
+			assert.equal(res.status, 403);
+		}
+		res = await doHttp("/fs-filtered?file=missing.pdf&disp=attachment");
+		assert.equal(res.status, 404);
+
+		// RBV blocks unauthorized user before connector executes
+		res = await doHttp("/fs-filtered?file=drawing.pdf&disp=attachment", {}, ["guest"]);
+		assert.equal(res.status, 403);
+
+		// Json connector cannot spoof encoding: "stream"
+		res = await doHttp("/fs-spoof");
+		assert.equal(res.status, 500);
+
+		// Sectioned render() emits metadata <pre> without opening stream
+		const streamRecords = await STWConnectors.command(session, {
+			connector: "rd_filtered",
+			query: JSON.stringify({ action: "read", path: "drawing.pdf" })
+		});
+		const renderedHtml = await apiFiltered.render(null, session, streamRecords);
+		assert.match(renderedHtml, /^<pre>\{[\s\S]*"filename": "drawing\.pdf"[\s\S]*"size": 16[\s\S]*\}<\/pre>$/);
+	} finally {
+		if (hadOwnFind) portal.find = previousFind;
+		else delete portal.find;
+		await STWConnectors.resetRuntime();
+		if (previousConnectorsPath === undefined) delete process.env.CONNECTORS;
+		else process.env.CONNECTORS = previousConnectorsPath;
+		await rm(rootDir, { recursive: true, force: true });
+		await rm(outsideDir, { recursive: true, force: true });
+		await rm(connectorsDir, { recursive: true, force: true });
+	}
+});
+
+test("WBLL f and n inside <label> render <output> while prose, tables, and anchors stay plain text", async () => {
+	const { STWLayout } = await import("../stwComponents/stwWBLL.js");
+	const session = {
+		sessionId: "output-test-session",
+		placeholders: new Map([["@@stwlanguage", "en"], ["@@name", "Alice"], ["@@status", "1"]]),
+		baseurl: "",
+		tz: "UTC"
+	};
+
+	const formOut = await new STWLayout("l('Name')f\\a('class=\"accent\"') l('Status')n('2;1;Open;2;Closed')").render(
+		["name", "status"],
+		session.placeholders,
+		session,
+		""
+	);
+	assert.match(formOut.HTML, /<label for="stwE0">Name<output class="accent" id="stwE0" aria-live="off">Alice<\/output><\/label>/);
+	assert.match(formOut.HTML, /<label for="stwE1">Status<output id="stwE1" name="status" aria-live="off">Open<\/output><\/label>/);
+
+	const outsideLabel = await new STWLayout("t('Hi ')f\\tf a('/next')n('2;1;Open;2;Closed')").render(
+		["name", "name", "status"],
+		session.placeholders,
+		session,
+		""
+	);
+	assert.doesNotMatch(outsideLabel.HTML, /<output\b/);
+	assert.match(outsideLabel.HTML, /<a href="\/next">Open<\/a>/);
+
+	const anchorInsideLabel = await new STWLayout("l('Item')a('/item')n('2;1;Open;2;Closed')").render(
+		["status"],
+		session.placeholders,
+		session,
+		""
+	);
+	assert.doesNotMatch(anchorInsideLabel.HTML, /<output\b/);
+	assert.match(anchorInsideLabel.HTML, /<label for="stwE0">Item<a href="\/item">Open<\/a><\/label>/);
+
+	const tbodyOut = await new STWLayout("l('Name')f l('Status')n('2;1;Open;2;Closed')").render(
+		["name", "status"],
+		session.placeholders,
+		session,
+		"tbody"
+	);
+	assert.doesNotMatch(tbodyOut.HTML, /<output\b/);
+	assert.equal(tbodyOut.HTML, "<tr><td>Alice</td><td>Open</td></tr>");
+
+	const baseCss = await readFile(new URL("../stwStyles/stwBase.css", import.meta.url), "utf8");
+	const formCss = await readFile(new URL("../stwStyles/stwForm.css", import.meta.url), "utf8");
+	assert.match(baseCss, /label:has\(>\s*output\)/);
+	assert.match(baseCss, /output\.stwMultiline/);
+	assert.match(formCss, /\.stwForm label:has\(>\s*output\)/);
+	assert.match(formCss, /\.stwForm label > output/);
 });

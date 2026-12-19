@@ -13,7 +13,7 @@ import { WBPL } from "./stwWBPL.js";
 import { signAction } from "./stwActionToken.js";
 import { newId } from "./stwIds.js";
 
-const WBLL = { a, A, b, c, C, d, D, e, f, h, i, j, k, l, L, m, n, o, O, r, s, S, t, u, v, w, x, y, z, $s, $A, $r, $n, $t, $mc, $formatAttrs: formatAttrs };
+const WBLL = { a, A, b, c, C, d, D, e, f, h, i, j, k, l, L, m, n, o, O, r, s, S, t, u, v, w, x, y, z, $s, $a, $A, $r, $n, $t, $mc, $formatAttrs: formatAttrs };
 const FLAGS = {
 	stwnone: 0,
 	stwinsert: 1,
@@ -148,6 +148,22 @@ class ChoiceQueryError extends Error {}
 class EmbedFetchError extends Error {}
 class EditorFormatError extends Error {}
 
+const WBLL_SYMBOLS = new RegExp(
+	[
+		/(\\r)/,
+		/(\\[aAs])(?:\('([^]*?)'\))/,
+		/(\\[nt])(?:\('([^]*?)'\))?/,
+		/(j)(?:\('((?:\\'|\\(?!')|[^\\])*?)'\))?/,
+		/(?:([aAcCefhilLmoOpquwxyz]))(?:\('([^]*?)'\))?/,
+		/(?:([bdDnrsStvk]))(?:\('([^]*?)'\))/,
+		/\/\/.*$/,
+		/\/\*[^]*?\*\//,
+		/(<+|>+)/,
+		/(?<error>[\S])/
+	].map((r2) => r2.source).join("|"),
+	"gmu"
+);
+
 class STWLayout {
 	wbll;
 	justSettings;
@@ -156,25 +172,9 @@ class STWLayout {
 	// Define rendering function, placeholders are updated at runtime
 	constructor(wbll) {
 		this.wbll = wbll;
-		const SYMBOLS = new RegExp(
-			[
-				/(\\r)/,
-				/(\\[aAs])(?:\('([^]*?)'\))/,
-				/(\\[nt])(?:\('([^]*?)'\))?/,
-				/(j)(?:\('((?:\\'|\\(?!')|[^\\])*?)'\))?/,
-				/(?:([aAcCefhilLmoOpquwxyz]))(?:\('([^]*?)'\))?/,
-				/(?:([bdDnrsStvk]))(?:\('([^]*?)'\))/,
-				/\/\/.*$/,
-				/\/\*[^]*?\*\//,
-				/(<+|>+)/,
-				/(?<error>[\S])/
-			].map((r2) => r2.source).join("|"),
-			"gmu"
-		);
-
 		const code = [];
 		let closed = false;
-		for (const expression of wbll.matchAll(SYMBOLS)) {
+		for (const expression of wbll.matchAll(WBLL_SYMBOLS)) {
 			if (expression.groups?.error !== void 0)
 				throw new SyntaxError(`Syntax error at ${layoutPosition(wbll, expression.index)}: unexpected ${JSON.stringify(expression.groups.error)}`);
 			const pattern = expression.filter((value, i2) => value !== void 0 && i2);
@@ -186,7 +186,10 @@ class STWLayout {
 						? JSON.stringify(pattern[1].replace(/\\'(?=\))/g, "'"))
 						: JSON.stringify(pattern[1]);
 					const fragment = `${pattern[0].replace("\\", "$")}(${argument}, ${expression.index}, runtime)`;
-					if (pattern[0].match(/(p|q|\\a)/) || code.length && code[code.length - 1].match(/^WBLL\.[aAb]/) && pattern[0].match(/^[defintvxyzt]/) && !closed) {
+					const canChainAttr = pattern[0] === "\\a"
+						? code.length > 0 && !/^WBLL\.(\$s|\$mc|k|j)\(/.test(code[code.length - 1])
+						: Boolean(pattern[0].match(/(p|q)/));
+					if (canChainAttr || code.length && code[code.length - 1].match(/^WBLL\.[aAb]/) && pattern[0].match(/^[defintvxyzt]/) && !closed) {
 						code[code.length - 1] = code[code.length - 1] + `.${fragment}`;
 						closed = pattern[0].match(/^[defintvxyzt]/) !== null;
 					} else {
@@ -418,6 +421,14 @@ class RootSymbol {
 				this.attrs.set(key, value);
 	}
 
+	$a(attrs, index, runtime) {
+		runtime.Index = index;
+		attrs = WBPL(attrs ?? "", runtime.Placeholders);
+		for (const [key, value] of parseHtmlAttrs(attrs))
+			mergeAttr(this.attrs, key, value);
+		return this;
+	}
+
 	toString() {
 		if (!this.tagName) return "";
 		return `<${this.tagName}${formatAttrs(this.attrs)}>`;
@@ -459,12 +470,9 @@ class BaseSymbol extends RootSymbol {
 	}
 
 	$a(attrs, index, runtime) {
-		runtime.Index = index;
-		attrs = WBPL(attrs, runtime.Placeholders);
 		if (!this.tagName)
 			this.tagName = "span";
-		for (const [key, value] of parseHtmlAttrs(attrs))
-			this.attrs.set(key, value);
+		super.$a(attrs, index, runtime);
 		if (this instanceof FormSymbol && this.attrs.get("type") === "file") {
 			const upload = runtime.Uploads?.find((entry) => entry.name === this.attrs.get("name"));
 			if (upload) upload.multiple = this.attrs.has("multiple");
@@ -490,6 +498,22 @@ class TextSymbol extends BaseSymbol {
 	constructor(args, tagName = "", runtime) {
 		super(args, tagName, runtime);
 		this.text = args || Field(runtime);
+	}
+}
+class FieldTextSymbol extends TextSymbol {
+	$a(attrs, index, runtime) {
+		return RootSymbol.prototype.$a.call(this, attrs, index, runtime);
+	}
+	toString() {
+		if (!isTableContext(this.runtime) && this.runtime.Wrappers.at(-1) === "label") {
+			const attrs = new Map(this.attrs);
+			if (!attrs.has("id"))
+				attrs.set("id", `stwE${this.runtime.FormFields++}`);
+			return renderOutputElement(attrs, this.text);
+		}
+		if (this.attrs.size && !this.tagName)
+			return `<span${formatAttrs(this.attrs)}>${this.text}</span>`;
+		return super.toString();
 	}
 }
 function resolveElementDestination(raw, runtime) {
@@ -598,6 +622,7 @@ class AnchorSymbol extends BaseSymbol {
 	}
 	n(args, index, runtime) {
 		const symbol = WBLL.n(args, index, runtime);
+		symbol.inlineText = true;
 		if (symbol instanceof ConnectorChoiceSymbol) {
 			this.pendingTextSymbol = symbol;
 			return this;
@@ -667,6 +692,7 @@ class LabelSymbol extends BaseSymbol {
 				this.attrs.set("for", `stwE${runtime.FormFields}`);
 		}
 	}
+
 	toString() {
 		return this.mode === "cell" ? RootSymbol.prototype.toString.call(this) : super.toString();
 	}
@@ -721,12 +747,15 @@ class FormSymbol extends BaseSymbol {
 			return escapeAttribute(formatDate(raw, this.inputFormat, locale, this.runtime.Session.tz));
 		return escapeAttribute(raw);
 	}
+
 	toString() {
 		const type = String(this.attrs.get("type") || "text").toLowerCase();
-		if (isTableContext(this.runtime) && isDisabledSetting(this.runtime.Settings) && !(this instanceof ButtonSymbol)) {
+		if (isDisabledSetting(this.runtime.Settings) && !(this instanceof ButtonSymbol)) {
 			if (type === "hidden" || type === "file")
 				return "";
-			return this.formatDisplayValue();
+			if (isTableContext(this.runtime))
+				return this.formatDisplayValue();
+			return renderOutputElement(this.attrs, this.formatDisplayValue());
 		}
 		if (isTableViewMode(this.runtime) && !(this instanceof ButtonSymbol)) {
 			return isEditableField(this) ? this.formatDisplayValue() : "";
@@ -813,9 +842,14 @@ class TextAreaSymbol extends FormSymbol {
 		this.attrs.delete("type");
 		this.attrs.delete("value");
 	}
+
 	toString() {
-		if (isTableReadOnlyMode(this.runtime))
-			return escapeAttribute(this.text).replace(/\r\n|\r|\n/g, "<br>");
+		if (isTableViewMode(this.runtime) || isDisabledSetting(this.runtime.Settings)) {
+			const formatted = escapeAttribute(this.text).replace(/\r\n|\r|\n/g, "<br>");
+			if (isTableContext(this.runtime))
+				return formatted;
+			return renderOutputElement(this.attrs, formatted, { multiline: true });
+		}
 		const htmlAttrs = [...this.attrs.entries()].map(([key, value]) => value === true ? ` ${key}` : ` ${key}="${escapeAttribute(value)}"`).join("");
 		return `<${this.tagName}${htmlAttrs}>${escapeAttribute(this.text)}</${this.tagName}>`;
 	}
@@ -944,6 +978,7 @@ class ButtonSymbol extends FormSymbol {
 		this.text = symbol.text;
 		return this;
 	}
+
 	toString() {
 		if (isDisabledSetting(this.runtime.Settings))
 			return "";
@@ -1016,10 +1051,15 @@ class ChoiceSymbol extends FormSymbol {
 		const match = options.find((option) => option.value === raw);
 		return escapeAttribute(match ? match.label : raw);
 	}
+
 	toString() {
-		const isTableDisabled = isTableContext(this.runtime) && isDisabledSetting(this.runtime.Settings);
-		if (this.tagName === "select" && (isTableDisabled || isTableViewMode(this.runtime)))
-			return this.displayValue();
+		const isDisabled = isDisabledSetting(this.runtime.Settings);
+		const isTableDisabled = isTableContext(this.runtime) && isDisabled;
+		if (this.tagName === "select" && (isDisabled || isTableViewMode(this.runtime))) {
+			if (isTableContext(this.runtime))
+				return this.displayValue();
+			return renderOutputElement(this.attrs, this.displayValue());
+		}
 		if (!isTableDisabled && isTableViewMode(this.runtime) && isEditableField(this))
 			return this.displayValue();
 		const type = this.attrs.get("type");
@@ -1113,6 +1153,9 @@ class ChoiceSymbol extends FormSymbol {
 						mapped = options.find((option) => option.value === raw)?.label ?? "";
 				} else {
 					mapped = options.find((option) => option.value == raw)?.label ?? "";
+				}
+				if (this.tagName !== "img" && !this.inlineText && !isTableContext(this.runtime) && this.runtime.Wrappers.at(-1) === "label") {
+					return renderOutputElement(this.attrs, mapped);
 				}
 				this.attrs.delete("id");
 				this.attrs.delete("name");
@@ -1279,6 +1322,7 @@ class ProgressSymbol extends BaseSymbol {
 		this.attrs.set("aria-valuenow", this.value);
 		this.attrs.set("style", "background-color:GrayText;color:AccentColor;");
 	}
+
 	toString() {
 		if (!Number.isFinite(this.value) || this.value < 0 || this.value > 1)
 			return "";
@@ -1339,7 +1383,7 @@ function e(args, index, runtime) {
 }
 function f(format, index, runtime) {
 	runtime.Index = index;
-	const symbol = new TextSymbol(void 0, void 0, runtime);
+	const symbol = new FieldTextSymbol(void 0, void 0, runtime);
 	format = WBPL(format, runtime.Placeholders);
 	if (!isNaN(Number(symbol.text)))
 		symbol.text = formatNumber(Number(symbol.text), format, runtime.Session.placeholders.get("@@stwlanguage"));
@@ -1545,6 +1589,16 @@ function readSettings(attrs, settings = new Map()) {
 		settings.set(key, dq ?? sq ?? bare ?? true);
 	return settings;
 }
+function $a(attrs, index, runtime) {
+	runtime.Index = index;
+	if ((runtime.Mode & BLANK_DEFAULT_FLAGS) || ["thead", "tbody", "tfoot"].includes(runtime.RenderIn))
+		return new RootSymbol("", "", runtime);
+	attrs = WBPL(attrs ?? "", runtime.Placeholders);
+	if (runtime.Wrappers.at(-1) === "span" || runtime.Wrappers.at(-1) === "label")
+		closeBlock(runtime);
+	runtime.Wrappers.push("span");
+	return new RootSymbol(attrs, "span", runtime);
+}
 function $A(attrs, index, runtime) {
 	runtime.Index = index;
 	if ((runtime.Mode & BLANK_DEFAULT_FLAGS) || runtime.RenderIn === "cell")
@@ -1554,7 +1608,9 @@ function $A(attrs, index, runtime) {
 		if (!runtime.RowAttrs) runtime.RowAttrs = new Map();
 		for (const [key, value] of parseHtmlAttrs(attrs))
 			mergeAttr(runtime.RowAttrs, key, value);
-		return new RootSymbol("", "", runtime);
+		const sym = new RootSymbol("", "", runtime);
+		sym.attrs = runtime.RowAttrs;
+		return sym;
 	}
 	if (runtime.RenderIn === "thead" || runtime.RenderIn === "tfoot")
 		return new RootSymbol("", "", runtime);
@@ -1725,6 +1781,28 @@ function formatAttrs(map) {
 	return [...map.entries()].map(([key, value]) => value === true ? ` ${key}` : ` ${key}="${escapeAttribute(value)}"`).join("");
 }
 
+const OUTPUT_EXCLUDED_ATTRS = new Set([
+	"type", "value", "disabled", "form", "step", "inputmode", "multiple",
+	"data-blank", "data-stw-editor", "required", "readonly", "placeholder",
+	"min", "max", "minlength", "maxlength", "pattern", "size", "autocomplete",
+	"list", "accept", "rows", "cols", "checked"
+]);
+
+function renderOutputElement(sourceAttrs, contentHtml, { multiline = false } = {}) {
+	const attrs = new Map();
+	if (sourceAttrs) {
+		for (const [key, value] of sourceAttrs.entries()) {
+			if (!OUTPUT_EXCLUDED_ATTRS.has(key.toLowerCase()))
+				attrs.set(key, value);
+		}
+	}
+	if (multiline)
+		mergeAttr(attrs, "class", "stwMultiline");
+	if (!attrs.has("aria-live"))
+		attrs.set("aria-live", "off");
+	return `<output${formatAttrs(attrs)}>${contentHtml}</output>`;
+}
+
 function closeBlock(runtime) {
 	const tagName = runtime.Wrappers.pop();
 	if (tagName)
@@ -1746,11 +1824,177 @@ function Field(runtime, separator = "") {
 	const fieldName = runtime.Fields[runtime.FldIndex++] || "";
 	return `${separator ? fieldName + separator : ""}${runtime.Placeholders.get(`@@${fieldName.toLowerCase()}`)?.toString() || ""}`;
 }
+
+function splitFirstUnquotedSemicolon(arg) {
+	let quoted = false;
+	for (let i = 0; i < arg.length; i++) {
+		const ch = arg[i];
+		if (ch === '"') quoted = !quoted;
+		else if (ch === ";" && !quoted) {
+			return [arg.slice(0, i), arg.slice(i)];
+		}
+	}
+	return [arg, ""];
+}
+
+function splitDestinationSuffix(dest) {
+	const idx = dest.search(/[?#]/);
+	return idx === -1
+		? { target: dest, suffix: "" }
+		: { target: dest.slice(0, idx), suffix: dest.slice(idx) };
+}
+
+function isPortalDescendant(portal, element) {
+	let cursor = element?.parent;
+	while (cursor) {
+		if (cursor === portal) return true;
+		cursor = cursor.parent;
+	}
+	return false;
+}
+
+function findExactTreeMatches(portal, session, path) {
+	const segments = String(path || "").split("/").filter(Boolean);
+	if (!segments.length || !portal) return [];
+	let current = portal.children || [];
+	for (let i = 0; i < segments.length; i++) {
+		const segment = segments[i];
+		const matched = current.filter((node) => node.localize(session, "slug") === segment);
+		if (!matched.length) return [];
+		if (i === segments.length - 1) return matched;
+		current = matched.flatMap((node) => node.children || []);
+	}
+	return [];
+}
+
+function rewriteLayoutDestinations(wbll, transformDestination) {
+	if (typeof wbll !== "string" || !wbll) return wbll;
+	let out = "";
+	let lastIndex = 0;
+	for (const match of wbll.matchAll(WBLL_SYMBOLS)) {
+		const start = match.index;
+		out += wbll.slice(lastIndex, start);
+		lastIndex = start + match[0].length;
+		const destSym = match[8];
+		const destArg = match[9];
+		const btnSym = match[10];
+		const btnArg = match[11];
+		if (destArg !== undefined && (destSym === "a" || destSym === "A" || destSym === "o" || destSym === "O")) {
+			out += `${destSym}('${transformDestination(destArg)}')`;
+		} else if (btnSym === "b" && btnArg !== undefined) {
+			const [firstPart, restPart] = splitFirstUnquotedSemicolon(btnArg);
+			out += `b('${transformDestination(firstPart)}${restPart}')`;
+		} else {
+			out += match[0];
+		}
+	}
+	out += wbll.slice(lastIndex);
+	return out;
+}
+
+/**
+ * Replaces unambiguous portal element UUIDs in WBLL destination symbols with their
+ * canonical localized slug paths for human editing in Studio.
+ */
+function humanizeLayoutUuids(wbll, portal, session) {
+	if (typeof wbll !== "string" || !wbll || !portal) return wbll;
+	return rewriteLayoutDestinations(wbll, (raw) => {
+		const leading = raw.match(/^\s*/)?.[0] ?? "";
+		const trailing = raw.match(/\s*$/)?.[0] ?? "";
+		const trimmed = raw.trim();
+		if (!trimmed) return raw;
+		const { target, suffix } = splitDestinationSuffix(trimmed);
+		if (target.includes("@")) return raw;
+		const uuidMatch = target.match(/^\/?([xwapc][0-9a-zA-Z]{21,22})$/i);
+		if (!uuidMatch) return raw;
+		const element = portal.find?.(session, uuidMatch[1]);
+		if (!element || !isPortalDescendant(portal, element)) return raw;
+		const pathname = element.pathname(session);
+		if (!pathname) return raw;
+		const matches = findExactTreeMatches(portal, session, pathname);
+		if (matches.length !== 1 || matches[0] !== element) return raw;
+		return `${leading}${pathname}${suffix}${trailing}`;
+	});
+}
+
+/**
+ * Normalizes unambiguous local slug paths in WBLL destination symbols back to
+ * canonical element UUIDs on save, returning warnings for unresolved or ambiguous paths.
+ */
+function normalizeLayoutSlugPaths(wbll, portal, session) {
+	if (typeof wbll !== "string" || !wbll || !portal) return { layout: wbll, warnings: [] };
+	const warnings = [];
+	const seenWarnings = new Set();
+	const isItalian = session?.placeholders?.get("@@stwlanguage") === "it";
+	const warn = (en, it) => {
+		const msg = isItalian ? it : en;
+		if (!seenWarnings.has(msg)) {
+			seenWarnings.add(msg);
+			warnings.push(msg);
+		}
+	};
+	const defaultLang = portal.langs?.[0] || "en";
+	const currentLang = session?.placeholders?.get("@@stwlanguage");
+	const defaultSession = currentLang && currentLang !== defaultLang
+		? { ...session, placeholders: new Map([...session.placeholders, ["@@stwlanguage", defaultLang]]) }
+		: null;
+
+	const layout = rewriteLayoutDestinations(wbll, (raw) => {
+		const leading = raw.match(/^\s*/)?.[0] ?? "";
+		const trailing = raw.match(/\s*$/)?.[0] ?? "";
+		const trimmed = raw.trim();
+		if (!trimmed || trimmed === "." || trimmed === "/") return raw;
+		if (/^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/)/.test(trimmed)) return raw;
+		const { target, suffix } = splitDestinationSuffix(trimmed);
+		if (!target || target.includes("@")) return raw;
+		if (!target.startsWith("/") || /^\/?[xwapc][0-9a-zA-Z]{21,22}$/i.test(target)) return raw;
+		if (/^\/(?:stw|wbol|media|styles|scripts|schemas|\.well-known)(?:\/|$)|^\/(?:favicon\.ico|robots\.txt|sitemap\.xml)$/i.test(target)) {
+			return raw;
+		}
+		const cleanPath = target.length > 1 ? target.replace(/\/+$/, "") : target;
+		const matches = findExactTreeMatches(portal, session, cleanPath);
+		if (matches.length === 1) {
+			return `${leading}${matches[0].uuid}${suffix}${trailing}`;
+		}
+		if (matches.length > 1) {
+			warn(
+				`Layout path "${cleanPath}" matches multiple elements and was kept as-is.`,
+				`Il percorso layout "${cleanPath}" corrisponde a più elementi ed è stato lasciato invariato.`
+			);
+			return raw;
+		}
+		const resolved = portal.resolve?.(session, cleanPath);
+		if (resolved && Array.isArray(resolved.trail) && resolved.trail.slice(0, -1).some((entry) => entry.node !== entry.target)) {
+			return raw;
+		}
+		if (defaultSession) {
+			const defaultMatches = findExactTreeMatches(portal, defaultSession, cleanPath);
+			if (defaultMatches.length === 1) {
+				return `${leading}${defaultMatches[0].uuid}${suffix}${trailing}`;
+			}
+			if (defaultMatches.length > 1) {
+				warn(
+					`Layout path "${cleanPath}" matches multiple elements and was kept as-is.`,
+					`Il percorso layout "${cleanPath}" corrisponde a più elementi ed è stato lasciato invariato.`
+				);
+				return raw;
+			}
+		}
+		warn(
+			`Layout path "${cleanPath}" was not found and was kept as-is.`,
+			`Il percorso layout "${cleanPath}" non è stato trovato ed è stato lasciato invariato.`
+		);
+		return raw;
+	});
+	return { layout, warnings };
+}
 //#endregion
 
 export {
 	FLAGS,
 	STWLayout,
+	humanizeLayoutUuids,
+	normalizeLayoutSlugPaths,
 	numberFormatSpec,
 	parseSettingBoolean,
 	readSettings

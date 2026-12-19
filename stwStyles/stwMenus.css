@@ -26,7 +26,7 @@ dialog[data-stw-modal-menu] .stwMenus nav>menu,
 .stwMenus menu {
 	list-style-type: none;
 	margin: 0;
-	padding: var(--padding) 0;
+	padding: 0;
 	cursor: pointer;
 	background: var(--stw-section-background, Canvas);
 	color: var(--text);
@@ -36,8 +36,13 @@ dialog[data-stw-modal-menu] .stwMenus nav>menu,
 	display: flex;
 }
 
-.stwMenusNav > menu {
+.stwMenusNav:not(.stwVerticalMenu, .stwModalVerticalMenu) > menu {
 	border-bottom: thin solid Canvas;
+}
+
+.stwMenus li.stwNotOption .stwMenusNav > menu,
+dialog[data-stw-modal-menu] .stwMenusNav > menu {
+	border-bottom: 0;
 }
 
 .stwMenus menu li {
@@ -138,6 +143,7 @@ dialog[data-stw-modal-menu] .stwMenus nav>menu,
 	width: 100%;
 	padding: 0;
 	border: 0;
+	align-items: center;
 }
 
 .stwMenusNav:not(.stwVerticalMenu) .stwMenuItems > li {

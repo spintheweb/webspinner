@@ -92,6 +92,7 @@ class STWSession {
 		this.placeholders.set("@@stwlogin", this.user);
 		this.placeholders.set("@@stwloginname", this.name);
 		this.placeholders.set("@@stwloginid", this.loginId.toString());
+		this.placeholders.set("@@stwroles", Array.isArray(this.roles) ? this.roles.join(",") : "");
 	}
 
 	/**

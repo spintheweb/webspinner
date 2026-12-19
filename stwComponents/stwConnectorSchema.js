@@ -714,6 +714,15 @@ async function collectConnectorSchemas({
 			schemas.push(entry);
 			continue;
 		}
+		if (cfg.type === "fs") {
+			entry.fields = ["name", "path", "type", "ext", "size", "mtime", "mime"];
+			entry.actions = ["list", "stat", "read"];
+			if (Array.isArray(cfg.extensions) && cfg.extensions.length) {
+				entry.extensions = cfg.extensions;
+			}
+			schemas.push(entry);
+			continue;
+		}
 
 		const connection = STWConnectors.connectors.get(cfg.id);
 		if (!connection) {

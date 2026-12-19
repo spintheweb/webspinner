@@ -134,8 +134,15 @@ function contentType(filePath) {
 		case ".htm": return "text/html; charset=utf-8";
 		case ".css": return "text/css; charset=utf-8";
 		case ".js": return "application/javascript; charset=utf-8";
+		case ".mjs": return "application/javascript; charset=utf-8";
 		case ".txt": return "text/plain; charset=utf-8";
+		case ".csv": return "text/csv; charset=utf-8";
+		case ".tsv": return "text/tab-separated-values; charset=utf-8";
+		case ".md": return "text/markdown; charset=utf-8";
+		case ".ics": return "text/calendar; charset=utf-8";
 		case ".json": return "application/json; charset=utf-8";
+		case ".xml": return "application/xml; charset=utf-8";
+		case ".yaml": case ".yml": return "application/yaml; charset=utf-8";
 		case ".xsd": return "application/xml; charset=utf-8";
 		case ".svg": return "image/svg+xml";
 		case ".png": return "image/png";

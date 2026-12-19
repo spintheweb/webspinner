@@ -138,6 +138,7 @@ function setLoginPlaceholders(session, login) {
 	session.placeholders.set("@@stwlogin", login.user);
 	session.placeholders.set("@@stwloginname", login.name);
 	session.placeholders.set("@@stwloginid", login.id.toString());
+	session.placeholders.set("@@stwroles", Array.isArray(session.roles) ? session.roles.join(",") : "");
 }
 
 /**

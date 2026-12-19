@@ -38,7 +38,7 @@
  * `leaddeveloper`; GET /wbol/roles/visibility lists all roles for developers.
  * LeadDeveloper users may manage `developer`, `seo` and `ai_agent` assignments through
  * /wbol/users/:user/developer, /wbol/users/:user/seo and /wbol/users/:user/ai_agent. Connector configuration under /wbol/connectors
- * requires `root` or `leaddeveloper`, except Node connectors require `root` to
+ * requires `root` or `leaddeveloper`, except Node and Filesystem connectors require `root` to
  * create, change or remove. Developers can list names via
  * GET /wbol/connectors/names.
  * GET/PATCH /wbol/configuration reads or updates the active environment file
@@ -78,7 +78,8 @@ import {
 } from "./stwLinkedWebbaselets.js";
 import { randomUUID } from "node:crypto";
 import { XMLSerializer } from "@xmldom/xmldom";
-import { broadcastElementBlock, broadcastElementDeletion, broadcastStudioTreeChange } from "./stwStudioEvents.js";
+import { broadcastElementBlock, broadcastElementDeletion, broadcastStudioTreeChange, sendStudioMessage } from "./stwStudioEvents.js";
+import { humanizeLayoutUuids, normalizeLayoutSlugPaths } from "./stwWBLL.js";
 import { localizedValue as resolveLocalizedValue } from "./stwLocalization.js";
 import { saveWebbase, WebbaseSaveConflict } from "./stwWBOLSave.js";
 import { isWBOLModified, exportWBOL, getWBOLFragmentSizes, registerWBOLExportSource, getWBOLOrigin } from "./stwWBOLExport.js";
@@ -92,6 +93,7 @@ import { invalidateLanguageReview, localizedReviewSnapshot } from "./stwLanguage
 
 const MAX_BODY_SIZE = 2 * 1024 * 1024;
 const MAX_SEARCH_QUERY_LENGTH = 1000;
+const RAW_LAYOUT_TYPES = new Set(["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"]);
 const elementBlocks = new Map();
 const editorReservations = new Map();
 const optionIds = new WeakMap();
@@ -524,6 +526,10 @@ async function handleWbolApi(request, session) {
 					for (const field of ["name", "slug", "metadata"])
 						if (field in result && element[field]) result[field] = element[field].get(locale) || "";
 				}
+				if (developerVisible && url.searchParams.get("layoutRefs") === "slugs" &&
+					element instanceof STWContent && !RAW_LAYOUT_TYPES.has(element.type) && typeof result.layout === "string") {
+					result.layout = humanizeLayoutUuids(result.layout, portal, localizedSession);
+				}
 				return jsonResponse(result);
 			}
 			const roles = url.searchParams.getAll("roles").flatMap((value) => value.trim().split(/\s+/).filter(Boolean));
@@ -607,6 +613,17 @@ async function handleWbolApi(request, session) {
 			for (const field of ["uuid", "subtype", "icon", "children", "parent", "modified", "blocked", "verified"]) {
 				if (field in updates) return jsonResponse({ error: `${field} cannot be changed through PATCH` }, 400);
 			}
+			const localizedSession = withLocale(session, locale);
+			let layoutWarnings = [];
+			if (url.searchParams.get("layoutRefs") === "slugs" && element instanceof STWContent && typeof updates.layout === "string") {
+				const effectiveType = typeof updates.type === "string" ? updates.type : element.type;
+				if (!RAW_LAYOUT_TYPES.has(effectiveType)) {
+					const portal = session.portal instanceof STWPortal ? session.portal : STWPortal.instance;
+					const normalized = normalizeLayoutSlugPaths(updates.layout, portal, localizedSession);
+					updates.layout = normalized.layout;
+					layoutWarnings = normalized.warnings;
+				}
+			}
 			let replacement;
 			if ("type" in updates) {
 				if (!(element instanceof STWContent) || typeof updates.type !== "string") {
@@ -663,7 +680,6 @@ async function handleWbolApi(request, session) {
 				moveTo = element.parent;
 				movePosition = position;
 			}
-			const localizedSession = withLocale(session, locale);
 			const link = linkedRoot(element);
 			if (moveTo && link?.element === element && !(moveTo instanceof STWPortal))
 				return jsonResponse({ error: "Linked webbaselets must remain at the portal root" }, 409);
@@ -699,6 +715,10 @@ async function handleWbolApi(request, session) {
 			const updated = seoOnly ? serializeSeoElement(element, localizedSession) : serializeLocalizedElement(element, localizedSession);
 			const fragmentSizes = getWBOLFragmentSizes(session.portal);
 			if (fragmentSizes?.has(element.uuid)) updated.size = requireFragmentSize(fragmentSizes, element);
+			if (layoutWarnings.length) {
+				updated.layoutWarnings = layoutWarnings;
+				sendStudioMessage(session, layoutWarnings.join("\n"), "warning");
+			}
 			return jsonResponse(updated);
 		}
 		if (method === "DELETE" && id) {
@@ -2070,6 +2090,8 @@ async function connectorsRoute(request, method, id, isRoot) {
 		validateConnectorFields(body);
 		if (!isRoot && /^node:\/\//i.test(String(body.connection ?? "").trim()))
 			throw new AdminApiError(403, "Only root can configure Node connectors");
+		if (!isRoot && /^file:\/\//i.test(String(body.connection ?? "").trim()))
+			throw new AdminApiError(403, "Only root can configure Filesystem connectors");
 		const connector = validateConnector({
 			...body, name: body.name === void 0 || body.name === "" ? body.id : body.name
 		}, { explicitPassword: typeof body.password === "string" && body.password.length > 0 });
@@ -2096,6 +2118,10 @@ async function connectorsRoute(request, method, id, isRoot) {
 		const newIsNode = body.connection !== void 0 && /^node:\/\//i.test(String(body.connection).trim());
 		if (!isRoot && (oldIsNode || newIsNode))
 			throw new AdminApiError(403, "Only root can configure Node connectors");
+		const oldIsFs = /^file:\/\//i.test(String(old.connection ?? "").trim());
+		const newIsFs = body.connection !== void 0 && /^file:\/\//i.test(String(body.connection).trim());
+		if (!isRoot && (oldIsFs || newIsFs))
+			throw new AdminApiError(403, "Only root can configure Filesystem connectors");
 		const explicitPassword = typeof body.password === "string" && body.password.length > 0;
 		const merged = { ...old, ...body, id };
 		if (body.password === "") {
@@ -2122,6 +2148,8 @@ async function connectorsRoute(request, method, id, isRoot) {
 		if (index < 0) throw new AdminApiError(404, "Connector not found");
 		if (/^node:\/\//i.test(String(configurations[index].connection ?? "").trim()) && !isRoot)
 			throw new AdminApiError(403, "Only root can configure Node connectors");
+		if (/^file:\/\//i.test(String(configurations[index].connection ?? "").trim()) && !isRoot)
+			throw new AdminApiError(403, "Only root can configure Filesystem connectors");
 		if (isConnectorReferenced(id)) {
 			throw new AdminApiError(409, "Connector is used by one or more content elements");
 		}

@@ -322,6 +322,7 @@ class STWActionRouter {
 		session.placeholders.set("@@stwlogin", "guest");
 		session.placeholders.set("@@stwloginname", "Guest");
 		session.placeholders.set("@@stwloginid", "-3");
+		session.placeholders.set("@@stwroles", "guest");
 		session.user = "guest";
 		session.name = "Guest";
 		session.loginId = "-3";

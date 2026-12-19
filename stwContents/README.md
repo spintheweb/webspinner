@@ -219,7 +219,7 @@ panels are limited to `30rem` each.
 
 ## stwText.js
 
-Implements the `STWText` content type. Renders plain or formatted text, supporting localization and dynamic placeholders.
+Implements the `STWText` content type. Renders plain or formatted HTML/text with localization and dynamic WBPL placeholders, and can also serve raw HTTP text resources via slug extensions (`.csv`, `.tsv`, `.txt`, `.xml`, `.json`, etc.) or a leading `\s('mime="..." disposition="..." filename="..." header="..." footer="..."')` directive, including automatic JSON, CSV/TSV, and XML 1.0 serialization when `<layout>` has no body.
 
 ---
 
