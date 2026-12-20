@@ -296,6 +296,45 @@ writeFileSync(file, next.join("\n").replace(/\n*$/, "\n"), { mode: 0o600 });
 NODE
 }
 
+set_env_var_from_stdin() {
+  local file="$1"
+  local key="$2"
+  "$NODE_BIN" -e '
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const [file, key] = process.argv.slice(1);
+const val = readFileSync(0, "utf8");
+if (/[\r\n]/.test(val)) throw new Error(`Invalid newline in ${key}`);
+const lines = existsSync(file) ? readFileSync(file, "utf8").split(/\r?\n/) : [];
+const prefix = `${key}=`;
+let found = false;
+const next = lines.map((line) => {
+  if (line.startsWith(prefix)) {
+    found = true;
+    return `${key}=${val}`;
+  }
+  return line;
+});
+if (!found) {
+  if (next.length && next.at(-1) === "") next.splice(next.length - 1, 0, `${key}=${val}`);
+  else next.push(`${key}=${val}`);
+}
+writeFileSync(file, next.join("\n").replace(/\n*$/, "\n"), { mode: 0o600 });
+' "$file" "$key"
+}
+
+configure_webspinner_assistant() {
+  local file="$INSTALL_DIR/.env"
+  set_env_var "$file" "ALLOW_AI" "true"
+  set_env_var "$file" "STW_ASSISTANT_TOKEN" "$STW_ASSISTANT_TOKEN"
+  set_env_var "$file" "STW_ASSISTANT_PORT" "$STW_ASSISTANT_PORT"
+  set_env_var "$file" "STW_ASSISTANT_PROVIDER" "$AI_PROVIDER"
+  set_env_var "$file" "STW_ASSISTANT_MODEL" "$AI_MODEL"
+  set_env_var "$file" "STW_ASSISTANT_SCRIPT" "$INSTALL_DIR/assistant/server.js"
+  if [ -n "$GEMINI_API_KEY" ]; then
+    printf '%s' "$GEMINI_API_KEY" | set_env_var_from_stdin "$file" "GEMINI_API_KEY"
+  fi
+}
+
 provision_node_launcher() {
   NODE_LAUNCHER_PATH="/usr/local/libexec/webspinner-node-launcher"
   install -d -m 755 /usr/local/libexec
@@ -461,6 +500,30 @@ prompt_ai_model() {
   esac
 }
 
+prompt_ai_configuration() {
+  echo "Select AI Assistant provider:"
+  echo "  1) Gemini API (cloud; API key can be set by root later)"
+  echo "  2) Ollama (local) [default]"
+  read -p "Choice [2]: " AI_PROVIDER_CHOICE
+  AI_PROVIDER_CHOICE=${AI_PROVIDER_CHOICE:-2}
+  case "$AI_PROVIDER_CHOICE" in
+    1)
+      AI_PROVIDER="gemini"
+      AI_MODEL="gemini-4-hydrogen"
+      read -r -s -p "Gemini API key (leave blank to configure later): " GEMINI_API_KEY
+      echo
+      ;;
+    2)
+      AI_PROVIDER="ollama"
+      prompt_ai_model
+      ;;
+    *)
+      echo -e "${RED}Error: Invalid AI Assistant provider choice: $AI_PROVIDER_CHOICE${NC}" >&2
+      exit 1
+      ;;
+  esac
+}
+
 fetch_assistant_files() {
   echo "Fetching Spin the Web AI Assistant from GitHub..."
   local assistant_dir="$INSTALL_DIR/assistant"
@@ -486,42 +549,44 @@ fetch_assistant_files() {
 }
 
 install_ai_assistant() {
-  echo "Installing Ollama..."
-  if ! command -v ollama &> /dev/null; then
-    if command -v curl &> /dev/null; then
-      curl -fsSL https://ollama.com/install.sh | sh
-    else
-      echo -e "${RED}Error: curl is required to install Ollama.${NC}" >&2
-      exit 1
+  if [ "$AI_PROVIDER" = "ollama" ]; then
+    echo "Installing Ollama..."
+    if ! command -v ollama &> /dev/null; then
+      if command -v curl &> /dev/null; then
+        curl -fsSL https://ollama.com/install.sh | sh
+      else
+        echo -e "${RED}Error: curl is required to install Ollama.${NC}" >&2
+        exit 1
+      fi
     fi
-  fi
 
-  mkdir -p /etc/systemd/system/ollama.service.d
-  cat > /etc/systemd/system/ollama.service.d/webspinner.conf << 'EOF'
+    mkdir -p /etc/systemd/system/ollama.service.d
+    cat > /etc/systemd/system/ollama.service.d/webspinner.conf << 'EOF'
 [Service]
 Environment="OLLAMA_HOST=127.0.0.1:11434"
 Environment="OLLAMA_NO_CLOUD=1"
 EOF
-  systemctl daemon-reload
-  systemctl enable ollama >/dev/null 2>&1 || true
-  systemctl restart ollama
+    systemctl daemon-reload
+    systemctl enable ollama >/dev/null 2>&1 || true
+    systemctl restart ollama
 
-  echo "Waiting for Ollama service..."
-  OLLAMA_READY=false
-  for _ in $(seq 1 30); do
-    if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
-      OLLAMA_READY=true
-      break
+    echo "Waiting for Ollama service..."
+    OLLAMA_READY=false
+    for _ in $(seq 1 30); do
+      if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+        OLLAMA_READY=true
+        break
+      fi
+      sleep 1
+    done
+    if [ "$OLLAMA_READY" != true ]; then
+      echo -e "${RED}Error: Ollama is not responding on 127.0.0.1:11434. Check: journalctl -u ollama${NC}" >&2
+      exit 1
     fi
-    sleep 1
-  done
-  if [ "$OLLAMA_READY" != true ]; then
-    echo -e "${RED}Error: Ollama is not responding on 127.0.0.1:11434. Check: journalctl -u ollama${NC}" >&2
-    exit 1
-  fi
 
-  echo "Pulling Ollama model '$AI_MODEL' (this may take a few minutes)..."
-  ollama pull "$AI_MODEL"
+    echo "Pulling Ollama model '$AI_MODEL' (this may take a few minutes)..."
+    ollama pull "$AI_MODEL"
+  fi
 
   fetch_assistant_files
 
@@ -529,19 +594,32 @@ EOF
   ALLOW_AI="true"
   cat > "$INSTALL_DIR/assistant/.env" << EOF
 STW_ASSISTANT_TOKEN=$STW_ASSISTANT_TOKEN
+STW_ASSISTANT_PROVIDER=$AI_PROVIDER
 STW_ASSISTANT_MODEL=$AI_MODEL
 STW_ASSISTANT_PORT=$STW_ASSISTANT_PORT
 EOF
+  if [ -n "$GEMINI_API_KEY" ]; then
+    printf 'GEMINI_API_KEY=%s\n' "$GEMINI_API_KEY" >> "$INSTALL_DIR/assistant/.env"
+  fi
   chmod 600 "$INSTALL_DIR/assistant/.env"
-  echo "AI Assistant installed in $INSTALL_DIR/assistant (model: $AI_MODEL)"
+  echo "AI Assistant installed in $INSTALL_DIR/assistant ($AI_PROVIDER: $AI_MODEL)"
 }
 
 install_assistant_service() {
-  cat > /etc/systemd/system/webspinner-assistant.service << EOF
+  local ollama_dependency=""
+  if [ "$AI_PROVIDER" = "ollama" ]; then
+    ollama_dependency=" ollama.service"
+  fi
+  {
+    cat << EOF
 [Unit]
 Description=Spin the Web Studio AI Assistant
-After=network.target ollama.service
-Wants=ollama.service
+After=network.target$ollama_dependency
+EOF
+    if [ "$AI_PROVIDER" = "ollama" ]; then
+      printf 'Wants=ollama.service\n'
+    fi
+    cat << EOF
 
 [Service]
 Type=simple
@@ -558,6 +636,7 @@ StandardError=journal
 [Install]
 WantedBy=multi-user.target
 EOF
+  } > /etc/systemd/system/webspinner-assistant.service
   systemctl daemon-reload
   systemctl enable webspinner-assistant >/dev/null 2>&1
   if [ "$INSTALL_AI_ASSISTANT" = true ]; then
@@ -611,7 +690,9 @@ INSTALL_MSSQL=false
 ENABLE_NODE_CONNECTOR=false
 NODE_LAUNCHER_PATH=""
 INSTALL_AI_ASSISTANT=false
+AI_PROVIDER="ollama"
 AI_MODEL="gemma3:12b"
+GEMINI_API_KEY=""
 STW_ASSISTANT_TOKEN=""
 STW_ASSISTANT_PORT=11435
 MSSQL_PID="Express"
@@ -649,13 +730,22 @@ if [ "$UPGRADE_MODE" = true ]; then
 
   if [ -f "$INSTALL_DIR/assistant/server.js" ]; then
     UPDATE_AI_ASSISTANT=true
+    ASSISTANT_ENV="$INSTALL_DIR/assistant/.env"
+    EXISTING_AI_PROVIDER=$(grep -m1 '^STW_ASSISTANT_PROVIDER=' "$ASSISTANT_ENV" 2>/dev/null | cut -d= -f2-)
+    if [ "$EXISTING_AI_PROVIDER" = "gemini" ] || [ "$EXISTING_AI_PROVIDER" = "ollama" ]; then
+      AI_PROVIDER="$EXISTING_AI_PROVIDER"
+    elif grep -q '^GEMINI_API_KEY=.' "$ASSISTANT_ENV" 2>/dev/null; then
+      AI_PROVIDER="gemini"
+    fi
+    EXISTING_AI_MODEL=$(grep -m1 '^STW_ASSISTANT_MODEL=' "$ASSISTANT_ENV" 2>/dev/null | cut -d= -f2-)
+    [ -n "$EXISTING_AI_MODEL" ] && AI_MODEL="$EXISTING_AI_MODEL"
   else
     echo ""
-    read -p "Install Spin the Web AI Assistant (Ollama)? (y/n) [n]: " AI_ANSWER
+    read -p "Install Spin the Web AI Assistant? (y/n) [n]: " AI_ANSWER
     AI_ANSWER=${AI_ANSWER:-n}
     if [[ "$AI_ANSWER" =~ ^[Yy]$ ]]; then
       INSTALL_AI_ASSISTANT=true
-      prompt_ai_model
+      prompt_ai_configuration
     fi
   fi
 fi
@@ -706,11 +796,11 @@ if [ "$UPGRADE_MODE" = false ]; then
   fi
 
   echo ""
-  read -p "Install Spin the Web AI Assistant (Ollama)? (y/n) [n]: " AI_ANSWER
+  read -p "Install Spin the Web AI Assistant? (y/n) [n]: " AI_ANSWER
   AI_ANSWER=${AI_ANSWER:-n}
   if [[ "$AI_ANSWER" =~ ^[Yy]$ ]]; then
     INSTALL_AI_ASSISTANT=true
-    prompt_ai_model
+    prompt_ai_configuration
   fi
 
   # Install PostgreSQL if selected
@@ -1019,6 +1109,9 @@ ALLOW_AI=$ALLOW_AI
 STW_ASSISTANT_TOKEN=$STW_ASSISTANT_TOKEN
 STW_ASSISTANT_PORT=$STW_ASSISTANT_PORT
 EOF
+if [ "$INSTALL_AI_ASSISTANT" = true ]; then
+  configure_webspinner_assistant
+fi
 unset STW_ASSISTANT_TOKEN
 
 # Setup PostgreSQL database if selected
@@ -1112,9 +1205,7 @@ if [ "$UPGRADE_MODE" = true ]; then
   elif [ "$INSTALL_AI_ASSISTANT" = true ]; then
     install_ai_assistant
     chown -R "$SERVICE_USER" "$INSTALL_DIR/assistant"
-    set_env_var "$INSTALL_DIR/.env" "ALLOW_AI" "true"
-    set_env_var "$INSTALL_DIR/.env" "STW_ASSISTANT_TOKEN" "$STW_ASSISTANT_TOKEN"
-    set_env_var "$INSTALL_DIR/.env" "STW_ASSISTANT_PORT" "$STW_ASSISTANT_PORT"
+    configure_webspinner_assistant
     unset STW_ASSISTANT_TOKEN
     chown "$SERVICE_USER" "$INSTALL_DIR/.env"
     chmod 600 "$INSTALL_DIR/.env"
@@ -1174,7 +1265,10 @@ StandardError=journal
 WantedBy=multi-user.target
 EOF
 
-  if [ "$INSTALL_AI_ASSISTANT" = true ] || [ "$UPDATE_AI_ASSISTANT" = true ]; then
+  if [ "$UPDATE_AI_ASSISTANT" = true ] || {
+    [ "$INSTALL_AI_ASSISTANT" = true ] &&
+    { [ "$AI_PROVIDER" != "gemini" ] || [ -n "$GEMINI_API_KEY" ]; }
+  }; then
     install_assistant_service
   fi
 
@@ -1215,14 +1309,26 @@ if [ "$UPGRADE_MODE" = true ]; then
   fi
   [ "$ENABLE_NODE_CONNECTOR" = true ] && echo "Node connector launcher: $NODE_LAUNCHER_PATH"
   [ "$INSTALL_MSSQL" = true ] && echo "Microsoft SQL Server installed and registered as 'mssql' connector"
-  [ "$INSTALL_AI_ASSISTANT" = true ] && echo "AI Assistant service: webspinner-assistant (model: $AI_MODEL)"
+  if [ "$INSTALL_AI_ASSISTANT" = true ]; then
+    if [ "$AI_PROVIDER" = "gemini" ] && [ -z "$GEMINI_API_KEY" ]; then
+      echo "AI Assistant installed (Gemini: $AI_MODEL); configure its API key in Studio before starting it."
+    else
+      echo "AI Assistant service: webspinner-assistant ($AI_PROVIDER: $AI_MODEL)"
+    fi
+  fi
   [ "$UPDATE_AI_ASSISTANT" = true ] && echo "AI Assistant updated in $INSTALL_DIR/assistant"
 else
   rm "$INSTALL_DIR/.install-incomplete"
   echo "Installation complete!"
   echo "Access your site at: https://$HOST"
   [ "$ENABLE_NODE_CONNECTOR" = true ] && echo "Node connector launcher: $NODE_LAUNCHER_PATH"
-  [ "$INSTALL_AI_ASSISTANT" = true ] && echo "AI Assistant service: webspinner-assistant (model: $AI_MODEL)"
+  if [ "$INSTALL_AI_ASSISTANT" = true ]; then
+    if [ "$AI_PROVIDER" = "gemini" ] && [ -z "$GEMINI_API_KEY" ]; then
+      echo "AI Assistant installed (Gemini: $AI_MODEL); configure its API key in Studio before starting it."
+    else
+      echo "AI Assistant service: webspinner-assistant ($AI_PROVIDER: $AI_MODEL)"
+    fi
+  fi
 fi
 
 exit 0
