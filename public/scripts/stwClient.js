@@ -659,6 +659,7 @@ function stwStartWebsocket() {
 			stwStudioReady ||= (async () => {
 				if (_isStudioPage()) await _stwLoadStyle("/stws/studio-style");
 				await _stwLoadScript("/stws/studio-script");
+				if (typeof _stwStudioLoadMessages === "function") await _stwStudioLoadMessages();
 			})().catch(error => {
 				stwCanStudio = false;
 				stwStudioReady = undefined;

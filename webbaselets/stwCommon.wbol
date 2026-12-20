@@ -33,17 +33,18 @@
 				
 			<content uuid="c5NFNrQaPOxr4yZ4Po3oMwV" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" sequence="0">
 					<name><text xml:lang="en" slug="logon">Log on</text><text xml:lang="it" slug="logon">Accedi</text></name>
-					<query connector="wbol" parameters="/session">(
-	$it := $stwplaceholder("\@\@stwlanguage") = "it";
-	$label := $stwplaceholder("\@\@stwoidc_label") ?: ($it ? "Accedi con SSO" : "Sign in with SSO");
-	$safe := $replace($replace($replace($replace($label, "&amp;", "&amp;amp;"), "&lt;", "&amp;lt;"), "&gt;", "&amp;gt;"), '"', "&amp;quot;");
+					<query connector="wbol" parameters="/session"><![CDATA[(
+	$enabled := $stwplaceholder("\@\@stwoidc_enabled") = "true";
+	$custom := $stwplaceholder("\@\@stwoidc_label");
+	$safe := $custom ? $replace($replace($replace($replace($custom, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;") : "";
 	{
 		"usr": "john",
 		"pwd": "password",
-		"sso": $stwplaceholder("\@\@stwoidc_enabled") = "true" ? " &lt;a class=\"stwSsoLink\" href=\"/stw/auth/oidc/login\"&gt;" &amp; $safe &amp; "&lt;/a&gt;" : ""
+		"sso_custom": ($enabled and $safe != "") ? $safe : "",
+		"sso_default": ($enabled and $safe = "") ? " " : ""
 	}
-)</query>
-					<layout><text xml:lang="en">\s('caption="Log on"')e(';usr')\a('placeholder="username" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Logon')v(';;@@sso')\rt('Forgot password? ')a('c3FBW4GyPw2N8DhxtFncwNT')t('click here')</text><text xml:lang="it">\s('caption="Accedi"')e(';usr')\a('placeholder="nome utente" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Accedi')v(';;@@sso')\rt('Password dimenticata? ')a('c3FBW4GyPw2N8DhxtFncwNT')t('clicca qui')</text></layout>
+)]]></query>
+					<layout><text xml:lang="en"><![CDATA[\s('caption="Log on"')e(';usr')\a('placeholder="username" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Logon')t(' ')v(';;"{<a class='stwSsoLink' href='/stw/auth/oidc/login'>@@sso_custom</a>}{<a class='stwSsoLink' href='/stw/auth/oidc/login'>Sign in with SSO</a>@@sso_default}"')\rt('Forgot password? ')a('c3FBW4GyPw2N8DhxtFncwNT')t('click here')]]></text><text xml:lang="it"><![CDATA[\s('caption="Accedi"')e(';usr')\a('placeholder="nome utente" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Accedi')t(' ')v(';;"{<a class='stwSsoLink' href='/stw/auth/oidc/login'>@@sso_custom</a>}{<a class='stwSsoLink' href='/stw/auth/oidc/login'>Accedi con SSO</a>@@sso_default}"')\rt('Password dimenticata? ')a('c3FBW4GyPw2N8DhxtFncwNT')t('clicca qui')]]></text></layout>
 					<metadata><text xml:lang="en">{
 	"purpose": "Guest login form authenticating against Spin the Web native session logon, with a link to password recovery.",
 	"domain": "identity",
@@ -56,17 +57,11 @@
 					</visibility>
 				</content><content uuid="c3E8j7GKWTKU1z92E74cWfk" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" class="stwForm stwHorizontal" sequence="0">
 					<name><text xml:lang="en" slug="log-off">Log off</text><text xml:lang="it" slug="log-off">Esci</text></name>
-					<query connector="wbol" parameters="/session">(
-	$it := $stwplaceholder("\@\@stwlanguage") = "it";
-	$toggleTitle := $it ? "Apri/chiudi Studio (Alt+F12)" : "Toggle Studio (Alt+F12)";
-	$toggleAria := $it ? "Apri/chiudi Studio" : "Toggle Studio";
-	{
-		"icon": "developer" in roles
-			? "&lt;i class='fa-light fa-helmet-safety' role='button' tabindex='0' title='" &amp; $toggleTitle &amp; "' aria-label='" &amp; $toggleAria &amp; "' onclick='window.dispatchEvent(new KeyboardEvent(\"keydown\", { key: \"F12\", altKey: true, cancelable: true }))' onkeydown='(event.key===\"Enter\"||event.key===\" \")&amp;&amp;(event.preventDefault(),this.click())'&gt;&lt;/i&gt; "
-			: "&lt;i class='fa-light fa-user' aria-hidden='true'&gt;&lt;/i&gt; "
-	}
-)</query>
-					<layout><text xml:lang="en">fa('p6Pi26Pas1d6yjlGSUVUi3s')v(';;@@stwloginname')b(';stwlogoff')t('&lt;i class="fa-light fa-right-from-bracket"&gt;&lt;/i&gt;')</text><text xml:lang="it">fa('p6Pi26Pas1d6yjlGSUVUi3s')v(';;@@stwloginname')b(';stwlogoff')t('&lt;i class="fa-light fa-right-from-bracket"&gt;&lt;/i&gt;')</text></layout>
+					<query connector="wbol" parameters="/session"><![CDATA[{
+	"is_developer": "developer" in roles ? " " : "",
+	"is_user_only": "developer" in roles ? "" : " "
+}]]></query>
+					<layout><text xml:lang="en"><![CDATA[v(';;"{<i class='fa-light fa-helmet-safety' role='button' tabindex='0' title='Toggle Studio (Alt+F12)' aria-label='Toggle Studio' onclick='window.dispatchEvent(new KeyboardEvent(&quot;keydown&quot;, Object.fromEntries([[&quot;key&quot;,&quot;F12&quot;],[&quot;altKey&quot;,true],[&quot;cancelable&quot;,true]])))' onkeydown='(event.key===&quot;Enter&quot;||event.key===&quot; &quot;)&amp;&amp;(event.preventDefault(),this.click())'></i>@@is_developer}{<i class='fa-light fa-user' aria-hidden='true'></i>@@is_user_only}"')t(' ')a('p6Pi26Pas1d6yjlGSUVUi3s')v(';;@@stwloginname')b(';stwlogoff')t('<i class="fa-light fa-right-from-bracket"></i>')]]></text><text xml:lang="it"><![CDATA[v(';;"{<i class='fa-light fa-helmet-safety' role='button' tabindex='0' title='Apri/chiudi Studio (Alt+F12)' aria-label='Apri/chiudi Studio' onclick='window.dispatchEvent(new KeyboardEvent(&quot;keydown&quot;, Object.fromEntries([[&quot;key&quot;,&quot;F12&quot;],[&quot;altKey&quot;,true],[&quot;cancelable&quot;,true]])))' onkeydown='(event.key===&quot;Enter&quot;||event.key===&quot; &quot;)&amp;&amp;(event.preventDefault(),this.click())'></i>@@is_developer}{<i class='fa-light fa-user' aria-hidden='true'></i>@@is_user_only}"')t(' ')a('p6Pi26Pas1d6yjlGSUVUi3s')v(';;@@stwloginname')b(';stwlogoff')t('<i class="fa-light fa-right-from-bracket"></i>')]]></text></layout>
 					<metadata><text xml:lang="en">{
 	"purpose": "Compact signed-in user bar displaying the active username (linked to Profile), Studio toggle for developers, and log-off button.",
 	"domain": "identity",
@@ -177,26 +172,24 @@
 					</metadata>
 				</content><content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="message" sequence="0">
 					<name><text xml:lang="en" slug="message">Message</text><text xml:lang="it" slug="message">Messaggio</text></name>
-					<query connector="wbol" parameters="/session">(
+					<query connector="wbol" parameters="/session"><![CDATA[(
 	$s := $lowercase($stwplaceholder("\@severity"));
-	$msg := $replace($replace($replace($stwplaceholder("\@message"), "&amp;", "&amp;amp;"), "&lt;", "&amp;lt;"), "&gt;", "&amp;gt;");
+	$msg := $replace($replace($replace($stwplaceholder("\@message"), "&", "&amp;"), "<", "&lt;"), ">", "&gt;");
 	{
-		"icon": '&lt;i class="fa-light fa-2x ' &amp; (
-			$s = "success" ? "fa-circle-check"
+		"icon_class": $s = "success" ? "fa-circle-check"
 			: $s = "warning" ? "fa-triangle-exclamation"
 			: $s = "error" ? "fa-circle-xmark"
-			: "fa-circle-info"
-		) &amp; '" aria-hidden="true"&gt;&lt;/i&gt;',
+			: "fa-circle-info",
 		"message": $msg
 	}
-)</query>
-					<layout><text xml:lang="en">\s('caption="Message"')
+)]]></query>
+					<layout><text xml:lang="en"><![CDATA[\s('caption="Message"')
 \A('style="margin:1rem 0" ')
-f\tf\n
-b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')</text><text xml:lang="it">\s('caption="Messaggio"')
-f\tf
+v(';;"<i class='fa-light fa-2x @@icon_class' aria-hidden='true'></i>"')\t>f\n
+b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></text><text xml:lang="it"><![CDATA[\s('caption="Messaggio"')
+v(';;"<i class='fa-light fa-2x @@icon_class' aria-hidden='true'></i>"')\t>f
 \n
-b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')</text></layout>
+b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></text></layout>
 					<metadata><text xml:lang="en">{
 	"purpose": "Reusable modal dialog displaying a severity icon (info, success, warning, error) and message text.",
 	"domain": "navigation",
@@ -484,51 +477,42 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')</text><
 							</layout>
 						</content><content uuid="c1FZgoPu6iNiYDD3wvf8OOX" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
 							<name><text xml:lang="en" slug="ai-assistant">AI Assistant</text><text xml:lang="it" slug="ai-assistant">AI Assistant</text></name>
-							<query connector="wbol" parameters="/assistant/admin"><![CDATA[(
-	$it := $stwplaceholder("\@\@stwlanguage") = "it";
-	$scope := managed
-		? (($it ? "gestito, PID " : "managed, PID ") & $string(pid))
-		: (isLoopback ? ($it ? "esterno" : "external") : ($it ? "remoto" : "remote"));
-	$statusText := running
-		? "<i class='fa-light fa-circle-check' aria-hidden='true'></i> " & ($it ? "In esecuzione" : "Running") & " (" & $scope & ")"
-		: (status = "unauthorized"
-			? "<i class='fa-light fa-triangle-exclamation' aria-hidden='true'></i> " & ($it ? "Token non corrispondente" : "Token mismatch")
-			: "<i class='fa-light fa-circle-stop' aria-hidden='true'></i> " & ($it ? "Fermo" : "Stopped"));
-	$metaParts := [
-		endpoint ? endpoint : "",
-		running and liveProvider ? (liveProvider & ": " & (liveModel ?: ($it ? "predefinito" : "default")))
-			: ($not(running) and isLoopback and $not(scriptFound) ? ($it ? "assistant/server.js locale non trovato" : "local assistant/server.js not found")
-				: ($not(running) and canAutostart ? ($it ? "avvio automatico al primo prompt" : "auto-starts on first prompt") : "")),
-		running ? (knowledge.cardCount > 0
-			? ($it ? ("Conoscenza: " & knowledge.version & " (" & $string(knowledge.cardCount) & " schede verificate)") : ("Knowledge: " & knowledge.version & " (" & $string(knowledge.cardCount) & " verified cards)"))
-			: ($it ? "Conoscenza: nessuna caricata" : "Knowledge: none loaded")) : ""
-	][$ != ""];
-	$meta := $count($metaParts) > 0 ? "· " & $join($metaParts, " · ") : "";
-	{
-		"status": $statusText,
-		"meta": $meta,
-		"allow_ai": config.ALLOW_AI,
-		"provider": config.STW_ASSISTANT_PROVIDER,
-		"model": config.STW_ASSISTANT_MODEL,
-		"cloud_ok": config.STW_ASSISTANT_CLOUD_OK,
-		"max_cloud_privacy": config.STW_ASSISTANT_MAX_CLOUD_PRIVACY,
-		"autostart": config.STW_ASSISTANT_AUTOSTART,
-		"port": config.STW_ASSISTANT_PORT,
-		"url": config.STW_ASSISTANT_URL,
-		"ollama_host": config.OLLAMA_HOST,
-		"apikey_placeholder": config.hasApiKey ? ($it ? "Configurata (lascia vuoto per mantenere)" : "Configured (leave blank to keep)") : ($it ? "Incolla chiave API Gemini" : "Paste Gemini API key"),
-		"token_status": config.hasToken ? ($it ? "Token: configurato" : "Token: configured") : ($it ? "Token: generato automaticamente al salvataggio/avvio" : "Token: auto-generated on save/start"),
-		"disable_start": (running or $not(isLoopback) or $not(scriptFound)) ? "disabled" : "",
-		"disable_restart": ($not(isLoopback) or $not(scriptFound)) ? "disabled" : "",
-		"disable_stop": managed ? "" : "disabled"
-	}
-)]]></query>
+							<query connector="wbol" parameters="/assistant/admin"><![CDATA[{
+	"is_unauthorized": ($not(running) and status = "unauthorized") ? " " : "",
+	"is_stopped": ($not(running) and status != "unauthorized") ? " " : "",
+	"scope_managed": (running and managed) ? $string(pid) : "",
+	"scope_external": (running and $not(managed) and isLoopback) ? " " : "",
+	"scope_remote": (running and $not(managed) and $not(isLoopback)) ? " " : "",
+	"endpoint": endpoint ? endpoint : "",
+	"live_provider_model": (running and liveProvider and liveModel) ? (liveProvider & ": " & liveModel) : "",
+	"live_provider_default": (running and liveProvider and $not(liveModel)) ? liveProvider : "",
+	"script_missing": ($not(running) and isLoopback and $not(scriptFound)) ? " " : "",
+	"can_autostart": ($not(running) and ($not(isLoopback) or scriptFound) and canAutostart) ? " " : "",
+	"knowledge_loaded": (running and knowledge.cardCount > 0) ? (knowledge.version & " (" & $string(knowledge.cardCount)) : "",
+	"knowledge_none": (running and $not(knowledge.cardCount > 0)) ? " " : "",
+	"has_api_key": config.hasApiKey ? " " : "",
+	"no_api_key": config.hasApiKey ? "" : " ",
+	"has_token": config.hasToken ? " " : "",
+	"no_token": config.hasToken ? "" : " ",
+	"allow_ai": config.ALLOW_AI,
+	"provider": config.STW_ASSISTANT_PROVIDER,
+	"model": config.STW_ASSISTANT_MODEL,
+	"cloud_ok": config.STW_ASSISTANT_CLOUD_OK,
+	"max_cloud_privacy": config.STW_ASSISTANT_MAX_CLOUD_PRIVACY,
+	"autostart": config.STW_ASSISTANT_AUTOSTART,
+	"port": config.STW_ASSISTANT_PORT,
+	"url": config.STW_ASSISTANT_URL,
+	"ollama_host": config.OLLAMA_HOST,
+	"disable_start": (running or $not(isLoopback) or $not(scriptFound)) ? "disabled" : "",
+	"disable_restart": ($not(isLoopback) or $not(scriptFound)) ? "disabled" : "",
+	"disable_stop": managed ? "" : "disabled"
+}]]></query>
 							<metadata><text xml:lang="en">{
 	"purpose": "Root control panel for configuring, starting, stopping, and testing the Studio AI Assistant service.",
 	"domain": "administration",
 	"modified": "2026-12-12T06:40:00.000Z"
 }</text></metadata>
-							<layout><text xml:lang="en"><![CDATA[\nv(';;@@status')\a('data-stw-ai-status')v(';;@@meta')\a('data-stw-ai-meta')
+							<layout><text xml:lang="en"><![CDATA[\nv(';;"{<i class='fa-light fa-circle-check' aria-hidden='true'></i> Running (managed, PID @@scope_managed)}{<i class='fa-light fa-circle-check' aria-hidden='true'></i> Running (external)@@scope_external}{<i class='fa-light fa-circle-check' aria-hidden='true'></i> Running (remote)@@scope_remote}{<i class='fa-light fa-triangle-exclamation' aria-hidden='true'></i> Token mismatch@@is_unauthorized}{<i class='fa-light fa-circle-stop' aria-hidden='true'></i> Stopped@@is_stopped}"')\a('data-stw-ai-status')v(';;"{· @@endpoint}{ · @@live_provider_model}{ · @@live_provider_default: default}{ · local assistant/server.js not found@@script_missing}{ · auto-starts on first prompt@@can_autostart}{ · Knowledge: @@knowledge_loaded verified cards)}{ · Knowledge: none loaded@@knowledge_none}"')\a('data-stw-ai-meta')
 b('.;stwsubmit;wbol;/assistant/admin?action=start')\a('@@disable_start')t('Start')
 b('.;stwsubmit;wbol;/assistant/admin?action=restart')\a('@@disable_restart')t('Restart')
 b('.;stwsubmit;wbol;/assistant/admin?action=stop')\a('@@disable_stop')t('Stop')
@@ -536,7 +520,7 @@ b('.;stwsubmit;wbol;/assistant/admin?action=test')t('Test')
 \nL('ALLOW_AI')D('ALLOW_AI;@@allow_ai;1;false;true')
 L('Provider')D('STW_ASSISTANT_PROVIDER;@@provider;1;gemini;ollama')
 L('Model')e('text;STW_ASSISTANT_MODEL;@@model;1;gemini-4-hydrogen;gemini-4-argon;gemini-4-neon;gemini-4-carbon;qwen2.5-coder:7b;qwen2.5-coder:1.5b')\a('placeholder="e.g. gemini-4-hydrogen"')
-\nL('Gemini API Key')w('GEMINI_API_KEY')\a('autocomplete="new-password" placeholder="@@apikey_placeholder"')
+\nL('Gemini API Key')w('GEMINI_API_KEY')\a('autocomplete="new-password" placeholder="{Configured@@has_api_key(leave blank to keep)}{Paste Gemini API key@@no_api_key}"')
 L('Cloud AI Allowed')D('STW_ASSISTANT_CLOUD_OK;@@cloud_ok;1;true;false')
 L('Max Cloud Privacy (0-5)')e('text;STW_ASSISTANT_MAX_CLOUD_PRIVACY;@@max_cloud_privacy')\a('placeholder="0-5 (blank = no cap)"')
 \nL('Auto-start on Prompt')D('STW_ASSISTANT_AUTOSTART;@@autostart;1;true;false')
@@ -544,9 +528,9 @@ L('Local Port')e('number;STW_ASSISTANT_PORT;@@port')\a('min="1" max="65535"')
 L('Assistant URL (optional)')e('url;STW_ASSISTANT_URL;@@url')\a('placeholder="Blank = local 127.0.0.1:port"')
 L('Ollama Host (optional)')e('text;OLLAMA_HOST;@@ollama_host')\a('placeholder="Blank = 127.0.0.1:11434"')
 \nc('clearApiKey;;2;true;Clear stored Gemini API key')
-v(';;@@token_status')\a('')
+v(';;"{Token: configured@@has_token}{Token: auto-generated on save/start@@no_token}"')\a('')
 b('.;stwsubmit;wbol;/assistant/admin?action=regenerate-token')t('Regenerate Token')
-b('.;stwupdate;wbol;/assistant/admin')t('Save AI Settings')]]></text><text xml:lang="it"><![CDATA[\nv(';;@@status')\a('data-stw-ai-status')v(';;@@meta')\a('data-stw-ai-meta')
+b('.;stwupdate;wbol;/assistant/admin')t('Save AI Settings')]]></text><text xml:lang="it"><![CDATA[\nv(';;"{<i class='fa-light fa-circle-check' aria-hidden='true'></i> In esecuzione (gestito, PID @@scope_managed)}{<i class='fa-light fa-circle-check' aria-hidden='true'></i> In esecuzione (esterno)@@scope_external}{<i class='fa-light fa-circle-check' aria-hidden='true'></i> In esecuzione (remoto)@@scope_remote}{<i class='fa-light fa-triangle-exclamation' aria-hidden='true'></i> Token non corrispondente@@is_unauthorized}{<i class='fa-light fa-circle-stop' aria-hidden='true'></i> Fermo@@is_stopped}"')\a('data-stw-ai-status')v(';;"{· @@endpoint}{ · @@live_provider_model}{ · @@live_provider_default: predefinito}{ · assistant/server.js locale non trovato@@script_missing}{ · avvio automatico al primo prompt@@can_autostart}{ · Conoscenza: @@knowledge_loaded schede verificate)}{ · Conoscenza: nessuna caricata@@knowledge_none}"')\a('data-stw-ai-meta')
 b('.;stwsubmit;wbol;/assistant/admin?action=start')\a('@@disable_start')t('Avvia')
 b('.;stwsubmit;wbol;/assistant/admin?action=restart')\a('@@disable_restart')t('Riavvia')
 b('.;stwsubmit;wbol;/assistant/admin?action=stop')\a('@@disable_stop')t('Ferma')
@@ -554,7 +538,7 @@ b('.;stwsubmit;wbol;/assistant/admin?action=test')t('Test')
 \nL('ALLOW_AI')D('ALLOW_AI;@@allow_ai;1;false;true')
 L('Provider')D('STW_ASSISTANT_PROVIDER;@@provider;1;gemini;ollama')
 L('Modello')e('text;STW_ASSISTANT_MODEL;@@model;1;gemini-4-hydrogen;gemini-4-argon;gemini-4-neon;gemini-4-carbon;qwen2.5-coder:7b;qwen2.5-coder:1.5b')\a('placeholder="es. gemini-4-hydrogen"')
-\nL('Chiave API Gemini')w('GEMINI_API_KEY')\a('autocomplete="new-password" placeholder="@@apikey_placeholder"')
+\nL('Chiave API Gemini')w('GEMINI_API_KEY')\a('autocomplete="new-password" placeholder="{Configurata@@has_api_key(lascia vuoto per mantenere)}{Incolla chiave API Gemini@@no_api_key}"')
 L('Consenti AI cloud')D('STW_ASSISTANT_CLOUD_OK;@@cloud_ok;1;true;false')
 L('Privacy cloud max (0-5)')e('text;STW_ASSISTANT_MAX_CLOUD_PRIVACY;@@max_cloud_privacy')\a('placeholder="0-5 (vuoto = nessun limite)"')
 \nL('Avvio automatico al prompt')D('STW_ASSISTANT_AUTOSTART;@@autostart;1;true;false')
@@ -562,55 +546,51 @@ L('Porta locale')e('number;STW_ASSISTANT_PORT;@@port')\a('min="1" max="65535"')
 L('URL Assistente (opzionale)')e('url;STW_ASSISTANT_URL;@@url')\a('placeholder="Vuoto = locale 127.0.0.1:port"')
 L('Host Ollama (opzionale)')e('text;OLLAMA_HOST;@@ollama_host')\a('placeholder="Vuoto = 127.0.0.1:11434"')
 \nc('clearApiKey;;2;true;Cancella chiave API Gemini memorizzata')
-v(';;@@token_status')\a('')
+v(';;"{Token: configurato@@has_token}{Token: generato automaticamente al salvataggio/avvio@@no_token}"')\a('')
 b('.;stwsubmit;wbol;/assistant/admin?action=regenerate-token')t('Rigenera Token')
 b('.;stwupdate;wbol;/assistant/admin')t('Salva Impostazioni AI')]]></text></layout>
 						</content><content uuid="c8AuthCfg2M9kP4vR7nX1qT" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
 							<name><text xml:lang="en" slug="authentication">Authentication</text><text xml:lang="it" slug="authentication">Autenticazione</text></name>
-							<query connector="wbol" parameters="/authentication"><![CDATA[(
-	$it := $stwplaceholder("\@\@stwlanguage") = "it";
-	$statusText := configured
-		? "<i class='fa-light fa-shield-check' aria-hidden='true'></i> " & ($it ? ("SSO aziendale configurato (" & (config.AUTH_LOCAL = "false" ? "Solo SSO" : "SSO + Locale") & ")") : ("Enterprise SSO configured (" & (config.AUTH_LOCAL = "false" ? "SSO only" : "SSO + Local") & ")"))
-		: "<i class='fa-light fa-key' aria-hidden='true'></i> " & ($it ? "Solo autenticazione con password locale" : "Local password authentication only");
-	$meta := config.OIDC_ISSUER
-		? "· " & config.OIDC_ISSUER & " · claim: " & (config.OIDC_SUBJECT_CLAIM ?: "sub")
-		: ($it ? "· Configura OIDC_ISSUER e OIDC_CLIENT_ID per abilitare SSO" : "· Configure OIDC_ISSUER and OIDC_CLIENT_ID to enable SSO");
-	{
-		"status": $statusText,
-		"meta": $meta,
-		"auth_local": config.AUTH_LOCAL,
-		"oidc_issuer": config.OIDC_ISSUER,
-		"oidc_client_id": config.OIDC_CLIENT_ID,
-		"oidc_redirect_uri": config.OIDC_REDIRECT_URI,
-		"oidc_label": config.OIDC_LABEL,
-		"oidc_scopes": config.OIDC_SCOPES,
-		"oidc_subject_claim": config.OIDC_SUBJECT_CLAIM,
-		"oidc_link_by_email": config.OIDC_LINK_BY_EMAIL,
-		"secret_placeholder": config.hasClientSecret ? ($it ? "Configurato (lascia vuoto per mantenere)" : "Configured (leave blank to keep)") : ($it ? "Client secret opzionale" : "Optional client secret")
-	}
-)]]></query>
+							<query connector="wbol" parameters="/authentication"><![CDATA[{
+	"sso_only": (configured and config.AUTH_LOCAL = "false") ? " " : "",
+	"sso_and_local": (configured and config.AUTH_LOCAL != "false") ? " " : "",
+	"local_only": configured ? "" : " ",
+	"has_issuer": config.OIDC_ISSUER ? config.OIDC_ISSUER : "",
+	"issuer_claim": config.OIDC_ISSUER ? (config.OIDC_SUBJECT_CLAIM ?: "sub") : "",
+	"no_issuer": config.OIDC_ISSUER ? "" : " ",
+	"has_client_secret": config.hasClientSecret ? " " : "",
+	"no_client_secret": config.hasClientSecret ? "" : " ",
+	"auth_local": config.AUTH_LOCAL,
+	"oidc_issuer": config.OIDC_ISSUER,
+	"oidc_client_id": config.OIDC_CLIENT_ID,
+	"oidc_redirect_uri": config.OIDC_REDIRECT_URI,
+	"oidc_label": config.OIDC_LABEL,
+	"oidc_scopes": config.OIDC_SCOPES,
+	"oidc_subject_claim": config.OIDC_SUBJECT_CLAIM,
+	"oidc_link_by_email": config.OIDC_LINK_BY_EMAIL
+}]]></query>
 							<metadata><text xml:lang="en">{
 	"purpose": "Root control panel for configuring local authentication and Enterprise OIDC / CIE-SPID broker SSO.",
 	"domain": "administration"
 }</text></metadata>
-							<layout><text xml:lang="en"><![CDATA[\nv(';;@@status')\a('')v(';;@@meta')\a('')
+							<layout><text xml:lang="en"><![CDATA[\nv(';;"{<i class='fa-light fa-shield-check' aria-hidden='true'></i> Enterprise SSO configured (SSO only)@@sso_only}{<i class='fa-light fa-shield-check' aria-hidden='true'></i> Enterprise SSO configured (SSO + Local)@@sso_and_local}{<i class='fa-light fa-key' aria-hidden='true'></i> Local password authentication only@@local_only}"')\a('')v(';;"{· @@has_issuer · claim: @@issuer_claim}{· Configure OIDC_ISSUER and OIDC_CLIENT_ID to enable SSO@@no_issuer}"')\a('')
 b('.;stwsubmit;wbol;/authentication?action=test')t('Test Discovery')
 \nL('Local Password Login (AUTH_LOCAL)')D('AUTH_LOCAL;@@auth_local;1;true;false')
 L('OIDC Issuer URL')e('url;OIDC_ISSUER;@@oidc_issuer')\a('placeholder="https://idp.example.com/..."')
 L('OIDC Client ID')e('text;OIDC_CLIENT_ID;@@oidc_client_id')\a('placeholder="spintheweb-portal"')
-\nL('OIDC Client Secret')w('OIDC_CLIENT_SECRET')\a('autocomplete="new-password" placeholder="@@secret_placeholder"')
+\nL('OIDC Client Secret')w('OIDC_CLIENT_SECRET')\a('autocomplete="new-password" placeholder="{Configured@@has_client_secret(leave blank to keep)}{Optional client secret@@no_client_secret}"')
 L('Redirect URI (optional)')e('url;OIDC_REDIRECT_URI;@@oidc_redirect_uri')\a('placeholder="Blank = auto /stw/auth/oidc/callback"')
 L('SSO Button Label')e('text;OIDC_LABEL;@@oidc_label;1;Sign in with SSO;Entra con CIE / SPID;Sign in with Microsoft')\a('placeholder="Sign in with SSO"')
 \nL('Scopes')e('text;OIDC_SCOPES;@@oidc_scopes')\a('placeholder="openid profile email"')
 L('Subject Claim')e('text;OIDC_SUBJECT_CLAIM;@@oidc_subject_claim;1;sub;fiscal_number;https://attributes.eid.gov.it/fiscal_number')\a('placeholder="sub"')
 L('Link by Verified Email')D('OIDC_LINK_BY_EMAIL;@@oidc_link_by_email;1;true;false')
 \nc('clearClientSecret;;2;true;Clear stored client secret')
-b('.;stwupdate;wbol;/authentication')t('Save Authentication Settings')]]></text><text xml:lang="it"><![CDATA[\nv(';;@@status')\a('')v(';;@@meta')\a('')
+b('.;stwupdate;wbol;/authentication')t('Save Authentication Settings')]]></text><text xml:lang="it"><![CDATA[\nv(';;"{<i class='fa-light fa-shield-check' aria-hidden='true'></i> SSO aziendale configurato (Solo SSO)@@sso_only}{<i class='fa-light fa-shield-check' aria-hidden='true'></i> SSO aziendale configurato (SSO + Locale)@@sso_and_local}{<i class='fa-light fa-key' aria-hidden='true'></i> Solo autenticazione con password locale@@local_only}"')\a('')v(';;"{· @@has_issuer · claim: @@issuer_claim}{· Configura OIDC_ISSUER e OIDC_CLIENT_ID per abilitare SSO@@no_issuer}"')\a('')
 b('.;stwsubmit;wbol;/authentication?action=test')t('Testa rilevamento')
 \nL('Accesso con password locale (AUTH_LOCAL)')D('AUTH_LOCAL;@@auth_local;1;true;false')
 L('URL Issuer OIDC')e('url;OIDC_ISSUER;@@oidc_issuer')\a('placeholder="https://idp.example.com/..."')
 L('ID Client OIDC')e('text;OIDC_CLIENT_ID;@@oidc_client_id')\a('placeholder="spintheweb-portal"')
-\nL('Client Secret OIDC')w('OIDC_CLIENT_SECRET')\a('autocomplete="new-password" placeholder="@@secret_placeholder"')
+\nL('Client Secret OIDC')w('OIDC_CLIENT_SECRET')\a('autocomplete="new-password" placeholder="{Configurato@@has_client_secret(lascia vuoto per mantenere)}{Client secret opzionale@@no_client_secret}"')
 L('URI di reindirizzamento (opzionale)')e('url;OIDC_REDIRECT_URI;@@oidc_redirect_uri')\a('placeholder="Vuoto = automatico /stw/auth/oidc/callback"')
 L('Etichetta pulsante SSO')e('text;OIDC_LABEL;@@oidc_label;1;Accedi con SSO;Entra con CIE / SPID;Accedi con Microsoft')\a('placeholder="Accedi con SSO"')
 \nL('Scope')e('text;OIDC_SCOPES;@@oidc_scopes')\a('placeholder="openid profile email"')
@@ -803,7 +783,6 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 							</name>
 							<query connector="wbol" parameters="/a2fh5wQ6whAJHSwLEXLuMoI/requirements?slot=stw_tickets&amp;connector=@connector"><![CDATA[(
 	allReady = true ? [] : (
-		$it := $stwplaceholder("\@\@stwlanguage") = "it";
 		$info := slots[slot = "stw_tickets"][0];
 		$hasSql := $count(availableConnectors) > 0;
 		$chosen := $info.target ? $info.target : (availableConnectors[0].id ?: "");
@@ -812,48 +791,46 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 		$esc := function($v) {
 			$replace($replace($replace($replace($string($v), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;")
 		};
-		$msg := canConfigure = false
-			? ($it ? "<p>L'archivio dei Ticket non è ancora configurato. Chiedi a un amministratore del portale o a un lead developer di collegare un connettore database relazionale.</p>" : "<p>Tickets storage is not configured yet. Ask a portal administrator or lead developer to bind a relational database connector.</p>")
-			: ($hasSql = false
-				? ($it ? "<p>Nessun connettore PostgreSQL configurato. Creane uno in <strong>STW Studio → Connettori</strong>, poi ricarica questa pagina per collegarlo e creare la tabella <code>stw_tickets</code>.</p>" : "<p>No PostgreSQL connectors are configured yet. Create one in <strong>STW Studio → Connectors</strong>, then reload this page to bind it and create the <code>stw_tickets</code> table.</p>")
-				: ($info.connectionError
-					? "<p class=\"stwSpecial\">" & ($it ? "Errore di connessione: " : "Connection error: ") & $esc($info.connectionError) & "</p>"
-					: ($count($info.missingTables) > 0
-						? ($it ? ("<p>Tabelle mancanti su <code>" & $esc($chosen) & "</code>: <strong>" & $esc($missing) & "</strong>. Clicca qui sotto per eseguire il DDL " & $esc($info.dialect ?: "SQL") & " e collegare questo connettore.</p>") : ("<p>Missing tables on <code>" & $esc($chosen) & "</code>: <strong>" & $esc($missing) & "</strong>. Click below to execute the " & $esc($info.dialect ?: "SQL") & " DDL and bind this connector.</p>"))
-						: ($it ? ("<p>La tabella <strong>" & $esc($existing) & "</strong> esiste già su <code>" & $esc($chosen) & "</code>. Clicca qui sotto per collegare questo connettore.</p>") : ("<p>Table <strong>" & $esc($existing) & "</strong> already exists on <code>" & $esc($chosen) & "</code>. Click below to bind this connector.</p>")))));
-		$ddl := ($info.ddl and canConfigure and $hasSql)
-			? "<details><summary>" & ($it ? "Anteprima DDL " : "Preview ") & $esc($info.dialect ?: "SQL") & ($it ? "" : " DDL") & "</summary><pre>" & $esc($info.ddl) & "</pre></details>"
-			: "";
+		$hasMissing := canConfigure and $hasSql and $not($info.connectionError) and $count($info.missingTables) > 0;
+		$hasExisting := canConfigure and $hasSql and $not($info.connectionError) and $count($info.missingTables) = 0;
+		$showDdl := canConfigure and $hasSql and $boolean($info.ddl);
 		[{
-			"intro": (canConfigure and $hasSql) ? ($it ? "Seleziona quale connettore database SQL deve archiviare i dati dei Ticket (stw_tickets):" : "Select which SQL database connector should store Tickets data (stw_tickets):") : "",
+			"show_intro": (canConfigure and $hasSql) ? " " : "",
 			"target": $chosen,
-			"status": $msg,
-			"ddl": $ddl,
 			"executeddl": $count($info.missingTables) > 0 ? "true" : "false",
-			"btnlabel": $count($info.missingTables) > 0 ? ($it ? "Crea tabella e collega connettore" : "Create Table & Bind Connector") : ($it ? "Collega connettore" : "Bind Connector"),
-			"controlsclass": (canConfigure and $hasSql) ? "" : "stwHide"
+			"controlsclass": (canConfigure and $hasSql) ? "" : "stwHide",
+			"no_configure": canConfigure = false ? " " : "",
+			"no_sql": (canConfigure and $hasSql = false) ? " " : "",
+			"conn_error": (canConfigure and $hasSql and $info.connectionError) ? $esc($info.connectionError) : "",
+			"missing_chosen": $hasMissing ? $esc($chosen) : "",
+			"missing_tables": $hasMissing ? $esc($missing) : "",
+			"missing_dialect": $hasMissing ? $esc($info.dialect ?: "SQL") : "",
+			"existing_chosen": $hasExisting ? $esc($chosen) : "",
+			"existing_tables": $hasExisting ? $esc($existing) : "",
+			"ddl_dialect": $showDdl ? $esc($info.dialect ?: "SQL") : "",
+			"ddl_code": $showDdl ? $esc($info.ddl) : ""
 		}]
 	)
 )]]></query>
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('caption='<i class="fa-light fa-fw fa-database"></i> Tickets Storage Setup'')
-v(';;@@intro')\a('')
+v(';;"{Select which SQL database connector should store Tickets data (stw_tickets):@@show_intro}"')\a('')
 h('slot;stw_tickets')h('executeDdl;@@executeddl')
 \n
 L('Connector')\a('class="@@controlsclass"')D('connector;@@target;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/requirements?format=options')\a('onchange="const b=this.form.querySelector(`[value=stwfilter]`);if(b)this.form.requestSubmit(b)"')
 b(';stwfilter')\a('class="stwHide"')t('Preview')
 b('.;stwsubmit;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/bind-connector')\a('class="@@controlsclass"')t('Bind Connector')
-\nv(';;@@status')\a('')
-\nv(';;@@ddl')\a('')]]></text>
+\nv(';;"{<p>Tickets storage is not configured yet. Ask a portal administrator or lead developer to bind a relational database connector.</p>@@no_configure}{<p>No PostgreSQL connectors are configured yet. Create one in <strong>STW Studio → Connectors</strong>, then reload this page to bind it and create the <code>stw_tickets</code> table.</p>@@no_sql}{<p class='stwSpecial'>Connection error: @@conn_error</p>}{<p>Missing tables on <code>@@missing_chosen</code>: <strong>@@missing_tables</strong>. Click below to execute the @@missing_dialect DDL and bind this connector.</p>}{<p>Table <strong>@@existing_tables</strong> already exists on <code>@@existing_chosen</code>. Click below to bind this connector.</p>}"')\a('')
+\nv(';;"{<details><summary>Preview @@ddl_dialect DDL</summary><pre>@@ddl_code</pre></details>}"')\a('')]]></text>
 								<text xml:lang="it"><![CDATA[\s('caption='<i class="fa-light fa-fw fa-database"></i> Configurazione archivio Ticket'')
-v(';;@@intro')\a('')
+v(';;"{Seleziona quale connettore database SQL deve archiviare i dati dei Ticket (stw_tickets):@@show_intro}"')\a('')
 h('slot;stw_tickets')h('executeDdl;@@executeddl')
 \n
 L('Connettore')\a('class="@@controlsclass"')D('connector;@@target;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/requirements?format=options')\a('onchange="const b=this.form.querySelector(`[value=stwfilter]`);if(b)this.form.requestSubmit(b)"')
 b(';stwfilter')\a('class="stwHide"')t('Anteprima')
 b('.;stwsubmit;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/bind-connector')\a('class="@@controlsclass"')t('Collega connettore')
-\nv(';;@@status')\a('')
-\nv(';;@@ddl')\a('')]]></text>
+\nv(';;"{<p>L'archivio dei Ticket non è ancora configurato. Chiedi a un amministratore del portale o a un lead developer di collegare un connettore database relazionale.</p>@@no_configure}{<p>Nessun connettore PostgreSQL configurato. Creane uno in <strong>STW Studio → Connettori</strong>, poi ricarica questa pagina per collegarlo e creare la tabella <code>stw_tickets</code>.</p>@@no_sql}{<p class='stwSpecial'>Errore di connessione: @@conn_error</p>}{<p>Tabelle mancanti su <code>@@missing_chosen</code>: <strong>@@missing_tables</strong>. Clicca qui sotto per eseguire il DDL @@missing_dialect e collegare questo connettore.</p>}{<p>La tabella <strong>@@existing_tables</strong> esiste già su <code>@@existing_chosen</code>. Clicca qui sotto per collegare questo connettore.</p>}"')\a('')
+\nv(';;"{<details><summary>Anteprima DDL @@ddl_dialect</summary><pre>@@ddl_code</pre></details>}"')\a('')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{

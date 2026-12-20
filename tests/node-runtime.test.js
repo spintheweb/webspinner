@@ -11862,32 +11862,125 @@ test("metadata validates CIA governance indices and policies, rolls them up in s
 		const scriptEnd = studioXml.indexOf("function _stwStudioVisibilityRolesInit()");
 		assert.ok(scriptStart > 0 && scriptEnd > scriptStart);
 		const manifestScript = studioXml.slice(scriptStart, scriptEnd);
-		const makeEl = (tag) => {
+		const makeEl = (tag, attrs = {}) => {
 			const el = {
 				tagName: tag.toUpperCase(),
-				className: "",
-				textContent: "",
+				className: attrs.className || "",
+				textContent: attrs.textContent || "",
 				value: "",
 				type: "",
 				placeholder: "",
 				disabled: false,
 				selected: false,
-				dataset: {},
-				attributes: new Map(),
+				parentNode: null,
+				dataset: { ...(attrs.dataset || {}) },
+				attributes: new Map(Object.entries(attrs.attributes || {})),
 				children: [],
 				listeners: new Map(),
-				append(...nodes) { this.children.push(...nodes); },
+				append(...nodes) {
+					for (const n of nodes) {
+						n.parentNode = this;
+						this.children.push(n);
+					}
+				},
+				replaceChildren(...nodes) {
+					this.children = [];
+					this.append(...nodes);
+				},
+				before(...nodes) {
+					if (!this.parentNode) return;
+					const idx = this.parentNode.children.indexOf(this);
+					if (idx < 0) return;
+					for (const n of nodes) n.parentNode = this.parentNode;
+					this.parentNode.children.splice(idx, 0, ...nodes);
+				},
+				remove() {
+					if (!this.parentNode) return;
+					const idx = this.parentNode.children.indexOf(this);
+					if (idx >= 0) this.parentNode.children.splice(idx, 1);
+					this.parentNode = null;
+				},
+				cloneNode(deep) {
+					const copy = makeEl(this.tagName, {
+						className: this.className,
+						textContent: this.textContent,
+						dataset: this.dataset,
+						attributes: Object.fromEntries(this.attributes)
+					});
+					if (deep) {
+						for (const ch of this.children) copy.append(ch.cloneNode(true));
+					}
+					return copy;
+				},
+				matches(sel) {
+					if (sel === 'input[name="metadata"]') return this === hiddenInput;
+					let m = /^\[data-stw-manifest-field="([^"]+)"\]$/.exec(sel);
+					if (m) return this.dataset.stwManifestField === m[1];
+					m = /^\[data-stw-policy-field="([^"]+)"\]$/.exec(sel);
+					if (m) return this.dataset.stwPolicyField === m[1];
+					if (sel === "[data-stw-manifest-policies]") return this.attributes.has("data-stw-manifest-policies");
+					if (sel === "[data-stw-manifest-tags]") return this.attributes.has("data-stw-manifest-tags");
+					if (sel === "[data-stw-manifest-add-policy]") return this.attributes.has("data-stw-manifest-add-policy");
+					if (sel === "[data-stw-manifest-add-tag]") return this.attributes.has("data-stw-manifest-add-tag");
+					if (sel === "[data-stw-tag-input]") return this.attributes.has("data-stw-tag-input");
+					if (sel === "[data-stw-manifest-remove]") return this.attributes.has("data-stw-manifest-remove");
+					return false;
+				},
 				addEventListener(ev, fn) { this.listeners.set(ev, fn); },
 				removeAttribute(k) { this.attributes.delete(k); },
 				querySelector(sel) {
 					if (sel === 'input[name="metadata"]') return hiddenInput;
 					const m = /^\[data-stw-manifest-field="([^"]+)"\]$/.exec(sel);
-					return m ? scalarEls[m[1]] ?? null : null;
+					if (m && this === formEl) return scalarEls[m[1]] ?? null;
+					for (const ch of this.children) {
+						if (ch.matches(sel)) return ch;
+						const hit = ch.querySelector(sel);
+						if (hit) return hit;
+					}
+					return null;
 				},
-				closest(sel) { return sel === "form" ? formEl : null; },
-				set innerHTML(v) { if (v === "") this.children = []; }
+				closest(sel) { return sel === "form" ? formEl : null; }
 			};
 			return el;
+		};
+		const makeTpl = (root) => ({ content: { firstElementChild: root } });
+		const buildManifestGridTpl = () => {
+			const grid = makeEl("div", { className: "stwManifestGrid" });
+			const polRow = makeEl("div", { className: "stwManifestRow" });
+			const polBox = makeEl("div", { className: "stwManifestArray", attributes: { "data-stw-manifest-policies": "" } });
+			polBox.append(makeEl("button", { className: "stwManifestBtn", textContent: "+ Add policy", attributes: { "data-stw-manifest-add-policy": "" } }));
+			polRow.append(makeEl("span", { className: "stwManifestKey", textContent: "policies" }), polBox);
+			const tagRow = makeEl("div", { className: "stwManifestRow" });
+			const tagBox = makeEl("div", { className: "stwManifestArray", attributes: { "data-stw-manifest-tags": "" } });
+			tagBox.append(makeEl("button", { className: "stwManifestBtn", textContent: "+ Add tag", attributes: { "data-stw-manifest-add-tag": "" } }));
+			tagRow.append(makeEl("span", { className: "stwManifestKey", textContent: "tags" }), tagBox);
+			grid.append(polRow, tagRow);
+			return makeTpl(grid);
+		};
+		const buildPolicyItemTpl = () => {
+			const item = makeEl("div", { className: "stwManifestPolicyItem" });
+			item.append(
+				makeEl("input", { dataset: { stwPolicyField: "id" } }),
+				makeEl("select", { dataset: { stwPolicyField: "category" } }),
+				makeEl("input", { dataset: { stwPolicyField: "summary" } }),
+				makeEl("input", { dataset: { stwPolicyField: "uri" } }),
+				makeEl("button", { className: "stwManifestBtn", textContent: "Remove", attributes: { "data-stw-manifest-remove": "" } })
+			);
+			return makeTpl(item);
+		};
+		const buildTagItemTpl = () => {
+			const item = makeEl("div", { className: "stwManifestArrayItem" });
+			item.append(
+				makeEl("input", { attributes: { "data-stw-tag-input": "" } }),
+				makeEl("button", { className: "stwManifestBtn", textContent: "Remove", attributes: { "data-stw-manifest-remove": "" } })
+			);
+			return makeTpl(item);
+		};
+		const templates = {
+			stwTplManifestGrid: buildManifestGridTpl(),
+			stwTplManifestPolicyItem: buildPolicyItemTpl(),
+			stwTplManifestTagItem: buildTagItemTpl(),
+			stwTplManifestProvenance: makeTpl(makeEl("div", { className: "stwManifestProvenance" }))
 		};
 		const hiddenInput = makeEl("input");
 		const formEl = makeEl("form");
@@ -11904,7 +11997,7 @@ test("metadata validates CIA governance indices and policies, rolls them up in s
 		const ctx = {
 			document: {
 				querySelectorAll: (sel) => sel === "[data-stw-metadata-manifest]" ? [hostEl] : [],
-				createElement: makeEl
+				getElementById: (id) => templates[id] || null
 			}
 		};
 		runInNewContext(manifestScript + "\n_stwStudioMetadataInit();", ctx);
@@ -13557,14 +13650,27 @@ test("Studio AI Assistant activity toggle renders for developers without Explore
 			return null;
 		};
 		const rightPanel = makeEl("aside");
+		const toggleTemplate = {
+			content: {
+				firstElementChild: {
+					cloneNode() {
+						const item = makeEl("dt");
+						item.className = "stwStudioAssistantToggle";
+						const btn = makeEl("button");
+						item.append(btn);
+						item.querySelector = (sel) => sel === "button" ? btn : null;
+						return item;
+					}
+				}
+			}
+		};
 		const ctx = {
 			localStorage: {
 				getItem: (k) => storage.has(k) ? storage.get(k) : null,
 				setItem: (k, v) => storage.set(k, String(v))
 			},
 			document: {
-				createElement: makeEl,
-				getElementById: (id) => id === "c0noSBwtDMLHBsBzHQTRC5W" ? activities : id === "rightPanel" ? rightPanel : null
+				getElementById: (id) => id === "c0noSBwtDMLHBsBzHQTRC5W" ? activities : id === "rightPanel" ? rightPanel : id === "stwTplAssistantToggle" ? toggleTemplate : null
 			}
 		};
 		runInNewContext(snippet, ctx);
@@ -14396,11 +14502,13 @@ test("STW Studio Layout and Query modal dialogs disable drag-resize and expose e
 	assert.doesNotMatch(fullscreenCss, /resize\s*:\s*both/i);
 	assert.doesNotMatch(qbCss, /resize\s*:\s*both/i);
 
-	assert.match(studioWbol, /expandIcon\.className\s*=\s*"fa-light fa-expand stwDialogExpand"/);
-	assert.match(studioWbol, /expandIcon\.setAttribute\("onclick",\s*"stwToggleDialogExpand\(event\)"\)/);
-	assert.match(studioWbol, /closeIcon\.className\s*=\s*"fa-light fa-xmark"/);
-	assert.match(studioWbol, /closeIcon\.setAttribute\("onclick",\s*"this\.closest\('dialog'\)\.close\(\)"\)/);
-	assert.match(studioWbol, /heading\.append\(icon,\s*" ",\s*headingText,\s*" ",\s*expandIcon,\s*" ",\s*closeIcon\)/);
+	const aceTpl = studioWbol.match(/<template id="stwTplAceFullscreen">[\s\S]*?<\/template>/)?.[0] || "";
+	assert.ok(aceTpl, "Expected declarative stwTplAceFullscreen template");
+	assert.match(aceTpl, /class="fa-light fa-expand stwDialogExpand"/);
+	assert.match(aceTpl, /onclick="stwToggleDialogExpand\(event\)"/);
+	assert.match(aceTpl, /class="fa-light fa-xmark"/);
+	assert.match(aceTpl, /onclick="this\.closest\('dialog'\)\.close\(\)"/);
+	assert.match(aceTpl, /data-stw-ace-heading/);
 
 	assert.match(studioWbol, /uuid="c1HtWsQlMPhwi4Z9GjxVJLl"[^>]*section="modal"/);
 	assert.match(studioWbol, /\\s\('caption="Query"'\)/);
@@ -15883,6 +15991,16 @@ test("Studio tree uses single stacked section+visibility badge for Content, eye 
 				visibility: 0,
 				children: [
 					{
+						uuid: "pShortcut0000000000001",
+						type: "Page",
+						ref: "pPage000000000000000001",
+						icon: "file-lines",
+						name: { en: "Shortcut Page", it: "Pagina collegamento" },
+						pathname: "/area/shortcut",
+						visibility: 1,
+						children: []
+					},
+					{
 						uuid: "pPage000000000000000001",
 						type: "Page",
 						icon: "file-lines",
@@ -15906,28 +16024,50 @@ test("Studio tree uses single stacked section+visibility badge for Content, eye 
 	const expr = jsonata(treeDef.query);
 	expr.registerFunction("stwplaceholder", () => "en");
 	const treeResult = await expr.evaluate(sampleRoot);
-	// Portal, Area, Page retain eye / eye-slash icons.
-	assert.match(treeResult.icon, /data-stw-visibility class='fa-light fa-fw fa-eye'/);
-	const areaNode = treeResult.children[0];
-	assert.match(areaNode.icon, /data-stw-visibility class='fa-light fa-fw fa-eye-slash'/);
-	const pageNode = areaNode.children[0];
-	assert.match(pageNode.icon, /data-stw-visibility class='fa-thin fa-fw fa-eye-slash'/);
-	// Every Content node has exactly one [data-stw-visibility] stacked section badge (no separate section badge).
-	const byUuid = new Map(pageNode.children.map((node) => [node.uuid, node]));
+	// Query output is data-only (no HTML markup).
+	assert.doesNotMatch(JSON.stringify(treeResult), /<[a-z]/i);
+	const treeContent = new STWTree(treeDef);
+	const makeTreeSession = (lang) => ({
+		portal: STWPortal.instance,
+		roles: ["developer"],
+		placeholders: new Map([["@@stwlanguage", lang], ["@@stwdefaultlanguage", "en"]]),
+		tz: "UTC",
+		baseurl: ""
+	});
+	const treeHtmlEn = await treeContent.render(new Request("http://localhost/"), makeTreeSession("en"), { fields: Object.keys(treeResult), rows: [treeResult] });
+	const treeHtmlIt = await treeContent.render(new Request("http://localhost/"), makeTreeSession("it"), { fields: Object.keys(treeResult), rows: [treeResult] });
+	// Portal, Area, Page use stacked element-icon visibility badges (no eye icons) in both languages.
+	assert.doesNotMatch(treeHtmlEn, /fa-eye(?:-slash)?\b/);
+	assert.doesNotMatch(treeHtmlIt, /fa-eye(?:-slash)?\b/);
+	assert.match(treeHtmlEn, /data-stw-visibility data-stw-vis-icon='fa-globe' class='fa-stack stwStudioSectionStack' title='Visible' aria-label='Visible'><i class='fa-light fa-globe fa-stack-1x' aria-hidden='true'><\/i><i class='fa-light fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
+	assert.match(treeHtmlEn, /data-stw-visibility data-stw-vis-icon='fa-folder' class='fa-stack stwStudioSectionStack' title='Hidden' aria-label='Hidden'><i class='fa-light fa-folder fa-stack-1x' aria-hidden='true'><\/i><i class='fa-light fa-slash fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
+	assert.match(treeHtmlEn, /data-stw-visibility data-stw-vis-icon='fa-file-lines' class='fa-stack stwStudioSectionStack' title='Hidden by inheritance' aria-label='Hidden by inheritance'><i class='fa-thin fa-file-lines fa-stack-1x' aria-hidden='true'><\/i><i class='fa-thin fa-slash fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
+	assert.match(treeHtmlIt, /data-stw-visibility data-stw-vis-icon='fa-globe' class='fa-stack stwStudioSectionStack' title='Visibile' aria-label='Visibile'><i class='fa-light fa-globe fa-stack-1x' aria-hidden='true'><\/i><i class='fa-light fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
+	assert.match(treeHtmlIt, /data-stw-visibility data-stw-vis-icon='fa-folder' class='fa-stack stwStudioSectionStack' title='Nascosto' aria-label='Nascosto'><i class='fa-light fa-folder fa-stack-1x' aria-hidden='true'><\/i><i class='fa-light fa-slash fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
+	assert.match(treeHtmlIt, /data-stw-visibility data-stw-vis-icon='fa-file-lines' class='fa-stack stwStudioSectionStack' title='Nascosto per ereditarietà' aria-label='Nascosto per ereditarietà'><i class='fa-thin fa-file-lines fa-stack-1x' aria-hidden='true'><\/i><i class='fa-thin fa-slash fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
+	// Every Content node renders exactly one [data-stw-visibility] stacked section badge (no separate section badge) and one normal icon (no shortcut overlay).
+	assert.equal((treeHtmlEn.match(/stwStudioShortcutIcon/g) || []).length, 1, "Only the shortcut Page should render stwStudioShortcutIcon");
+	assert.match(treeHtmlEn, /<li data-stw-key="[^"]*pShortcut0000000000001"><div>[\s\S]*?<span class='stwStudioShortcutIcon' title='Shortcut' aria-label='Shortcut'><span class='fa-light fa-fw fa-file-lines'><\/span><span class='fa-solid fa-arrow-up-right stwStudioShortcutArrow' aria-hidden='true'><\/span><\/span> <a/);
+	const contentLiMatches = [...treeHtmlEn.matchAll(/<li data-stw-key="[^"]*(cSec\d+)">([\s\S]*?)<\/li>/g)];
+	const byUuidHtml = new Map(contentLiMatches.map((m) => [m[1], m[2]]));
 	expectedIcons.forEach(([section, iconClass], idx) => {
 		const uuid = `cSec${String(idx).padStart(18, "0")}`;
-		const node = byUuid.get(uuid);
+		const liHtml = byUuidHtml.get(uuid);
+		assert.ok(liHtml, `Rendered HTML for ${uuid} must exist`);
+		assert.doesNotMatch(liHtml, /stwStudioShortcutIcon/, `Non-shortcut content ${uuid} must not render shortcut icon`);
+		assert.equal((liHtml.match(/<span class='fa-light fa-fw fa-table'><\/span>/g) || []).length, 1, `Single normal icon for ${uuid}`);
 		const vis = idx % 4;
 		const weight = vis >= 2 ? "fa-thin" : "fa-light";
 		const hidden = vis === 0 || vis === 2;
-		assert.equal((node.icon.match(/data-stw-visibility/g) || []).length, 1, `Single badge for ${section}`);
-		assert.match(node.icon, new RegExp(`data-stw-section='${section}' class='fa-stack stwStudioSectionStack'`));
-		assert.match(node.icon, new RegExp(`<i class='${weight} ${iconClass} fa-stack-1x' aria-hidden='true'></i>`));
-		assert.match(node.icon, new RegExp(`<i class='${weight}${hidden ? " fa-slash" : ""} fa-stack-1x' aria-hidden='true'></i>`));
-		assert.equal(node.sectionless, section === "" ? "data-stw-sectionless" : "");
+		assert.equal((liHtml.match(/data-stw-visibility/g) || []).length, 1, `Single badge for ${section}`);
+		assert.match(liHtml, new RegExp(`data-stw-section='${section}' class='fa-stack stwStudioSectionStack'`));
+		assert.match(liHtml, new RegExp(`<i class='${weight} ${iconClass} fa-stack-1x' aria-hidden='true'></i>`));
+		assert.match(liHtml, new RegExp(`<i class='${weight}${hidden ? " fa-slash" : ""} fa-stack-1x' aria-hidden='true'></i>`));
+		if (section === "") assert.match(liHtml, /\bdata-stw-sectionless\b/);
+		else assert.doesNotMatch(liHtml, /\bdata-stw-sectionless\b/);
 	});
 
-	// 2. _stwStudioUpdateTreeVisibility updates stacked Content badges and preserves eye badges.
+	// 2. _stwStudioUpdateTreeVisibility updates stacked Content and Portal/Area/Page badges.
 	const scriptStart = studioXml.indexOf("function _stwStudioSectionBadgeInfo(section)");
 	const scriptEnd = studioXml.indexOf("function _stwRefreshStudioTree()");
 	assert.ok(scriptStart > 0 && scriptEnd > scriptStart);
@@ -15942,20 +16082,24 @@ test("Studio tree uses single stacked section+visibility badge for Content, eye 
 		setAttribute(name, value) { this.attrs.set(name, value); }
 	});
 	const areaBadge = makeBadge(null);
+	areaBadge.dataset.stwVisIcon = "fa-folder";
 	const modalBadge = makeBadge("modal");
 	const headerBadge = makeBadge("header");
 	const mockAnchors = [
-		{ dataset: { uuid: "a1" }, closest: () => ({ firstElementChild: { querySelector: () => areaBadge } }) },
+		{ dataset: { uuid: "a1", stwType: "Area" }, closest: () => ({ firstElementChild: { querySelector: () => areaBadge } }) },
 		{ dataset: { uuid: "c1" }, closest: () => ({ firstElementChild: { querySelector: () => modalBadge } }) },
 		{ dataset: { uuid: "c2" }, closest: () => ({ firstElementChild: { querySelector: () => headerBadge } }) }
 	];
 	const mockTree = { isConnected: true, querySelectorAll: () => mockAnchors };
+	const messagesDef = findDef(studioDef, "c6StwMsg9K2pN4vR8xL3qW1");
+	assert.ok(messagesDef, "studio-messages.json content must exist in stwStudio.wbol");
+	const enMessages = JSON.parse(messagesDef.layout.en);
 	const visCtx = {
 		document: { getElementById: (id) => id === "c4dbQEFRScZngYaMWKoW8em" ? mockTree : null },
 		stwStudioVisibilityRoles: new Set(["user"]),
 		stwStudioVisibilityTree: undefined,
 		stwStudioVisibilityGeneration: 0,
-		_stwStudioT: (en) => en,
+		_stwStudioMsg: (key) => enMessages[key] ?? key,
 		_stwStudioFetch: async () => ({
 			uuid: "w1", visibility: 1,
 			children: [
@@ -15970,7 +16114,9 @@ test("Studio tree uses single stacked section+visibility badge for Content, eye 
 	};
 	runInNewContext(`${studioXml.slice(scriptStart, scriptEnd)}; _stwStudioUpdateTreeVisibility();`, visCtx);
 	await new Promise((resolve) => setTimeout(resolve, 10));
-	assert.equal(areaBadge.className, "fa-thin fa-fw fa-eye-slash");
+	assert.equal(areaBadge.firstElementChild.className, "fa-thin fa-folder fa-stack-1x");
+	assert.equal(areaBadge.lastElementChild.className, "fa-thin fa-slash fa-stack-1x");
+	assert.equal(areaBadge.title, "Hidden by inheritance");
 	assert.equal(modalBadge.firstElementChild.className, "fa-thin fa-window-restore fa-stack-1x");
 	assert.equal(modalBadge.lastElementChild.className, "fa-thin fa-slash fa-stack-1x");
 	assert.equal(modalBadge.title, "Modal (Hidden by inheritance)");
@@ -16312,4 +16458,697 @@ test("WebSocket HEAD enforces integer sequence exclusivity and numeric ordering"
 		if (hadOwnFind) portal.find = previousFind;
 		else delete portal.find;
 	}
+});
+
+test("stwCommon queries are data-only and layouts handle localization and markup", async () => {
+	const xml = await readFile("./webbaselets/stwCommon.wbol", "utf8");
+	const doc = new DOMParser().parseFromString(xml, "application/xml");
+	const commonDef = WBOL(xml);
+	const findNode = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findNode(ch, id), null);
+
+	// 1. Static guard: no language branching, HTML markup, or inline handlers in any <query>.
+	const htmlTagRe = /<(?:a|i|p|span|button|div|details|summary|pre|code|strong|em|br|table|tr|td|form|input|select|option|label|dialog)\b/i;
+	const inlineHandlerRe = /\bon[a-z]+\s*=/i;
+	const queryLangRe = /@@stwlanguage|\$it\b/i;
+	for (const contentEl of Array.from(doc.getElementsByTagName("content"))) {
+		const uuid = contentEl.getAttribute("uuid");
+		const queryEl = Array.from(contentEl.childNodes).find((n) => n.nodeType === 1 && n.localName === "query");
+		const queryText = queryEl?.textContent || "";
+		assert.doesNotMatch(queryText, queryLangRe, `${uuid} query must not branch on language`);
+		assert.doesNotMatch(queryText, htmlTagRe, `${uuid} query must not contain HTML markup`);
+		assert.doesNotMatch(queryText, inlineHandlerRe, `${uuid} query must not contain inline event handlers`);
+	}
+
+	const portal = STWPortal.instance;
+	const serveWith = async (uuid, lang, roles, placeholders = {}, mockCommand = null) => {
+		const def = findNode(commonDef, uuid);
+		assert.ok(def, `Missing stwCommon content ${uuid}`);
+		const form = new STWForm(def);
+		for (const role of roles) {
+			if (!form.visibility.has(role)) form.visibility.set(role, true);
+		}
+		const prev = STWIndex.get(form.uuid);
+		const origCommand = STWConnectors.command;
+		STWIndex.set(form.uuid, form);
+		if (mockCommand) STWConnectors.command = mockCommand;
+		try {
+			const session = new STWSession(`common-p1-${uuid}-${lang}-${roles.join("-")}`, {}, portal);
+			session.setLanguage(lang);
+			session.roles = roles;
+			session.placeholders.set("@@stwlanguage", lang);
+			session.placeholders.set("@@stwloginname", "Alice");
+			for (const [k, v] of Object.entries(placeholders)) session.placeholders.set(k, v);
+			const res = await form.serve(new Request("http://localhost/"), session);
+			assert.equal(res.status, 200, `${uuid} (${lang}) should serve 200`);
+			return await res.json();
+		} finally {
+			STWConnectors.command = origCommand;
+			if (prev) STWIndex.set(form.uuid, prev);
+			else STWIndex.delete(form.uuid);
+		}
+	};
+
+	// 2. Log on: OIDC disabled, enabled default label, enabled custom escaped label.
+	const logonOff = await serveWith("c5NFNrQaPOxr4yZ4Po3oMwV", "en", ["guest"]);
+	assert.doesNotMatch(logonOff.body, /stwSsoLink/);
+	const logonEnDef = await serveWith("c5NFNrQaPOxr4yZ4Po3oMwV", "en", ["guest"], { "@@stwoidc_enabled": "true", "@@stwoidc_label": "" });
+	const logonItDef = await serveWith("c5NFNrQaPOxr4yZ4Po3oMwV", "it", ["guest"], { "@@stwoidc_enabled": "true", "@@stwoidc_label": "" });
+	assert.match(logonEnDef.body, /class='stwSsoLink'[^>]*>Sign in with SSO<\/a>/);
+	assert.match(logonItDef.body, /class='stwSsoLink'[^>]*>Accedi con SSO<\/a>/);
+	const logonCustom = await serveWith("c5NFNrQaPOxr4yZ4Po3oMwV", "en", ["guest"], { "@@stwoidc_enabled": "true", "@@stwoidc_label": "SSO & <Portal>" });
+	assert.match(logonCustom.body, /class='stwSsoLink'[^>]*>SSO &amp; &lt;Portal&gt;<\/a>/);
+	assert.doesNotMatch(logonCustom.body, /Sign in with SSO/);
+
+	// 3. Log off: developer toggle vs standard user icon.
+	const logoffDevEn = await serveWith("c3E8j7GKWTKU1z92E74cWfk", "en", ["user", "developer"]);
+	const logoffDevIt = await serveWith("c3E8j7GKWTKU1z92E74cWfk", "it", ["user", "developer"]);
+	const logoffUser = await serveWith("c3E8j7GKWTKU1z92E74cWfk", "en", ["user"]);
+	assert.match(logoffDevEn.body, /<i class='fa-light fa-helmet-safety'[^>]*title='Toggle Studio \(Alt\+F12\)'[^>]*><\/i> <a /);
+	assert.doesNotMatch(logoffDevEn.body, /fa-user/);
+	assert.match(logoffDevIt.body, /<i class='fa-light fa-helmet-safety'[^>]*title='Apri\/chiudi Studio \(Alt\+F12\)'[^>]*><\/i> <a /);
+	assert.match(logoffUser.body, /<i class='fa-light fa-user' aria-hidden='true'><\/i> <a /);
+	assert.doesNotMatch(logoffUser.body, /fa-helmet-safety/);
+
+	// 4. Message: severity icon tokens + escaped message with semicolons/quotes.
+	for (const [sev, icon] of [
+		["info", "fa-circle-info"],
+		["success", "fa-circle-check"],
+		["warning", "fa-triangle-exclamation"],
+		["error", "fa-circle-xmark"]
+	]) {
+		const msg = await serveWith("c8HsLk3VqP0aWm2NyR6DfZ", "en", ["guest"], { "@severity": sev, "@message": 'A & <b>; "ok"' });
+		assert.match(msg.body, new RegExp(`<i class='fa-light fa-2x ${icon}' aria-hidden='true'><\\/i>`));
+		assert.match(msg.body, /A &amp; &lt;b&gt;; "ok"/);
+	}
+
+	// 5. AI Assistant: stopped, unauthorized, and running managed states in en & it.
+	const mockJson = (obj) => async () => ({ fields: Object.keys(obj), rows: [obj] });
+	const aiStoppedEn = await serveWith("c1FZgoPu6iNiYDD3wvf8OOX", "en", ["root"], {}, mockJson({
+		is_unauthorized: "", is_stopped: " ", scope_managed: "", scope_external: "", scope_remote: "",
+		endpoint: "", live_provider_model: "", live_provider_default: "", script_missing: "", can_autostart: " ",
+		knowledge_loaded: "", knowledge_none: "", has_api_key: "", no_api_key: " ", has_token: "", no_token: " ",
+		allow_ai: "false", provider: "gemini", model: "", cloud_ok: "true", max_cloud_privacy: "",
+		autostart: "true", port: "3100", url: "", ollama_host: "", disable_start: "", disable_restart: "", disable_stop: "disabled"
+	}));
+	assert.match(aiStoppedEn.body, /fa-circle-stop[^>]*><\/i> Stopped/);
+	assert.match(aiStoppedEn.body, /auto-starts on first prompt/);
+	assert.match(aiStoppedEn.body, /placeholder="Paste Gemini API key\s*"/);
+	assert.match(aiStoppedEn.body, /Token: auto-generated on save\/start/);
+
+	const aiStoppedIt = await serveWith("c1FZgoPu6iNiYDD3wvf8OOX", "it", ["root"], {}, mockJson({
+		is_unauthorized: "", is_stopped: " ", scope_managed: "", scope_external: "", scope_remote: "",
+		endpoint: "", live_provider_model: "", live_provider_default: "", script_missing: "", can_autostart: " ",
+		knowledge_loaded: "", knowledge_none: "", has_api_key: "", no_api_key: " ", has_token: "", no_token: " ",
+		allow_ai: "false", provider: "gemini", model: "", cloud_ok: "true", max_cloud_privacy: "",
+		autostart: "true", port: "3100", url: "", ollama_host: "", disable_start: "", disable_restart: "", disable_stop: "disabled"
+	}));
+	assert.match(aiStoppedIt.body, /fa-circle-stop[^>]*><\/i> Fermo/);
+	assert.match(aiStoppedIt.body, /avvio automatico al primo prompt/);
+
+	const aiUnauth = await serveWith("c1FZgoPu6iNiYDD3wvf8OOX", "en", ["root"], {}, mockJson({
+		is_unauthorized: " ", is_stopped: "", scope_managed: "", scope_external: "", scope_remote: "",
+		endpoint: "http://127.0.0.1:3100", live_provider_model: "", live_provider_default: "", script_missing: "", can_autostart: "",
+		knowledge_loaded: "", knowledge_none: "", has_api_key: " ", no_api_key: "", has_token: " ", no_token: "",
+		allow_ai: "true", provider: "gemini", model: "", cloud_ok: "true", max_cloud_privacy: "",
+		autostart: "true", port: "3100", url: "", ollama_host: "", disable_start: "disabled", disable_restart: "", disable_stop: "disabled"
+	}));
+	assert.match(aiUnauth.body, /fa-triangle-exclamation[^>]*><\/i> Token mismatch/);
+	assert.match(aiUnauth.body, /placeholder="Configured \(leave blank to keep\)"/);
+
+	const aiRunRow = {
+		is_unauthorized: "", is_stopped: "", scope_managed: "4321", scope_external: "", scope_remote: "",
+		endpoint: "http://127.0.0.1:3100", live_provider_model: "gemini: gemini-4-neon", live_provider_default: "",
+		script_missing: "", can_autostart: "", knowledge_loaded: "v1 (5", knowledge_none: "",
+		has_api_key: " ", no_api_key: "", has_token: " ", no_token: "",
+		allow_ai: "true", provider: "gemini", model: "gemini-4-neon", cloud_ok: "true", max_cloud_privacy: "",
+		autostart: "true", port: "3100", url: "", ollama_host: "", disable_start: "disabled", disable_restart: "", disable_stop: ""
+	};
+	const aiRunEn = await serveWith("c1FZgoPu6iNiYDD3wvf8OOX", "en", ["root"], {}, mockJson(aiRunRow));
+	const aiRunIt = await serveWith("c1FZgoPu6iNiYDD3wvf8OOX", "it", ["root"], {}, mockJson(aiRunRow));
+	assert.match(aiRunEn.body, /Running \(managed, PID 4321\)/);
+	assert.match(aiRunEn.body, /Knowledge: v1 \(5 verified cards\)/);
+	assert.match(aiRunIt.body, /In esecuzione \(gestito, PID 4321\)/);
+	assert.match(aiRunIt.body, /Conoscenza: v1 \(5 schede verificate\)/);
+
+	// 6. Authentication: unconfigured and SSO-only states in en & it.
+	const authLocalRow = {
+		sso_only: "", sso_and_local: "", local_only: " ", has_issuer: "", issuer_claim: "", no_issuer: " ",
+		has_client_secret: "", no_client_secret: " ", auth_local: "true", oidc_issuer: "", oidc_client_id: "",
+		oidc_redirect_uri: "", oidc_label: "", oidc_scopes: "", oidc_subject_claim: "", oidc_link_by_email: "false"
+	};
+	const authLocalEn = await serveWith("c8AuthCfg2M9kP4vR7nX1qT", "en", ["root"], {}, mockJson(authLocalRow));
+	const authLocalIt = await serveWith("c8AuthCfg2M9kP4vR7nX1qT", "it", ["root"], {}, mockJson(authLocalRow));
+	assert.match(authLocalEn.body, /Local password authentication only/);
+	assert.match(authLocalEn.body, /· Configure OIDC_ISSUER and OIDC_CLIENT_ID to enable SSO/);
+	assert.match(authLocalIt.body, /Solo autenticazione con password locale/);
+	assert.match(authLocalIt.body, /· Configura OIDC_ISSUER e OIDC_CLIENT_ID per abilitare SSO/);
+
+	const authSsoRow = {
+		sso_only: " ", sso_and_local: "", local_only: "", has_issuer: "https://idp.example", issuer_claim: "fiscal_number", no_issuer: "",
+		has_client_secret: " ", no_client_secret: "", auth_local: "false", oidc_issuer: "https://idp.example", oidc_client_id: "portal",
+		oidc_redirect_uri: "", oidc_label: "", oidc_scopes: "", oidc_subject_claim: "fiscal_number", oidc_link_by_email: "false"
+	};
+	const authSsoEn = await serveWith("c8AuthCfg2M9kP4vR7nX1qT", "en", ["root"], {}, mockJson(authSsoRow));
+	const authSsoIt = await serveWith("c8AuthCfg2M9kP4vR7nX1qT", "it", ["root"], {}, mockJson(authSsoRow));
+	assert.match(authSsoEn.body, /Enterprise SSO configured \(SSO only\)/);
+	assert.match(authSsoEn.body, /· https:\/\/idp\.example · claim: fiscal_number/);
+	assert.match(authSsoIt.body, /SSO aziendale configurato \(Solo SSO\)/);
+
+	// 7. Connector Setup: allReady, no_configure, no_sql, conn_error, missing+DDL, existing.
+	const setupEmpty = await serveWith("c67SAxVjXLCXa39jZeEIii9", "en", ["root"], {}, async () => ({ fields: [], rows: [] }));
+	assert.equal(setupEmpty.body, "");
+
+	const baseSetup = {
+		show_intro: "", target: "", executeddl: "false", controlsclass: "stwHide",
+		no_configure: "", no_sql: "", conn_error: "", missing_chosen: "", missing_tables: "",
+		missing_dialect: "", existing_chosen: "", existing_tables: "", ddl_dialect: "", ddl_code: ""
+	};
+	const setupNoCfg = await serveWith("c67SAxVjXLCXa39jZeEIii9", "en", ["user"], {}, mockJson({ ...baseSetup, no_configure: " " }));
+	assert.match(setupNoCfg.body, /Tickets storage is not configured yet/);
+	const setupNoSql = await serveWith("c67SAxVjXLCXa39jZeEIii9", "it", ["root"], {}, mockJson({ ...baseSetup, no_sql: " " }));
+	assert.match(setupNoSql.body, /Nessun connettore PostgreSQL configurato/);
+	const setupErr = await serveWith("c67SAxVjXLCXa39jZeEIii9", "en", ["root"], {}, mockJson({ ...baseSetup, show_intro: " ", controlsclass: "", conn_error: "ECONNREFUSED" }));
+	assert.match(setupErr.body, /Connection error: ECONNREFUSED/);
+	const setupMissing = await serveWith("c67SAxVjXLCXa39jZeEIii9", "en", ["root"], {}, mockJson({
+		...baseSetup, show_intro: " ", controlsclass: "", executeddl: "true", target: "pg1",
+		missing_chosen: "pg1", missing_tables: "stw_tickets", missing_dialect: "PostgreSQL",
+		ddl_dialect: "PostgreSQL", ddl_code: "CREATE TABLE &quot;stw_tickets&quot; (id INT);"
+	}));
+	assert.match(setupMissing.body, /Missing tables on <code>pg1<\/code>: <strong>stw_tickets<\/strong>/);
+	assert.match(setupMissing.body, /<details><summary>Preview PostgreSQL DDL<\/summary><pre>CREATE TABLE &quot;stw_tickets&quot; \(id INT\);<\/pre><\/details>/);
+	const setupExistingIt = await serveWith("c67SAxVjXLCXa39jZeEIii9", "it", ["root"], {}, mockJson({
+		...baseSetup, show_intro: " ", controlsclass: "", target: "pg1",
+		existing_chosen: "pg1", existing_tables: "stw_tickets"
+	}));
+	assert.match(setupExistingIt.body, /La tabella <strong>stw_tickets<\/strong> esiste già su <code>pg1<\/code>/);
+});
+
+test("stwStudio queries are data-only and layouts handle localization and markup", async () => {
+	const xml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+	const doc = new DOMParser().parseFromString(xml, "application/xml");
+	const studioDef = WBOL(xml);
+	const findNode = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findNode(ch, id), null);
+
+	// 1. Static guard: no UI language branching, HTML markup, or inline handlers in any <query>.
+	const htmlTagRe = /<(?:a|i|p|span|button|div|details|summary|pre|code|strong|em|br|table|tr|td|form|input|select|option|label|dialog)\b/i;
+	const inlineHandlerRe = /\bon[a-z]+\s*=/i;
+	const uiLangRe = /\$it\b|@@stwlanguage["')]*\s*=/i;
+	for (const contentEl of Array.from(doc.getElementsByTagName("content"))) {
+		const uuid = contentEl.getAttribute("uuid");
+		const queryEl = Array.from(contentEl.childNodes).find((n) => n.nodeType === 1 && n.localName === "query");
+		const queryText = queryEl?.textContent || "";
+		assert.doesNotMatch(queryText, uiLangRe, `${uuid} query must not branch on UI language`);
+		assert.doesNotMatch(queryText, htmlTagRe, `${uuid} query must not contain HTML markup`);
+		assert.doesNotMatch(queryText, inlineHandlerRe, `${uuid} query must not contain inline event handlers`);
+	}
+
+	const portal = STWPortal.instance;
+	await portal.readyWebbaselets();
+	const serveWith = async (uuid, Ctor, lang, roles = ["developer", "leaddeveloper", "root"], placeholders = {}, mockCommand = null) => {
+		const def = findNode(studioDef, uuid);
+		assert.ok(def, `Missing stwStudio content ${uuid}`);
+		const instance = new Ctor(def);
+		for (const role of roles) {
+			if (!instance.visibility.has(role)) instance.visibility.set(role, true);
+		}
+		const prev = STWIndex.get(instance.uuid);
+		const origCommand = STWConnectors.command;
+		const origQuery = STWConnectors.query;
+		const origInit = STWConnectors.initialize;
+		STWIndex.set(instance.uuid, instance);
+		STWConnectors.initialize = async () => {};
+		if (mockCommand) {
+			STWConnectors.command = mockCommand;
+			STWConnectors.query = async () => ({ fields: ["value", "label"], rows: [{ value: "pg1", label: "pg1" }] });
+		}
+		try {
+			const session = new STWSession(`studio-p2-${uuid}-${lang}-${roles.join("-")}`, {}, portal);
+			session.setLanguage(lang);
+			session.roles = roles;
+			session.placeholders.set("@@stwlanguage", lang);
+			session.placeholders.set("@@stwdefaultlanguage", "en");
+			for (const [k, v] of Object.entries(placeholders)) session.placeholders.set(k, v);
+			const res = await instance.serve(new Request("http://localhost/"), session);
+			assert.equal(res.status, 200, `${uuid} (${lang}) should serve 200`);
+			return await res.json();
+		} finally {
+			STWConnectors.command = origCommand;
+			STWConnectors.query = origQuery;
+			STWConnectors.initialize = origInit;
+			if (prev) STWIndex.set(instance.uuid, prev);
+			else STWIndex.delete(instance.uuid);
+		}
+	};
+	const mockRows = (rows) => async () => ({ fields: rows.length ? Object.keys(rows[0]) : [], rows });
+
+	// 2. Accordions & toolbars (en/it)
+	const structDev = await serveWith("c0eBz1gqITmDJFQJBPWWqsk", STWAccordion, "en", ["developer"], {}, mockRows([{ can_save: "" }]));
+	const structLead = await serveWith("c0eBz1gqITmDJFQJBPWWqsk", STWAccordion, "it", ["developer", "leaddeveloper"], {}, mockRows([{ can_save: " " }]));
+	assert.match(structDev.body, /title='Hide sectionless contents'/);
+	assert.doesNotMatch(structDev.body, /fa-floppy-disk/);
+	assert.match(structLead.body, /title='Nascondi contenuti senza sezione'/);
+	assert.match(structLead.body, /title='Salva webbase'/);
+
+	const settingsEn = await serveWith("c54PFaiY9SbYGiO8RQXSiSt", STWAccordion, "en");
+	const settingsIt = await serveWith("c54PFaiY9SbYGiO8RQXSiSt", STWAccordion, "it");
+	assert.match(settingsEn.body, /title='New connector'/);
+	assert.match(settingsEn.body, /title='New role'/);
+	assert.match(settingsIt.body, /title='Nuovo connettore'/);
+	assert.match(settingsIt.body, /title='Nuovo ruolo'/);
+
+	const searchEn = await serveWith("c64HscPpcM9pByUEWIVTocq", STWForm, "en");
+	const searchIt = await serveWith("c64HscPpcM9pByUEWIVTocq", STWForm, "it");
+	assert.match(searchEn.body, /title="Match case"/);
+	assert.match(searchIt.body, /title="Maiuscole\/minuscole"/);
+
+	const portalEn = await serveWith("c5LrmoXEnd3PMqGINzsj42E", STWForm, "en");
+	const portalIt = await serveWith("c5LrmoXEnd3PMqGINzsj42E", STWForm, "it");
+	assert.match(portalEn.body, /title="Reveal page in Webbase"/);
+	assert.match(portalIt.body, /title="Mostra pagina nel Webbase"/);
+
+	const qbEn = await serveWith("c1HtWsQlMPhwi4Z9GjxVJLl", STWForm, "en");
+	const qbIt = await serveWith("c1HtWsQlMPhwi4Z9GjxVJLl", STWForm, "it");
+	assert.match(qbEn.body, /Execute query \(Ctrl\+Enter \/ F5\)/);
+	assert.match(qbIt.body, /Esegui query \(Ctrl\+Invio \/ F5\)/);
+
+	// 3. Lists, tables, tabs & trees (en/it)
+	const visPrev = await serveWith("c3yHmo0bcieKXdrs7oi5WU1", STWList, "en", ["developer"], {}, mockRows([{ displayRole: "editor", role: "editor" }]));
+	assert.match(visPrev.body, /fa-user-tag[^>]*><\/i> editor/);
+
+	const searchRes = await serveWith("c6azZKX5H52nsRwuWuGqYCW", STWList, "en", ["developer"], {}, mockRows([
+		{ url: "/stws/edit/edit", uuid: "p1", icon: "file-lines", name: "Home", pathname: "/home" }
+	]));
+	assert.match(searchRes.body, /fa-file-lines/);
+	assert.match(searchRes.body, /Home <span class='stwStudioSearchPath'>\(\/home\)<\/span>/);
+
+	const editorTabs = await serveWith("c2wTDvvpusYceXR3MtZdGZQ", STWTabs, "en", ["developer", "leaddeveloper", "root"], { "@uuid": portal.uuid });
+	assert.match(editorTabs.body, /<i class='fa-light fa-globe'><\/i> <span data-stw-name>/);
+
+	const optsTreeEn = await serveWith("c3PZDwmWucheVDadShqbZno", STWTree, "en");
+	const optsTreeIt = await serveWith("c3PZDwmWucheVDadShqbZno", STWTree, "it");
+	assert.match(optsTreeEn.body, />Options<\/a>/);
+	assert.match(optsTreeIt.body, />Opzioni<\/a>/);
+
+	const optVis = await serveWith("c4mcxQRh8MZKR4i5Sl6mUOP", STWTable, "it", ["developer"], {}, mockRows([{ displayRole: "guest", role: "guest" }]));
+	assert.match(optVis.body, /fa-user-tag[^>]*><\/i> guest/);
+
+	const elemVisEn = await serveWith("c7kASxh0FT5MOR18eP6R0V2", STWTable, "en", ["developer"], {}, mockRows([{ displayRole: "guest", role: "guest" }]));
+	const elemVisIt = await serveWith("c7kASxh0FT5MOR18eP6R0V2", STWTable, "it", ["developer"], {}, mockRows([{ displayRole: "guest", role: "guest" }]));
+	assert.match(elemVisEn.body, />Cancel<\/button>/);
+	assert.match(elemVisIt.body, />Annulla<\/button>/);
+
+	const connList = await serveWith("c3Gqrbh4m2zi4TLz40zUWSI", STWList, "en", ["leaddeveloper"], {}, mockRows([{ displayName: "Main DB", id: "db1" }]));
+	assert.match(connList.body, /fa-database[^>]*><\/i> <a href="\/stws\/edit\/connector\?connector=db1"/);
+
+	const roleList = await serveWith("c3pl7PUEW2xK77bnaqpjzfn", STWList, "en", ["leaddeveloper"], {}, mockRows([{ displayRole: "sales", role: "sales" }]));
+	assert.match(roleList.body, /fa-user-tag[^>]*><\/i> <a href="\/stws\/edit\/role-details\?role=sales"/);
+
+	const pickerTreeEn = await serveWith("c6ElemPickTree8K2mP4qR6", STWTree, "en", ["developer"], {}, mockRows([
+		{
+			shortcut_icon: "page", normal_icon: "", displayname: "Alias", escpath: "/alias", uuid: "pAlias", type: "Page", subtype: "Page", ref: "pTarget", slug: "alias", pathname: "/alias", plainname: "Alias", display: "Alias (/alias)", searchtext: "alias",
+			children: [
+				{ shortcut_icon: "", normal_icon: "folder", displayname: "Normal", escpath: "/normal", uuid: "aNormal", type: "Area", subtype: "Area", ref: "", slug: "normal", pathname: "/normal", plainname: "Normal", display: "Normal (/normal)", searchtext: "normal", children: [] }
+			]
+		}
+	]));
+	assert.equal((pickerTreeEn.body.match(/stwStudioShortcutIcon/g) || []).length, 1, "Only shortcut picker node should render shortcut overlay");
+	assert.match(pickerTreeEn.body, /<span class='stwStudioShortcutIcon' title='Shortcut' aria-label='Shortcut'><span class='fa-light fa-fw fa-page' aria-hidden='true'><\/span><span class='fa-solid fa-arrow-up-right stwStudioShortcutArrow' aria-hidden='true'><\/span><\/span> <span class="stwStudioPickerNode"/);
+	assert.doesNotMatch(pickerTreeEn.body, /stwStudioShortcutIcon[\s\S]*?<span class='fa-light fa-fw fa-page' aria-hidden='true'><\/span> <span class="stwStudioPickerNode"/);
+	assert.match(pickerTreeEn.body, /<span class='fa-light fa-fw fa-folder' aria-hidden='true'><\/span> <span class="stwStudioPickerNode"/);
+	assert.match(pickerTreeEn.body, /Alias<span class='stwStudioSearchPath'> \(\/alias\)<\/span>/);
+
+	// 4. Connector bindings (ready / bound-missing / unbound / noSql / error / DDL)
+	const baseBind = {
+		uuid: "a1", slot: "s1", slot_esc: "s1", ready_bound: "", ready_dialect: "", missing_bound: "", missing_status: "",
+		is_unbound: "", description: "Desc", target: "pg1", executeddl: "false", controlsclass: "", no_sql: "",
+		conn_error: "", detail_missing: "", detail_existing: "", ddl_dialect: "", ddl_code: ""
+	};
+	const bindReady = await serveWith("c7ConnBind8K2mP4qR6vT9x", STWForm, "en", ["leaddeveloper"], { "@uuid": "a1" }, mockRows([
+		{ ...baseBind, ready_bound: "pg1", ready_dialect: "PostgreSQL", detail_existing: "stw_tickets" }
+	]));
+	assert.match(bindReady.body, /<strong>s1<\/strong> \(Bound to pg1 \(PostgreSQL\) — ready\)/);
+	assert.match(bindReady.body, /Tables and views ready: <code>stw_tickets<\/code>/);
+
+	const bindMissingIt = await serveWith("c7ConnBind8K2mP4qR6vT9x", STWForm, "it", ["leaddeveloper"], { "@uuid": "a1" }, mockRows([
+		{ ...baseBind, missing_bound: "pg1", missing_status: "t1", detail_missing: "t1", ddl_dialect: "PostgreSQL", ddl_code: "CREATE TABLE t1 (id INT);" }
+	]));
+	assert.match(bindMissingIt.body, /\(Collegato a pg1 — mancanti: t1\)/);
+	assert.match(bindMissingIt.body, /<details><summary>Anteprima DDL PostgreSQL<\/summary><pre>CREATE TABLE t1 \(id INT\);<\/pre><\/details>/);
+
+	const bindUnbound = await serveWith("c7ConnBind8K2mP4qR6vT9x", STWForm, "en", ["leaddeveloper"], { "@uuid": "a1" }, mockRows([
+		{ ...baseBind, is_unbound: ")", no_sql: " ", controlsclass: "stwHide" }
+	]));
+	assert.match(bindUnbound.body, /<strong>s1<\/strong> \(Unbound\)/);
+	assert.match(bindUnbound.body, /No PostgreSQL connectors configured yet/);
+
+	// 5. Editor & settings forms with footer HTML
+	const contentUnlocked = await serveWith("c2jRaNVKsjvqdp0ojbtcsUv", STWForm, "en", ["developer"], {}, mockRows([
+		{ uuid: "c1", name: "C", slug: "c", cssclass: "", type: "Text", section: "main", sequence: "1", ref: "", connector: "", params: "", query: "", layout: "", metadatalocked: false, footer_disabled: "" }
+	]));
+	assert.match(contentUnlocked.body, /<footer>.*>Cancel<\/button>.*>Save<\/button>.*>OK<\/button><\/footer>/);
+	assert.doesNotMatch(contentUnlocked.body, /data-stw-editor-action='stwsave' disabled/);
+
+	const contentLockedIt = await serveWith("c2jRaNVKsjvqdp0ojbtcsUv", STWForm, "it", ["developer"], {}, mockRows([
+		{ uuid: "c1", name: "C", slug: "c", cssclass: "", type: "Text", section: "main", sequence: "1", ref: "", connector: "", params: "", query: "", layout: "", metadatalocked: true, footer_disabled: "disabled" }
+	]));
+	assert.match(contentLockedIt.body, /data-stw-editor-action='stwsave' disabled[^>]*>Salva<\/button>/);
+
+	const pickDefault = await serveWith("c6ElemPick3N8mQ5wS2kV9p", STWForm, "en", ["developer"], { "@title": "" });
+	const pickCustom = await serveWith("c6ElemPick3N8mQ5wS2kV9p", STWForm, "it", ["developer"], { "@title": "Custom" });
+	assert.match(pickDefault.body, /fa-sitemap[^>]*><\/i> Select element/);
+	assert.match(pickCustom.body, /fa-sitemap[^>]*><\/i> Custom/);
+
+	const connGenWithPwd = await serveWith("c5ConnGen3M7kP2wR8vN4xQ", STWForm, "en", ["leaddeveloper"], {}, mockRows([
+		{ id: "c1", name: "DB", description: "", language: "sql", connection: "", passwordEnv: "", etagField: "", has_password: " " }
+	]));
+	assert.match(connGenWithPwd.body, /placeholder="Leave blank to keep current\s*"/);
+	assert.doesNotMatch(connGenWithPwd.body, /<h1/);
+
+	const newConnIt = await serveWith("c71NWK9R5GFesJODcw6kjls", STWForm, "it");
+	const editRoleEn = await serveWith("c49pTqCkWHltosOtawL5XDz", STWForm, "en", ["leaddeveloper"], { "@role": "sales" }, mockRows([{ original: "sales", role: "sales" }]));
+	const newRoleIt = await serveWith("c0c7hbU3tfFe3kpmVyFeRD7", STWForm, "it");
+	const linkWbIt = await serveWith("c6iNTo65Z8mDZrQOED3O4tf", STWForm, "it", ["leaddeveloper"], {}, mockRows([{ uuid: "w1" }]));
+	assert.match(newConnIt.body, />Annulla<\/button>/);
+	assert.match(editRoleEn.body, />Delete<\/button>/);
+	assert.match(newRoleIt.body, />Annulla<\/button>/);
+	assert.match(linkWbIt.body, />Collega<\/button>/);
+});
+
+test("Studio script has no JS localization and loads localized messages from WBOL studio-messages.json", async () => {
+	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+	const parseErrors = [];
+	const doc = new DOMParser({
+		errorHandler: {
+			error: (msg) => parseErrors.push(msg),
+			fatalError: (msg) => parseErrors.push(msg)
+		}
+	}).parseFromString(studioXml, "application/xml");
+	assert.equal(parseErrors.length, 0, "stwStudio.wbol should parse without XML errors");
+	assert.equal(doc.getElementsByTagName("parsererror").length, 0, "stwStudio.wbol should have no parsererror");
+
+	const studioDef = WBOL(studioXml);
+	const findNode = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findNode(ch, id), null);
+	const scriptDef = findNode(studioDef, "c5CcLFtRJ1UU9Ck4IMO7HDa");
+	const msgDef = findNode(studioDef, "c6StwMsg9K2pN4vR8xL3qW1");
+	assert.ok(scriptDef, "Studio script must exist");
+	assert.ok(msgDef, "studio-messages.json content must exist");
+	assert.equal(msgDef.slug?.en, "studio-messages.json");
+	assert.equal(msgDef.slug?.it, "studio-messages.json");
+
+	// 1. Static guard: Studio script contains no language detection or bilingual helpers.
+	const scriptSource = scriptDef.layout.en;
+	assert.doesNotMatch(scriptSource, /_stwStudioLang\b/);
+	assert.doesNotMatch(scriptSource, /_stwStudioT\b/);
+	assert.doesNotMatch(scriptSource, /\bstwStudioLanguage\b/);
+	assert.doesNotMatch(scriptSource, /===\s*["']it["']/);
+	assert.doesNotMatch(scriptSource, /documentElement\?\.lang/);
+	assert.doesNotMatch(scriptSource, /navigator\.language/);
+
+	const enCatalog = JSON.parse(msgDef.layout.en);
+	const itCatalog = JSON.parse(msgDef.layout.it);
+	const enKeys = Object.keys(enCatalog).sort();
+	const itKeys = Object.keys(itCatalog).sort();
+	assert.deepEqual(itKeys, enKeys, "en and it catalogs must have identical keys");
+	for (const key of enKeys) {
+		assert.equal(typeof enCatalog[key], "string", `en["${key}"] must be a string`);
+		assert.equal(typeof itCatalog[key], "string", `it["${key}"] must be a string`);
+		assert.ok(enCatalog[key].trim().length > 0, `en["${key}"] must be non-empty`);
+		assert.ok(itCatalog[key].trim().length > 0, `it["${key}"] must be non-empty`);
+		assert.doesNotMatch(enCatalog[key], /@/, `en["${key}"] must not contain @ (WBPL safety)`);
+		assert.doesNotMatch(itCatalog[key], /@/, `it["${key}"] must not contain @ (WBPL safety)`);
+	}
+
+	// Extract all message keys referenced by _stwStudioMsg / _m in Studio script and confirm exact parity.
+	const usedKeys = new Set();
+	for (const match of scriptSource.matchAll(/(?:_stwStudioMsg|_m)\(\s*(?:[^,)]*?\?\s*)?"([^"]+)"/g)) {
+		usedKeys.add(match[1]);
+	}
+	for (const match of scriptSource.matchAll(/_stwStudioMsg\(\s*side === "left" \? "([^"]+)" : "([^"]+)"/g)) {
+		usedKeys.add(match[1]);
+		usedKeys.add(match[2]);
+	}
+	assert.deepEqual([...usedKeys].sort(), enKeys, "Every key in studio-messages.json must be used and every referenced key must exist");
+
+	// Verify Activity bar no longer passes @@stwlanguage to _stwStudioPrepareActivities.
+	const activitiesDef = findNode(studioDef, "c0noSBwtDMLHBsBzHQTRC5W");
+	assert.ok(activitiesDef, "Activity bar must exist");
+	assert.match(activitiesDef.layout.en, /_stwStudioPrepareActivities\("@@stwallow_ai"\)/);
+	assert.doesNotMatch(activitiesDef.layout.en, /_stwStudioPrepareActivities\("@@stwallow_ai","@@stwlanguage"\)/);
+
+	// 2. Runtime STWText.serveResource() test for en, it, and guest (403).
+	const msgContent = new STWText(msgDef);
+	msgContent.visibility.set("developer", true);
+	msgContent.visibility.set("seo", true);
+	const makeSess = (id, lang, roles) => {
+		const s = new STWSession(id, {}, STWPortal.instance);
+		s.setLanguage(lang);
+		s.roles = roles;
+		s.placeholders.set("@@stwlanguage", lang);
+		return s;
+	};
+	const enRes = await msgContent.serveResource(new Request("http://localhost/stws/studio-messages.json"), makeSess("msg-en", "en", ["developer"]));
+	assert.equal(enRes.status, 200);
+	assert.equal(enRes.headers.get("content-type"), "application/json;charset=utf-8");
+	assert.equal(enRes.headers.get("cache-control"), "private, no-store");
+	const enServed = await enRes.json();
+	assert.equal(enServed["section.header"], "Header");
+	assert.equal(enServed["vis.hiddenInherited"], "Hidden by inheritance");
+	assert.equal(enServed["ai.copy"], "Copy");
+
+	const itRes = await msgContent.serveResource(new Request("http://localhost/stws/studio-messages.json"), makeSess("msg-it", "it", ["developer"]));
+	assert.equal(itRes.status, 200);
+	assert.equal(itRes.headers.get("content-type"), "application/json;charset=utf-8");
+	assert.equal(itRes.headers.get("cache-control"), "private, no-store");
+	const itServed = await itRes.json();
+	assert.equal(itServed["section.header"], "Intestazione");
+	assert.equal(itServed["vis.hiddenInherited"], "Nascosto per ereditarietà");
+	assert.equal(itServed["ai.copy"], "Copia");
+	assert.deepEqual(Object.keys(itServed).sort(), Object.keys(enServed).sort());
+
+	const guestRes = await msgContent.serveResource(new Request("http://localhost/stws/studio-messages.json"), makeSess("msg-guest", "en", ["guest"]));
+	assert.equal(guestRes.status, 403);
+
+	// 3. Runtime _stwStudioLoadMessages / _stwStudioMsg + stwClient.js AUTH ordering.
+	const helperStart = scriptSource.indexOf("let stwStudioMessages = Object.create(null);");
+	const helperEnd = scriptSource.indexOf("class STWStudioAccessDenied");
+	assert.ok(helperStart >= 0 && helperEnd > helperStart);
+	const fetchedUrls = [];
+	const helperCtx = {
+		Object, String, Array,
+		_stwStudioFetch: async (url) => {
+			fetchedUrls.push(url);
+			return itServed;
+		}
+	};
+	runInNewContext(scriptSource.slice(helperStart, helperEnd), helperCtx);
+	await helperCtx._stwStudioLoadMessages();
+	assert.deepEqual(fetchedUrls, ["/stws/studio-messages.json"]);
+	assert.equal(helperCtx._stwStudioMsg("option.unresolvedRef", { ref: "missing-slug" }), "Riferimento non risolto: missing-slug");
+	assert.equal(helperCtx._stwStudioMsg("query.valueFor", { name: "@@id" }), "Valore per @@id");
+	assert.equal(helperCtx._stwStudioMsg("ai.scopeSummary", { count: 12, locale: "it" }), "12 elementi in {file} (it)");
+	assert.equal(helperCtx._stwStudioMsg("unknown.key"), "unknown.key");
+
+	const clientSource = await readFile("./public/scripts/stwClient.js", "utf8");
+	const order = [];
+	let socket;
+	let finishMessages;
+	const messagesReady = new Promise((resolve) => { finishMessages = resolve; });
+	const win = {
+		addEventListener() {},
+		location: { protocol: "http:", host: "localhost", origin: "http://localhost", pathname: "/stws", href: "http://localhost/stws" }
+	};
+	win.self = win.top = win;
+	class FakeWebSocket {
+		static OPEN = 1;
+		static CONNECTING = 0;
+		constructor() { socket = this; }
+	}
+	const clientCtx = {
+		window: win, document: { addEventListener() {} }, WebSocket: FakeWebSocket,
+		sessionStorage: { getItem: () => "x1" }, URL
+	};
+	runInNewContext(clientSource, clientCtx);
+	clientCtx._stwLoadStyle = async (url) => { order.push(`style:${url}`); };
+	clientCtx._stwLoadScript = async (url) => {
+		order.push(`script:${url}`);
+		clientCtx._stwStudioLoadMessages = async () => {
+			order.push("messages:start");
+			await messagesReady;
+			order.push("messages:done");
+		};
+		clientCtx._stwStudioBlockChanged = (data) => order.push(`block:${data.id}`);
+	};
+	clientCtx.stwStartWebsocket();
+	await socket.onmessage({ data: JSON.stringify({ method: "STW_BLOCK", id: "pending" }) });
+	const authPromise = socket.onmessage({ data: JSON.stringify({ method: "AUTH", canStudio: true }) });
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.deepEqual(order, ["style:/stws/studio-style", "script:/stws/studio-script", "messages:start"]);
+	finishMessages();
+	await authPromise;
+	assert.deepEqual(order, ["style:/stws/studio-style", "script:/stws/studio-script", "messages:start", "messages:done", "block:pending"]);
+});
+
+test("Studio script has zero imperative DOM/HTML injection and all templates exist in en and it", async () => {
+	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+	const commonXml = await readFile("./webbaselets/stwCommon.wbol", "utf8");
+	const studioDef = WBOL(studioXml);
+	const findNode = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findNode(ch, id), null);
+
+	// 1. Static guard: zero imperative DOM/HTML construction in Studio script and stwCommon.wbol.
+	const scriptDef = findNode(studioDef, "c5CcLFtRJ1UU9Ck4IMO7HDa");
+	assert.ok(scriptDef, "Studio script must exist");
+	const scriptSource = scriptDef.layout.en;
+	const forbidden = [/\bcreateElement\b/, /\bcreateDocumentFragment\b/, /\binnerHTML\s*=/, /\binsertAdjacentHTML\b/, /\bouterHTML\s*=/, /\bstyle\.cssText\s*=/];
+	for (const re of forbidden) {
+		assert.doesNotMatch(scriptSource, re, `Studio script must not contain ${re}`);
+		assert.doesNotMatch(commonXml, re, `stwCommon.wbol must not contain ${re}`);
+	}
+
+	// 2. Every template ID referenced in Studio script must exist in both en and it layouts.
+	const tplIds = new Set();
+	for (const m of scriptSource.matchAll(/(?:_stwStudioCloneTemplate|cloneTpl)\(\s*"([^"]+)"/g)) tplIds.add(m[1]);
+	for (const m of scriptSource.matchAll(/getElementById\(\s*"(stwTpl[^"]+)"\s*\)/g)) tplIds.add(m[1]);
+	assert.ok(tplIds.size >= 30, `Expected at least 30 template references, got ${tplIds.size}`);
+	const enLayouts = [...studioXml.matchAll(/<text xml:lang="en">([\s\S]*?)<\/text>/g)].map((m) => m[1]);
+	const itLayouts = [...studioXml.matchAll(/<text xml:lang="it">([\s\S]*?)<\/text>/g)].map((m) => m[1]);
+	for (const id of tplIds) {
+		assert.ok(enLayouts.some((txt) => txt.includes(`id="${id}"`) || txt.includes(`data-stw-tpl="${id}"`)), `Template "${id}" must exist in en layout`);
+		assert.ok(itLayouts.some((txt) => txt.includes(`id="${id}"`) || txt.includes(`data-stw-tpl="${id}"`)), `Template "${id}" must exist in it layout`);
+	}
+
+	// 3. Render Studio templates (c6StwTpl4N8mK2vR9xP5qL1) in en and it via STWText.render().
+	const tplDef = findNode(studioDef, "c6StwTpl4N8mK2vR9xP5qL1");
+	assert.ok(tplDef, "Studio templates content must exist");
+	assert.equal(tplDef.section, "leftPanel");
+	assert.equal(String(tplDef.sequence), "1");
+	const tplContent = new STWText(tplDef);
+	tplContent.visibility.set("developer", true);
+	const makeSess = (id, lang) => {
+		const s = new STWSession(id, {}, STWPortal.instance);
+		s.setLanguage(lang);
+		s.roles = ["developer"];
+		s.placeholders.set("@@stwlanguage", lang);
+		s.placeholders.set("@@stwallow_ai", "true");
+		return s;
+	};
+	const tplEn = await tplContent.render(new Request("http://localhost/stws"), makeSess("tpl-en", "en"));
+	const tplIt = await tplContent.render(new Request("http://localhost/stws"), makeSess("tpl-it", "it"));
+	assert.match(tplEn, /class="stwHide"/);
+	assert.match(tplEn, /<button type="button" data-stw-ace-cancel>Cancel<\/button>/);
+	assert.match(tplEn, /Clear selection/);
+	assert.match(tplEn, /\+ Add policy/);
+	assert.match(tplEn, /Show or hide AI Assistant/);
+	assert.match(tplIt, /class="stwHide"/);
+	assert.match(tplIt, /<button type="button" data-stw-ace-cancel>Annulla<\/button>/);
+	assert.match(tplIt, /Pulisci selezione/);
+	assert.match(tplIt, /\+ Aggiungi policy/);
+	assert.match(tplIt, /Mostra o nascondi AI Assistant/);
+
+	// 4. Render AI Assistant (c2qbIP9n0eN3sladhfm26yB) in en and it via STWForm.serve().
+	const aiDef = findNode(studioDef, "c2qbIP9n0eN3sladhfm26yB");
+	assert.ok(aiDef, "AI Assistant content must exist");
+	const aiForm = new STWForm(aiDef);
+	aiForm.visibility.set("developer", true);
+	const aiEn = await (await aiForm.serve(new Request("http://localhost/stws"), makeSess("ai-en", "en"))).json();
+	const aiIt = await (await aiForm.serve(new Request("http://localhost/stws"), makeSess("ai-it", "it"))).json();
+	for (const body of [aiEn.body, aiIt.body]) {
+		assert.match(body, /data-ai-no-selection/);
+		assert.match(body, /data-ai-chip/);
+		assert.match(body, /data-ai-icon-send/);
+		assert.match(body, /data-ai-icon-stop/);
+		assert.match(body, /data-stw-tpl="ai-hero"/);
+		assert.match(body, /data-stw-tpl="ai-proposal"/);
+		assert.match(body, /data-stw-tpl="ai-code-block"/);
+	}
+	assert.match(aiEn.body, /Webbase Assistant/);
+	assert.match(aiIt.body, /Assistente Webbase/);
+
+	// 5. Runtime _stwStudioNameFragment regression test (non-mutating document.importNode must not loop).
+	const nfStart = scriptSource.indexOf("const stwStudioNameRemovedTags");
+	const nfEnd = scriptSource.indexOf("// Server-rendered names arrive");
+	assert.ok(nfStart >= 0 && nfEnd > nfStart);
+	const makeText = (text) => ({ nodeType: 3, textContent: text, clone() { return makeText(this.textContent); } });
+	const makeMockEl = (tag, attrs = {}, children = []) => {
+		const el = {
+			nodeType: 1,
+			tagName: tag.toUpperCase(),
+			attrs: new Map(Object.entries(attrs)),
+			childNodes: children,
+			get attributes() { return [...this.attrs.entries()].map(([name, value]) => ({ name, value })); },
+			get classList() { return (this.attrs.get("class") || "").split(/\s+/).filter(Boolean); },
+			get className() { return this.attrs.get("class") || ""; },
+			set className(v) { this.attrs.set("class", v); },
+			removeAttribute(name) { this.attrs.delete(name); },
+			remove() {
+				if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter((n) => n !== this);
+			},
+			replaceWith(...nodes) {
+				if (!this.parentNode) return;
+				const idx = this.parentNode.childNodes.indexOf(this);
+				if (idx < 0) return;
+				for (const n of nodes) n.parentNode = this.parentNode;
+				this.parentNode.childNodes.splice(idx, 1, ...nodes);
+			},
+			querySelectorAll(sel) {
+				if (sel !== "*") return [];
+				const out = [];
+				const walk = (n) => {
+					for (const c of n.childNodes || []) {
+						if (c.nodeType === 1) { out.push(c); walk(c); }
+					}
+				};
+				walk(this);
+				return out;
+			},
+			clone() {
+				return makeMockEl(this.tagName, Object.fromEntries(this.attrs), this.childNodes.map((c) => c.clone()));
+			}
+		};
+		for (const c of el.childNodes) c.parentNode = el;
+		return el;
+	};
+	const scriptNode = makeMockEl("script", {}, [makeText("alert(1)")]);
+	const iconNode = makeMockEl("i", { class: "fa-light fa-home bogus", onclick: "evil()" });
+	const anchorNode = makeMockEl("a", { href: "javascript:void(0)" }, [makeText("Home")]);
+	const body = makeMockEl("body", {}, [iconNode, anchorNode, scriptNode]);
+	Object.defineProperty(body, "firstChild", { get() { return this.childNodes[0] || null; } });
+	let importCalls = 0;
+	class MockDOMParser {
+		parseFromString() { return { body }; }
+	}
+	class MockDocumentFragment {
+		constructor() { this.nodes = []; }
+		append(...nodes) { this.nodes.push(...nodes); }
+	}
+	const nfCtx = {
+		DOMParser: MockDOMParser,
+		DocumentFragment: MockDocumentFragment,
+		Set,
+		document: {
+			importNode(node) {
+				if (++importCalls > 20) throw new Error("Infinite loop detected in _stwStudioNameFragment");
+				return node.clone(); // Real DOM importNode does NOT remove node from source doc.body
+			}
+		}
+	};
+	const frag = runInNewContext(`${scriptSource.slice(nfStart, nfEnd)}\n_stwStudioNameFragment("mock");`, nfCtx);
+	assert.equal(frag.nodes.length, 2, "Expected sanitized icon and unwrapped link text (script removed)");
+	assert.equal(frag.nodes[0].tagName, "I");
+	assert.equal(frag.nodes[0].className, "fa-light fa-home");
+	assert.equal(frag.nodes[0].attrs.has("onclick"), false);
+	assert.equal(frag.nodes[1].nodeType, 3);
+	assert.equal(frag.nodes[1].textContent, "Home");
+	assert.equal(body.childNodes.length, 2, "Source doc.body nodes remain intact after importNode");
+
+	// 6. Studio style enforces [hidden] over author icon/chip rules and aligns AI Assistant header with WEBBASE.
+	const styleDef = findNode(studioDef, "c06chOzkLRQmflBFrVTIpT2");
+	assert.ok(styleDef, "Studio style must exist");
+	const styleCss = styleDef.layout.en;
+	assert.match(styleCss, /\.stwStudioPage\s+\[hidden\][\s\S]*?display:\s*none\s*!important/);
+	const aiHeaderRule = styleCss.match(/\.stwAiHeader\s*\{[^}]*\}/)?.[0] || "";
+	const aiTitleRule = styleCss.match(/\.stwAiTitle\s*\{[^}]*\}/)?.[0] || "";
+	assert.ok(aiHeaderRule, "Expected .stwAiHeader CSS rule");
+	assert.ok(aiTitleRule, "Expected .stwAiTitle CSS rule");
+	assert.doesNotMatch(aiHeaderRule, /background:\s*var\(--bg-faint\)/);
+	assert.doesNotMatch(aiTitleRule, /font-weight:\s*600/);
 });
