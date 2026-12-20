@@ -16134,3 +16134,182 @@ test("section=\"message\" is excluded from auto-render and renders as a modal di
 	assert.equal(modalOpened, 1);
 	assert.equal(modelessOpened, 0);
 });
+
+test("integer sequence groups select only the first RBV-visible sibling per element and section", () => {
+	const portal = new STWPortal({ uuid: "wSeqGrp0000000000000001", visibility: { guest: true, editor: true } });
+	const area = new STWArea({ uuid: "aSeqGrp0000000000000001", name: { en: "Area" }, slug: { en: "area" }, visibility: { guest: true, editor: true } });
+	const page = new STWPage({ uuid: "pSeqGrp0000000000000001", name: { en: "Page" }, slug: { en: "page" }, visibility: { guest: true, editor: true } });
+	const hostArea = new STWArea({ uuid: "aSeqHost000000000000001", name: { en: "Host" }, slug: { en: "host" }, visibility: { guest: true, editor: true } });
+	const mountPage = new STWPage({ uuid: "pSeqMnt0000000000000001", name: { en: "Mount" }, slug: { en: "mount" }, ref: page.uuid, visibility: { guest: true, editor: true } });
+
+	const makeContent = (uuid, section, sequence, visibility, extra = {}) => new STWContent({
+		uuid,
+		subtype: "Text",
+		section,
+		...(sequence === undefined ? {} : { sequence }),
+		visibility,
+		...extra
+	});
+
+	// Intentionally place 1.1 before 1 (matching Customer page ordering in webbase.wbol).
+	const c11 = makeContent("cSeq1100000000000000001", "main", "1.1", { guest: true, editor: true });
+	const c101 = makeContent("cSeq1010000000000000001", "main", "1.01", { guest: true, editor: false });
+	const c1 = makeContent("cSeq1000000000000000001", "main", "1", { guest: false, editor: true });
+	const c12 = makeContent("cSeq1200000000000000001", "main", "1.2", { guest: true, editor: true });
+	const c2 = makeContent("cSeq2000000000000000001", "main", "2", { guest: true, editor: true });
+	const c10 = makeContent("cSeq1000000000000000010", "main", "10", { guest: true, editor: true });
+	const cHeader1 = makeContent("cSeqHdr1000000000000001", "header", "1", { guest: true, editor: true });
+	const cUnsetA = makeContent("cSeq0UnsetA000000000001", "leftPanel", undefined, { guest: false, editor: true });
+	const cZeroB = makeContent("cSeq0ZeroB0000000000001", "leftPanel", "0", { guest: true, editor: true });
+	const cZeroFive = makeContent("cSeq0Five00000000000001", "leftPanel", "0.5", { guest: true, editor: true });
+
+	// Ancestor area has its own main group 1 and 1.1 (must NOT merge with page's group 1).
+	const a1 = makeContent("cAreaSeq100000000000001", "main", "1", { guest: false, editor: true });
+	const a11 = makeContent("cAreaSeq110000000000001", "main", "1.1", { guest: true, editor: true });
+
+	// Shortcut RBV test on a separate page.
+	const shortcutPage = new STWPage({ uuid: "pSeqSc00000000000000001", visibility: { guest: true, editor: true } });
+	const target = makeContent("cSeqScTarget00000000001", "main", "", { guest: false, editor: true });
+	const shortcut = new STWShortcut({
+		uuid: "cSeqSc10000000000000001",
+		subtype: "Shortcut",
+		section: "main",
+		sequence: "1",
+		ref: target.uuid,
+		visibility: { guest: true, editor: true }
+	});
+	const scFallback = makeContent("cSeqSc11000000000000001", "main", "1.1", { guest: true, editor: true });
+
+	const all = [
+		portal, area, page, hostArea, mountPage,
+		c11, c101, c1, c12, c2, c10, cHeader1, cUnsetA, cZeroB, cZeroFive,
+		a1, a11, shortcutPage, target, shortcut, scFallback
+	];
+	try {
+		area.parent = portal;
+		page.parent = area;
+		hostArea.parent = portal;
+		mountPage.parent = hostArea;
+		shortcutPage.parent = portal;
+		page.children = [c11, c101, c1, c12, c2, c10, cHeader1, cUnsetA, cZeroB, cZeroFive];
+		area.children = [page, a11, a1];
+		hostArea.children = [mountPage];
+		portal.children = [area, hostArea, shortcutPage];
+		shortcutPage.children = [scFallback, shortcut];
+		for (const el of all) {
+			if (el.parent === undefined && el !== portal) continue;
+			el.parent ??= null;
+		}
+		for (const child of page.children) child.parent = page;
+		for (const child of area.children) if (child instanceof STWContent) child.parent = area;
+		for (const child of shortcutPage.children) child.parent = shortcutPage;
+		target.parent = portal;
+		all.forEach((el) => STWIndex.set(el.uuid, el));
+
+		const makeSession = (roles) => ({ portal, roles, placeholders: new Map([["@@stwlanguage", "en"]]) });
+
+		// 1. Both editor and guest: numeric ordering picks 1 (editor) or 1.01 (guest); 2 and 10 both kept; header:1 independent.
+		assert.deepEqual(
+			page.contents(makeSession(["editor"])),
+			[c1.uuid, c2.uuid, c10.uuid, cHeader1.uuid, cUnsetA.uuid, a1.uuid]
+		);
+		assert.deepEqual(
+			page.contents(makeSession(["guest"])),
+			[c101.uuid, c2.uuid, c10.uuid, cHeader1.uuid, cZeroB.uuid, a11.uuid]
+		);
+
+		// 2. When 1 and 1.01 are hidden, 1.1 wins; when all are hidden, none is returned.
+		c101.visibility.set("guest", false);
+		assert.deepEqual(
+			page.contents(makeSession(["guest"])),
+			[c11.uuid, c2.uuid, c10.uuid, cHeader1.uuid, cZeroB.uuid, a11.uuid]
+		);
+		c11.visibility.set("guest", false);
+		c12.visibility.set("guest", false);
+		assert.deepEqual(
+			page.contents(makeSession(["guest"])),
+			[c2.uuid, c10.uuid, cHeader1.uuid, cZeroB.uuid, a11.uuid]
+		);
+		c101.visibility.set("guest", true);
+		c11.visibility.set("guest", true);
+		c12.visibility.set("guest", true);
+
+		// 3. Cross-element independence also holds with a mount trail.
+		const trail = [
+			{ node: hostArea, target: hostArea },
+			{ node: mountPage, target: page }
+		];
+		const hostA1 = makeContent("cHostSeq100000000000001", "main", "1", { guest: false, editor: true });
+		const hostA11 = makeContent("cHostSeq110000000000001", "main", "1.1", { guest: true, editor: true });
+		hostA1.parent = hostArea;
+		hostA11.parent = hostArea;
+		hostArea.children = [mountPage, hostA11, hostA1];
+		STWIndex.set(hostA1.uuid, hostA1);
+		STWIndex.set(hostA11.uuid, hostA11);
+		try {
+			assert.deepEqual(
+				page.contents(makeSession(["editor"]), true, trail),
+				[c1.uuid, c2.uuid, c10.uuid, cHeader1.uuid, cUnsetA.uuid, hostA1.uuid]
+			);
+			assert.deepEqual(
+				page.contents(makeSession(["guest"]), true, trail),
+				[c101.uuid, c2.uuid, c10.uuid, cHeader1.uuid, cZeroB.uuid, hostA11.uuid]
+			);
+		} finally {
+			STWIndex.delete(hostA1.uuid);
+			STWIndex.delete(hostA11.uuid);
+		}
+
+		// 4. Shortcut at sequence 1 requires target RBV visibility; falls through to 1.1 otherwise.
+		assert.deepEqual(shortcutPage.contents(makeSession(["editor"])), [shortcut.uuid]);
+		assert.deepEqual(shortcutPage.contents(makeSession(["guest"])), [scFallback.uuid]);
+	} finally {
+		all.forEach((el) => STWIndex.delete(el.uuid));
+	}
+});
+
+test("WebSocket HEAD enforces integer sequence exclusivity and numeric ordering", async () => {
+	const portal = STWPortal.instance;
+	const previousFind = portal.find;
+	const hadOwnFind = Object.hasOwn(portal, "find");
+	const page = new STWPage({ uuid: "pWsSeqGrp00000000000001", name: { en: "Seq Page" }, visibility: { guest: true, editor: true } });
+	const c11 = new STWContent({ uuid: "cWsSeq11000000000000001", subtype: "Text", section: "main", sequence: "1.1", visibility: { guest: true, editor: true } });
+	const c1 = new STWContent({ uuid: "cWsSeq10000000000000001", subtype: "Text", section: "main", sequence: "1", visibility: { guest: false, editor: true } });
+	const c2 = new STWContent({ uuid: "cWsSeq20000000000000001", subtype: "Text", section: "main", sequence: "2", visibility: { guest: true, editor: true } });
+	const c10 = new STWContent({ uuid: "cWsSeq10000000000000010", subtype: "Text", section: "main", sequence: "10", visibility: { guest: true, editor: true } });
+	page.parent = portal;
+	page.children = [c11, c10, c1, c2];
+	for (const c of page.children) {
+		c.parent = page;
+		c.serve = async () => new Response(JSON.stringify({
+			method: "PUT", id: c.uuid, section: c.section, sequence: c.sequence, error: false, body: ""
+		}));
+	}
+	const byId = new Map([[page.uuid, page], ...page.children.map((c) => [c.uuid, c])]);
+	portal.find = (_session, resource) => resource === "/seq-page" ? page : byId.get(resource);
+	try {
+		for (const [roles, expectedIds] of [
+			[["editor"], [c1.uuid, c2.uuid, c10.uuid]],
+			[["guest"], [c11.uuid, c2.uuid, c10.uuid]]
+		]) {
+			const session = new STWSession(`ws-seq-${roles[0]}`, {}, portal);
+			session.roles = roles;
+			const handlers = new Map();
+			const messages = [];
+			const socket = {
+				on: (event, handler) => handlers.set(event, handler),
+				send: (message) => messages.push(JSON.parse(message))
+			};
+			handleWebSocket(new Request(`http://localhost/?tab=ws-seq-${roles[0]}`), socket, session, new Map());
+			await handlers.get("message")(Buffer.from(JSON.stringify({
+				method: "HEAD", resource: "/seq-page", options: { lang: "en", langs: ["en"], tz: "UTC" }
+			})));
+			const putIds = messages.filter((m) => m.method === "PUT").map((m) => m.id);
+			assert.deepEqual(putIds, expectedIds);
+		}
+	} finally {
+		for (const el of byId.values()) STWIndex.delete(el.uuid);
+		if (hadOwnFind) portal.find = previousFind;
+		else delete portal.find;
+	}
+});

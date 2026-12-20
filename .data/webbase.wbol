@@ -111,8 +111,8 @@ b(';stwsearch')b(';stwreset')</text></layout>
 			
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-13T08:02:06.906Z"
-}</text></metadata></page><page uuid="p6J0NxukuNOpxjfvLNmV7XN" origin="w4xSP56cYx8n53DB5oxNXXH"><name><text xml:lang="it" slug="customer">Customer</text><text xml:lang="en" slug="customer">Customer</text></name><children><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1" verified="false">
-					<name><text xml:lang="en" slug="customer">Customer</text><text xml:lang="it" slug="customer">Customer</text></name>
+}</text></metadata></page><page uuid="p6J0NxukuNOpxjfvLNmV7XN" origin="w4xSP56cYx8n53DB5oxNXXH"><name><text xml:lang="it" slug="customer">Customer</text><text xml:lang="en" slug="customer">Customer</text></name><children><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1.1" verified="false">
+					<name><text xml:lang="en" slug="customer_view">Customer (View)</text><text xml:lang="it" slug="customer">Customer</text></name>
 					<query connector="mysqlsample">SELECT 
     customerNumber,
     customerName,
@@ -125,10 +125,11 @@ FROM
 WHERE 
     '@customernumber' REGEXP '^[0-9]+$' 
     AND customerNumber = CAST('@customernumber' AS UNSIGNED)</query>
-					<layout><text xml:lang="en">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' ')&gt;&gt;
-l('Contact last name')\tf\n
-l('Contact name')\tf\n
-l\tf</text><text xml:lang="it">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' key="customerNumber" ')
+					<layout><text xml:lang="en">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername'  ')
+&gt;&gt;&gt;
+l('Contact last name')f
+l('Contact name')f
+lf</text><text xml:lang="it">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' key="customerNumber" ')
 h
 le
 le\a('disabled')
@@ -142,7 +143,7 @@ b(';stwupdate;mysqlsample;select customerNumber, customerName from customers')p(
 						<role id="guest" visibility="true"/>
 					</visibility>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-16T02:17:22.601Z"
+	"modified": "2026-12-20T03:02:10.382Z"
 }</text></metadata></content><content uuid="c5ry3LEg6vXXTlJOzaAdsCM" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="main" sequence="2"><name><text xml:lang="it" slug="orders">Orders</text><text xml:lang="en" slug="orders">Orders</text></name><query connector="mysqlsample">SELECT
     orderNumber,
     orderDate,
@@ -201,8 +202,43 @@ l('Unit price')f('#,##0.00')
 l('Line total')f('#,##0.00')
 </text></layout><metadata><text xml:lang="en">{
 	"modified": "2026-12-15T07:49:09.589Z"
+}</text></metadata></content><content uuid="c3TneKiYzIdM52400uPX7st" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1" verified="false">
+					<name><text xml:lang="en" slug="customer_edit">Customer (Edit)</text><text xml:lang="it" slug="customer">Customer</text></name>
+					<query connector="mysqlsample">SELECT 
+    customerNumber,
+    customerName,
+    phone,
+    contactLastName,
+    contactFirstName,
+    postalCode
+FROM 
+    customers 
+WHERE 
+    '@customernumber' REGEXP '^[0-9]+$' 
+    AND customerNumber = CAST('@customernumber' AS UNSIGNED)</query>
+					<layout><text xml:lang="en">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' key="customerNumber" ')
+h&gt;&gt;
+l('Contact last name')e
+l('Contact name')e
+lf\n
+
+b(';stwupdate;mysqlsample;select * from customers where customerNumber = CAST('@@customernumber' AS UNSIGNED)')p('customerNumber;@@customernumber')</text><text xml:lang="it">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' key="customerNumber" ')
+h
+le
+le\a('disabled')
+le\a('disabled')
+le\a('disabled')
+l('Foo')e(';foo')\a('placeholder="foo" ')
+le\a('disabled')\n
+
+b(';stwupdate;mysqlsample;select customerNumber, customerName from customers')p('customernumber;@@customernumber')</text></layout>
+					<visibility>
+						<role id="guest" visibility="true"/>
+					</visibility>
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-20T03:02:01.087Z"
 }</text></metadata></content></children><metadata><text xml:lang="en">{
-	"modified": "2026-12-15T06:33:23.619Z"
+	"modified": "2026-12-20T02:51:45.884Z"
 }</text></metadata></page></children></area><area uuid="a47tXeNOmP2wM11l88YdWco" origin="w4xSP56cYx8n53DB5oxNXXH" mainpage="p34LnCIbs7sXTmCjdkaLn34">
 			<name>
 				<text xml:lang="en" slug="quality"><![CDATA[Quality]]></text>

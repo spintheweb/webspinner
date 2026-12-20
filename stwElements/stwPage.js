@@ -22,6 +22,44 @@ import { secureResponse } from "../stwComponents/stwResponse.js";
 import { STWElement } from "./stwElement.js";
 import { STWIndex } from "./stwIndex.js";
 
+const NON_PAGE_SECTIONS = new Set(["modal", "modeless", "message"]);
+
+function numericSequence(sequence) {
+	const value = Number(sequence);
+	return Number.isFinite(value) ? value : 0;
+}
+
+function isContentVisible(content, session) {
+	if (!(content.isVisible(session) & 1)) return false;
+	if (content.type === "Shortcut") {
+		const target = STWIndex.get(content.ref);
+		return Boolean(target && target.type !== "Shortcut" && "contentType" in target && (target.isVisible(session) & 1));
+	}
+	return true;
+}
+
+function selectSectionedContents(element, session) {
+	const groups = new Map();
+	for (const content of element.children) {
+		if (!content.section || NON_PAGE_SECTIONS.has(content.section)) continue;
+		const sequence = numericSequence(content.sequence);
+		const key = `${content.section}\0${Math.trunc(sequence) || 0}`;
+		let group = groups.get(key);
+		if (!group) {
+			group = [];
+			groups.set(key, group);
+		}
+		group.push({ content, sequence });
+	}
+	const selected = [];
+	for (const group of groups.values()) {
+		group.sort((a, b) => a.sequence - b.sequence);
+		const firstVisible = group.find((entry) => isContentVisible(entry.content, session));
+		if (firstVisible) selected.push(firstVisible.content.uuid);
+	}
+	return selected;
+}
+
 class STWPage extends STWElement {
 	icon = "file-lines";
 	template;
@@ -46,6 +84,9 @@ class STWPage extends STWElement {
 	/**
     * Given a page, determine its visible, sectioned contents and those of its ancestors.
     * Unsectioned contents are loaded only when embedded or explicitly requested.
+    * Within each element and section, sibling contents sharing the same integer sequence
+    * (including 0) are grouped numerically and only the first RBV-visible content per group
+    * is returned.
     * An area with inheritContents=false includes its own direct contents but stops
     * content collection before its parent.
     * 
@@ -59,14 +100,10 @@ class STWPage extends STWElement {
 				if (entry.node !== entry.target && !(entry.node.isVisible(session) & 1)) return [];
 			}
 		}
-		const contents = this.children.filter((content) => content.section && !["modal", "modeless", "message"].includes(content.section) && content.isVisible(session) & 1).map((content) => content.uuid);
+		const contents = selectSectionedContents(this, session);
 		if (recurse) {
 			if (Array.isArray(trail) && trail.length) {
-				const pushSectioned = (element) => {
-					element.children
-						.filter((content) => content.section && !["modal", "modeless", "message"].includes(content.section) && content.isVisible(session) & 1)
-						.forEach((content) => contents.push(content.uuid));
-				};
+				const pushSectioned = (element) => contents.push(...selectSectionedContents(element, session));
 				let stopped = false;
 				for (let i = trail.length - 2; i >= 0; i--) {
 					const { node, target } = trail[i];
@@ -87,15 +124,15 @@ class STWPage extends STWElement {
 					}
 				}
 			} else {
-				climb(this.parent, contents, recurse);
+				climb(this.parent, contents);
 			}
 		}
 		return contents;
-		function climb(element, contents2, recurse2) {
+		function climb(element, contents2) {
 			if (element) {
-				element.children.filter((content) => content.section && !["modal", "modeless", "message"].includes(content.section) && content.isVisible(session) & 1).map((content) => contents2.push(content.uuid));
+				contents2.push(...selectSectionedContents(element, session));
 				if (element.inheritContents !== false)
-					climb(element.parent, contents2, recurse2);
+					climb(element.parent, contents2);
 			}
 		}
 	}

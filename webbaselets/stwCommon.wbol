@@ -216,12 +216,11 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')</text><
 				<text xml:lang="en" slug="admin"><![CDATA[Admin]]></text>
 				<text xml:lang="it" slug="admin"><![CDATA[Amministrazione]]></text>
 			</name>
-			<metadata>
-				<text xml:lang="en"><![CDATA[{
+			<metadata><text xml:lang="en">{
 	"purpose": "Administrative pages for managing portal users, email communication, and runtime configuration.",
-	"domain": "administration"
-}]]></text>
-			</metadata>
+	"domain": "administration",
+	"modified": "2026-12-20T02:17:23.357Z"
+}</text></metadata>
 			<children>
 				
 				
@@ -246,27 +245,29 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')</text><
 						
 						
 						
-					<content uuid="c4kGaf3MFGyDasFe6MMYyWy" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main">
+					<content uuid="c4kGaf3MFGyDasFe6MMYyWy" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main" sequence="0">
 							<name>
 								<text xml:lang="en" slug="user-list"><![CDATA[Users]]></text>
 								<text xml:lang="it" slug="user-list"><![CDATA[Utenti]]></text>
 							</name>
-							<query connector="wbol" parameters="/users"><![CDATA[(
-								$users := $;
-								$escape := function($value) {
-									$replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
-								};
-								$map($users, function($item) {
-									{"user": $escape($item.user), "name": $escape($item.name),
-										"email": $escape($item.email), "roles": $escape($item.roles),
-										"encodeduser": $encodeUrlComponent($item.user), "recordcount": $count($users)}
-								})
-							)]]></query>
+							<query connector="wbol" parameters="/users">(
+	$users := $;
+	$escape := function($value) {
+		$replace($replace($replace($string($value), "&amp;", "&amp;amp;"), "&lt;", "&amp;lt;"), "&gt;", "&amp;gt;")
+	};
+	$map($users, function($item) {
+		{"user": $escape($item.user), "name": $escape($item.name),
+			"email": $escape($item.email), "roles": $escape($item.roles),
+			"encodeduser": $encodeUrlComponent($item.user), "recordcount": $count($users)}
+	})
+)</query>
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('caption='<i class="fas fa-fw fa-user"></i> Users' nodata="No users found"')l('User')a('c1L3CXKTx45bJDPLfnqcfEU')p('manageduser;@@encodeduser')fl('Full Name')fl('Email')fl('Roles')f]]></text>
 								<text xml:lang="it"><![CDATA[\s('caption='<i class="fas fa-fw fa-user"></i> Utenti' nodata="Nessun utente trovato"')l('Utente')a('c1L3CXKTx45bJDPLfnqcfEU')p('manageduser;@@encodeduser')fl('Nome completo')fl('Email')fl('Ruoli')f]]></text>
 							</layout>
-						</content><content uuid="c1L3CXKTx45bJDPLfnqcfEU" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
+						<metadata><text xml:lang="en">{
+	"modified": "2026-12-20T02:17:11.625Z"
+}</text></metadata></content><content uuid="c1L3CXKTx45bJDPLfnqcfEU" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
 							<name>
 								<text xml:lang="en" slug="edit"><![CDATA[Edit User]]></text>
 								<text xml:lang="it" slug="edit"><![CDATA[Modifica utente]]></text>

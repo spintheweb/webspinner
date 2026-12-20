@@ -303,12 +303,6 @@ output[aria-live="off"] {
 	box-sizing: border-box;
 	margin: 0;
 	padding: var(--padding);
-	min-height: calc(var(--line-height) + 2 * var(--padding));
-	font-size: 1rem;
-	line-height: var(--line-height);
-	color: var(--text);
-	background-color: var(--bg-faint);
-	border-bottom: thin solid var(--border);
 	overflow-wrap: anywhere;
 }
 

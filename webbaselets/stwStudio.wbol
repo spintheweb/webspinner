@@ -7432,26 +7432,24 @@ j('_stwStudioPrepareEditors()')</text></layout>
 						<text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@locked} footer="@@footer"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Template')e(';template;@@template')l('Shortcut target')\a('data-stw-readonly-ref="@@ref" data-stw-picker-language="@@stwlanguage"')e(';ref;@@ref')\a('data-stw-element-picker="page-shortcut" data-stw-picker-title="Select target page" data-stw-picker-language="@@stwlanguage" data-stw-picker-exclude="@@uuid" data-stw-picker-clear="true" data-stw-has-children="@@haschildren" placeholder="Optional: mount another page here"')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')]]></text>
 						<text xml:lang="it"><![CDATA[\s('key="uuid" {disabled=@@locked} footer="@@footer"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Nome')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Template')e(';template;@@template')l('Destinazione collegamento')\a('data-stw-readonly-ref="@@ref" data-stw-picker-language="@@stwlanguage"')e(';ref;@@ref')\a('data-stw-element-picker="page-shortcut" data-stw-picker-title="Seleziona pagina di destinazione" data-stw-picker-language="@@stwlanguage" data-stw-picker-exclude="@@uuid" data-stw-picker-clear="true" data-stw-has-children="@@haschildren" placeholder="Opzionale: monta un'altra pagina qui"')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Salva')j('_stwStudioPrepareEditors()')]]></text>
 					</layout>
-				</content><content uuid="c2jRaNVKsjvqdp0ojbtcsUv" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
+				</content><content uuid="c2jRaNVKsjvqdp0ojbtcsUv" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm" sequence="0" verified="false">
 					<name>
 						<text xml:lang="en" slug="content-editor-form"><![CDATA[Content general]]></text>
 						<text xml:lang="it" slug="content-editor-form"><![CDATA[Generale contenuto]]></text>
 					</name>
-					<query connector="wbol" parameters="/@uuid?layoutRefs=slugs"><![CDATA[(
-						$it := $stwplaceholder("\@\@stwlanguage") = "it";
-						$merge([$, {"ref": ref ? ref : "", "metadatalocked": locked or metadataReadonly = true, "footer": "<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>" & ($it ? "Annulla" : "Cancel") & "</button><button type='button' data-stw-editor-action='stwsave'" & (locked or metadataReadonly = true ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>" & ($it ? "Salva" : "Save") & "</button><button type='button' data-stw-editor-action='stwupdate'" & (locked or metadataReadonly = true ? " disabled" : "") & " onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"}])
-					)]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
+					<query connector="wbol" parameters="/@uuid?layoutRefs=slugs">(
+	$it := $stwplaceholder("@@stwlanguage") = "it";
+	$merge([$, {"ref": ref ? ref : "", "metadatalocked": locked or metadataReadonly = true, "footer": "&lt;span role='status'&gt;&lt;/span&gt;&lt;button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'&gt;" &amp; ($it ? "Annulla" : "Cancel") &amp; "&lt;/button&gt;&lt;button type='button' data-stw-editor-action='stwsave'" &amp; (locked or metadataReadonly = true ? " disabled" : "") &amp; " onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'&gt;" &amp; ($it ? "Salva" : "Save") &amp; "&lt;/button&gt;&lt;button type='button' data-stw-editor-action='stwupdate'" &amp; (locked or metadataReadonly = true ? " disabled" : "") &amp; " onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&amp;&amp;!b.disabled)f.requestSubmit(b)'&gt;OK&lt;/button&gt;"}])
+)</query>
+					<layout><text xml:lang="en">\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
 h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')\tl('Slug')e(';slug;@@slug')\n
 l('CSS class')e(';cssClass;@@cssclass')\n
-l('Type')D('type;@@type;wbol;/content-types') \tl('Section')D('section;@@section;2;;No section;header;Header;leftPanel;Left panel;main;Main;rightPanel;Right panel;footer;Footer;modal;Modal;modeless;Modeless;message;Message')\tl('Sequence')e('0.00;sequence;@@sequence')\n
+l('Type')D('type;@@type;wbol;/content-types') \tl('Section')D('section;@@section;2;;No section;header;Header;leftPanel;Left panel;main;Main;rightPanel;Right panel;footer;Footer;modal;Modal;modeless;Modeless;message;Message')\tl('Sequence')e('number;sequence;@@sequence')\a('step="any"')\n
 l('Reference')\a('data-stw-shortcut-only="@@type" data-stw-readonly-ref="@@ref" data-stw-picker-language="@@stwlanguage"')e(';ref;@@ref')\a('data-stw-element-picker="shortcut" data-stw-picker-title="Select shortcut target" data-stw-picker-language="@@stwlanguage" data-stw-picker-exclude="@@uuid" data-stw-picker-clear="true" placeholder="Click to select target content"')\n
 l('Connector')d('connector;@@connector;wbol;/connectors/names')\tl('Parameters')e(';params;@@params')\n
 l('Command')m('text;query;@@query')\n
 l('Layout')m('javascript;layout;@@layout')\n('hidden')
-b(';stwupdate;wbol;/@@uuid?layoutRefs=slugs')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')]]></text>
-						<text xml:lang="it"><![CDATA[\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
+b(';stwupdate;wbol;/@@uuid?layoutRefs=slugs')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')</text><text xml:lang="it">\s('key="uuid" {disabled=@@metadatalocked} footer="@@footer"')
 h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Nome')e(';name;@@name')\tl('Slug')e(';slug;@@slug')\n
 l('Classe CSS')e(';cssClass;@@cssclass')\n
 l('Tipo')D('type;@@type;wbol;/content-types') \tl('Sezione')D('section;@@section;2;;Nessuna sezione;header;Intestazione;leftPanel;Pannello sinistro;main;Principale;rightPanel;Pannello destro;footer;Piè di pagina;modal;Modale;modeless;Non modale;message;Messaggio')\tl('Sequenza')e('0.00;sequence;@@sequence')\n
@@ -7459,9 +7457,10 @@ l('Riferimento')\a('data-stw-shortcut-only="@@type" data-stw-readonly-ref="@@ref
 l('Connettore')d('connector;@@connector;wbol;/connectors/names')\tl('Parametri')e(';params;@@params')\n
 l('Comando')m('text;query;@@query')\n
 l('Layout')m('javascript;layout;@@layout')\n('hidden')
-b(';stwupdate;wbol;/@@uuid?layoutRefs=slugs')\a('hidden')t('Salva')j('_stwStudioPrepareEditors()')]]></text>
-					</layout>
-				</content><content uuid="c5p40ZViRTkdkK17cIEfZkm" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwStudioOptions">
+b(';stwupdate;wbol;/@@uuid?layoutRefs=slugs')\a('hidden')t('Salva')j('_stwStudioPrepareEditors()')</text></layout>
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-20T02:58:56.478Z"
+}</text></metadata></content><content uuid="c5p40ZViRTkdkK17cIEfZkm" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwStudioOptions">
 					<name>
 						<text xml:lang="en" slug="edit-options"><![CDATA[Element options]]></text>
 						<text xml:lang="it" slug="edit-options"><![CDATA[Opzioni elemento]]></text>

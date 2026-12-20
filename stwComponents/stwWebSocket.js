@@ -214,11 +214,17 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 			}
 			send(finalData, options);
 			function send(payload, opts) {
+				const sectionOrder = new Map();
+				for (const item of payload) {
+					const section = item.section ?? "";
+					if (!sectionOrder.has(section)) sectionOrder.set(section, sectionOrder.size);
+				}
 				payload.sort((a, b) => {
-					if (a.section === b.section) {
-						return a.sequence < b.sequence ? -1 : 1;
-					}
-					return 0;
+					const sectionDiff = sectionOrder.get(a.section ?? "") - sectionOrder.get(b.section ?? "");
+					if (sectionDiff !== 0) return sectionDiff;
+					const seqA = Number(a.sequence);
+					const seqB = Number(b.sequence);
+					return (Number.isFinite(seqA) ? seqA : 0) - (Number.isFinite(seqB) ? seqB : 0);
 				});
 				payload.forEach((content) => {
 					content.placeholder = opts.placeholder;
