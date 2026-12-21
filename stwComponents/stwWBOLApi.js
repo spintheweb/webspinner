@@ -80,7 +80,7 @@ import { randomUUID } from "node:crypto";
 import { XMLSerializer } from "@xmldom/xmldom";
 import { broadcastElementBlock, broadcastElementDeletion, broadcastStudioTreeChange, sendStudioMessage } from "./stwStudioEvents.js";
 import { humanizeLayoutUuids, normalizeLayoutSlugPaths } from "./stwWBLL.js";
-import { localizedValue as resolveLocalizedValue } from "./stwLocalization.js";
+import { canonicalLocale, localizedValue as resolveLocalizedValue } from "./stwLocalization.js";
 import { saveWebbase, WebbaseSaveConflict } from "./stwWBOLSave.js";
 import { isWBOLModified, exportWBOL, getWBOLFragmentSizes, registerWBOLExportSource, getWBOLOrigin } from "./stwWBOLExport.js";
 import { WBOL, WBOL_SOURCE } from "./stwWBOL.js";
@@ -526,6 +526,10 @@ async function handleWbolApi(request, session) {
 				if (url.searchParams.get("fallback") === "false") {
 					for (const field of ["name", "slug", "metadata"])
 						if (field in result && element[field]) result[field] = element[field].get(locale) || "";
+					if (developerVisible && element instanceof STWContent && "layout" in result) {
+						const layout = element.layout?.get(locale);
+						result.layout = typeof layout === "string" ? layout : layout?.wbll || "";
+					}
 				}
 				if (developerVisible && url.searchParams.get("layoutRefs") === "slugs" &&
 					element instanceof STWContent && !RAW_LAYOUT_TYPES.has(element.type) && typeof result.layout === "string") {
@@ -838,7 +842,7 @@ async function importWebbaselet(session, parent, xml, mode = "import") {
 	if (blockedByOther(parent, session)) throw new AdminApiError(409, "Destination is blocked by another session");
 	let definition;
 	try {
-		definition = WBOL(xml);
+		definition = WBOL(xml, session.portal.langs[0]);
 	} catch (error) {
 		throw new TypeError(`Invalid WBOL: ${error.message}`);
 	}
@@ -1106,7 +1110,13 @@ function localizedValue(element, field, session) {
 
 function resolveEditingLocale(url, session) {
 	const locales = getSupportedLocales(session);
-	const locale = url.searchParams.has("locale") ? url.searchParams.get("locale") : session.placeholders.get("@@stwlanguage");
+	let locale = url.searchParams.has("locale") ? url.searchParams.get("locale") : session.placeholders.get("@@stwlanguage");
+	if (!url.searchParams.has("locale") && !locales.includes(locale)) {
+		const language = canonicalLocale(locale);
+		locale = locales.find(value => canonicalLocale(value) === language) ||
+			locales.find(value => canonicalLocale(value) === (language && new Intl.Locale(language).language)) ||
+			locales[0];
+	}
 	if (!locale || !locales.includes(locale)) {
 		throw new TypeError(`Unsupported editing locale: ${locale || ""}`);
 	}

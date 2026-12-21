@@ -299,7 +299,7 @@ NODE
 set_env_var_from_stdin() {
   local file="$1"
   local key="$2"
-  "$NODE_BIN" -e '
+  "$NODE_BIN" --input-type=module -e '
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const [file, key] = process.argv.slice(1);
 const val = readFileSync(0, "utf8");
@@ -345,134 +345,6 @@ EOF
   chown root:root "$NODE_LAUNCHER_PATH"
   chmod 755 "$NODE_LAUNCHER_PATH"
   echo "Provisioned Node connector launcher at $NODE_LAUNCHER_PATH"
-}
-
-prompt_mssql_options() {
-  if [ "$(uname -m)" != "x86_64" ]; then
-    echo -e "${RED}Error: Microsoft SQL Server on Linux requires x86_64 (detected $(uname -m)).${NC}" >&2
-    exit 1
-  fi
-  MEM_KB=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
-  if [ "$MEM_KB" -lt 1900000 ]; then
-    echo -e "${RED}Error: Microsoft SQL Server requires at least 2 GB of RAM.${NC}" >&2
-    exit 1
-  fi
-  read -p "Accept Microsoft SQL Server EULA (https://aka.ms/sqlserver-eula)? (y/n) [n]: " MSSQL_EULA
-  MSSQL_EULA=${MSSQL_EULA:-n}
-  if [[ ! "$MSSQL_EULA" =~ ^[Yy]$ ]]; then
-    echo -e "${RED}Error: Microsoft SQL Server EULA must be accepted to install MSSQL.${NC}" >&2
-    exit 1
-  fi
-  echo "Select SQL Server edition:"
-  echo "  1) Express (free, up to 10 GB per database) [default]"
-  echo "  2) Developer (free, non-production use only)"
-  read -p "Choice [1]: " MSSQL_ED_CHOICE
-  MSSQL_ED_CHOICE=${MSSQL_ED_CHOICE:-1}
-  case "$MSSQL_ED_CHOICE" in
-    1) MSSQL_PID="Express" ;;
-    2) MSSQL_PID="Developer" ;;
-    *)
-      echo -e "${RED}Error: Invalid SQL Server edition choice: $MSSQL_ED_CHOICE${NC}" >&2
-      exit 1
-      ;;
-  esac
-}
-
-install_mssql_server() {
-  echo "Installing Microsoft SQL Server ($MSSQL_PID)..."
-  if [ -f /etc/os-release ]; then
-    . /etc/os-release
-  fi
-  if command -v apt-get &> /dev/null && [ "${ID:-}" = "ubuntu" ]; then
-    case "${VERSION_ID:-}" in
-      20.04|22.04) MSSQL_UBUNTU_VER="$VERSION_ID" ;;
-      24.04) MSSQL_UBUNTU_VER="22.04" ;;
-      *)
-        echo -e "${RED}Error: Unsupported Ubuntu version for MSSQL Server: ${VERSION_ID:-unknown}.${NC}" >&2
-        exit 1
-        ;;
-    esac
-    apt-get install -y curl gnupg ca-certificates >/dev/null 2>&1
-    curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor --yes -o /usr/share/keyrings/microsoft-prod.gpg
-    curl -fsSL "https://packages.microsoft.com/config/ubuntu/${MSSQL_UBUNTU_VER}/mssql-server-2022.list" \
-      | sed 's|^deb \[|deb [signed-by=/usr/share/keyrings/microsoft-prod.gpg |; s|^deb http|deb [signed-by=/usr/share/keyrings/microsoft-prod.gpg] http|' \
-      > /etc/apt/sources.list.d/mssql-server-2022.list
-    curl -fsSL "https://packages.microsoft.com/config/ubuntu/${MSSQL_UBUNTU_VER}/prod.list" \
-      | sed 's|^deb \[|deb [signed-by=/usr/share/keyrings/microsoft-prod.gpg |; s|^deb http|deb [signed-by=/usr/share/keyrings/microsoft-prod.gpg] http|' \
-      > /etc/apt/sources.list.d/microsoft-prod.list
-    apt-get update -qq
-    ACCEPT_EULA=Y apt-get install -y mssql-server mssql-tools18 unixodbc-dev >/dev/null 2>&1
-  elif (command -v dnf &> /dev/null || command -v yum &> /dev/null) && [[ "${ID:-} ${ID_LIKE:-}" =~ (rhel|centos|rocky|almalinux) ]]; then
-    RHEL_MAJOR="${VERSION_ID%%.*}"
-    if [ "$RHEL_MAJOR" != "8" ] && [ "$RHEL_MAJOR" != "9" ]; then
-      echo -e "${RED}Error: Unsupported RHEL-family version for MSSQL Server: ${VERSION_ID:-unknown}.${NC}" >&2
-      exit 1
-    fi
-    curl -fsSL "https://packages.microsoft.com/config/rhel/${RHEL_MAJOR}/mssql-server-2022.repo" -o /etc/yum.repos.d/mssql-server-2022.repo
-    curl -fsSL "https://packages.microsoft.com/config/rhel/${RHEL_MAJOR}/prod.repo" -o /etc/yum.repos.d/microsoft-prod.repo
-    if command -v dnf &> /dev/null; then
-      ACCEPT_EULA=Y dnf install -y mssql-server mssql-tools18 unixodbc-devel >/dev/null 2>&1
-    else
-      ACCEPT_EULA=Y yum install -y mssql-server mssql-tools18 unixodbc-devel >/dev/null 2>&1
-    fi
-  else
-    echo -e "${RED}Error: Automated Microsoft SQL Server installation supports Ubuntu 20.04/22.04/24.04 and RHEL/Rocky/Alma 8/9.${NC}" >&2
-    exit 1
-  fi
-
-  MSSQL_SA_PASS="Stw!$(openssl rand -hex 12)9A"
-  MSSQL_SA_PASSWORD="$MSSQL_SA_PASS" MSSQL_PID="$MSSQL_PID" /opt/mssql/bin/mssql-conf -n setup accept-eula >/dev/null 2>&1
-  systemctl enable mssql-server >/dev/null 2>&1
-  systemctl start mssql-server
-
-  echo "Waiting for Microsoft SQL Server to start..."
-  MSSQL_READY=false
-  for _ in $(seq 1 30); do
-    if /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASS" -C -Q "SELECT 1" >/dev/null 2>&1; then
-      MSSQL_READY=true
-      break
-    fi
-    sleep 1
-  done
-  if [ "$MSSQL_READY" != true ]; then
-    unset MSSQL_SA_PASS
-    echo -e "${RED}Error: Microsoft SQL Server is not responding. Check service logs (journalctl -u mssql-server).${NC}" >&2
-    exit 1
-  fi
-
-  EXISTING_MSSQL=$(/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASS" -C -h -1 -W -Q "SET NOCOUNT ON; SELECT 1 FROM sys.databases WHERE name = '$DB_NAME' UNION SELECT 1 FROM sys.server_principals WHERE name = '$DB_USER'" 2>/dev/null | tr -d '[:space:]')
-  if [ -n "$EXISTING_MSSQL" ]; then
-    unset MSSQL_SA_PASS
-    echo -e "${RED}Error: MSSQL login or database '$DB_NAME' already exists; resolve the conflict before installation.${NC}" >&2
-    exit 1
-  fi
-  echo "Microsoft SQL Server ready."
-}
-
-setup_mssql_database() {
-  echo "Setting up Microsoft SQL Server database..."
-  MSSQL_DB_PASS="Stw!$(openssl rand -hex 12)9a"
-  /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASS" -C -b -Q \
-    "CREATE LOGIN [$DB_USER] WITH PASSWORD = N'$MSSQL_DB_PASS', CHECK_POLICY = OFF; CREATE DATABASE [$DB_NAME];"
-  /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASS" -C -b -d "$DB_NAME" -Q \
-    "CREATE USER [$DB_USER] FOR LOGIN [$DB_USER]; ALTER ROLE [db_owner] ADD MEMBER [$DB_USER];"
-
-  STW_CONNECTORS_FILE="$INSTALL_DIR/.data/connectors.json" STW_DB_PASSWORD="$MSSQL_DB_PASS" "$NODE_BIN" --input-type=module <<'NODE'
-import { readFileSync, writeFileSync } from "node:fs";
-const path = process.env.STW_CONNECTORS_FILE;
-const connectors = JSON.parse(readFileSync(path, "utf8"));
-if (!Array.isArray(connectors) || connectors.some((connector) => connector.id === "mssql")) {
-  throw new Error("Cannot add MSSQL connector: invalid configuration or duplicate ID");
-}
-connectors.push({
-  id: "mssql", name: "mssql", type: "mssql",
-  host: "localhost", port: 1433, database: "webspinner",
-  user: "webspinner", password: process.env.STW_DB_PASSWORD
-});
-writeFileSync(path, JSON.stringify(connectors, null, 2) + "\n", { mode: 0o600 });
-NODE
-  unset MSSQL_DB_PASS MSSQL_SA_PASS
-  chmod 600 "$INSTALL_DIR/.data/connectors.json"
 }
 
 prompt_ai_model() {
@@ -686,7 +558,6 @@ if [ -d "$INSTALL_DIR" ] && [ -f "$INSTALL_DIR/stwSpinner.js" ]; then
 fi
 
 INSTALL_POSTGRES=false
-INSTALL_MSSQL=false
 ENABLE_NODE_CONNECTOR=false
 NODE_LAUNCHER_PATH=""
 INSTALL_AI_ASSISTANT=false
@@ -695,7 +566,6 @@ AI_MODEL="gemma3:12b"
 GEMINI_API_KEY=""
 STW_ASSISTANT_TOKEN=""
 STW_ASSISTANT_PORT=11435
-MSSQL_PID="Express"
 DB_NAME="webspinner"
 DB_USER="webspinner"
 
@@ -711,21 +581,6 @@ if [ "$UPGRADE_MODE" = true ]; then
   elif grep -qE '^NODE_LAUNCHER=/usr/local/libexec/webspinner-node-launcher$' "$INSTALL_DIR/.env"; then
     # Keep managed launcher synced with the active Node binary
     provision_node_launcher
-  fi
-
-  HAS_MSSQL_CONNECTOR=false
-  if [ -f "$INSTALL_DIR/.data/connectors.json" ] && "$NODE_BIN" -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.exit(Array.isArray(c)&&c.some(x=>x.id==="mssql")?0:1)' "$INSTALL_DIR/.data/connectors.json" 2>/dev/null; then
-    HAS_MSSQL_CONNECTOR=true
-  fi
-  if [ ! -x /opt/mssql/bin/sqlservr ] && [ "$HAS_MSSQL_CONNECTOR" = false ]; then
-    echo ""
-    read -p "Install Microsoft SQL Server (Linux x86_64)? (y/n) [n]: " UPGRADE_MSSQL_ANSWER
-    UPGRADE_MSSQL_ANSWER=${UPGRADE_MSSQL_ANSWER:-n}
-    if [[ "$UPGRADE_MSSQL_ANSWER" =~ ^[Yy]$ ]]; then
-      INSTALL_MSSQL=true
-      prompt_mssql_options
-      install_mssql_server
-    fi
   fi
 
   if [ -f "$INSTALL_DIR/assistant/server.js" ]; then
@@ -773,27 +628,19 @@ if [ "$UPGRADE_MODE" = false ]; then
   fi
 
   echo ""
-  echo "Select database(s) to install:"
+  echo "Select database to install:"
   echo "  1) PostgreSQL (default)"
-  echo "  2) Microsoft SQL Server (Linux x86_64)"
-  echo "  3) Both PostgreSQL and Microsoft SQL Server"
-  echo "  4) None"
+  echo "  2) None"
   read -p "Choice [1]: " DB_CHOICE
   DB_CHOICE=${DB_CHOICE:-1}
   case "$DB_CHOICE" in
     1) INSTALL_POSTGRES=true ;;
-    2) INSTALL_MSSQL=true ;;
-    3) INSTALL_POSTGRES=true; INSTALL_MSSQL=true ;;
-    4) ;;
+    2) ;;
     *)
       echo -e "${RED}Error: Invalid database selection: $DB_CHOICE${NC}" >&2
       exit 1
       ;;
   esac
-
-  if [ "$INSTALL_MSSQL" = true ]; then
-    prompt_mssql_options
-  fi
 
   echo ""
   read -p "Install Spin the Web AI Assistant? (y/n) [n]: " AI_ANSWER
@@ -864,10 +711,6 @@ if [ "$UPGRADE_MODE" = false ]; then
     fi
   fi
 
-  # Install Microsoft SQL Server if selected
-  if [ "$INSTALL_MSSQL" = true ]; then
-    install_mssql_server
-  fi
 fi
 
 # Create installation directory
@@ -1139,11 +982,6 @@ NODE
 unset DB_PASS
 fi
 
-# Setup Microsoft SQL Server database if selected
-if [ "$INSTALL_MSSQL" = true ]; then
-  setup_mssql_database
-fi
-
 chmod 600 "$INSTALL_DIR/.data/connectors.json" "$INSTALL_DIR/.env"
 
 (
@@ -1189,11 +1027,6 @@ if [ "$UPGRADE_MODE" = true ]; then
     set_env_var "$INSTALL_DIR/.env" "NODE_LAUNCHER" "$NODE_LAUNCHER_PATH"
     chown "$SERVICE_USER" "$INSTALL_DIR/.env"
     chmod 600 "$INSTALL_DIR/.env"
-  fi
-
-  if [ "$INSTALL_MSSQL" = true ]; then
-    setup_mssql_database
-    chown "$SERVICE_USER" "$INSTALL_DIR/.data/connectors.json"
   fi
 
   if [ "$UPDATE_AI_ASSISTANT" = true ]; then
@@ -1308,7 +1141,6 @@ if [ "$UPGRADE_MODE" = true ]; then
     fi
   fi
   [ "$ENABLE_NODE_CONNECTOR" = true ] && echo "Node connector launcher: $NODE_LAUNCHER_PATH"
-  [ "$INSTALL_MSSQL" = true ] && echo "Microsoft SQL Server installed and registered as 'mssql' connector"
   if [ "$INSTALL_AI_ASSISTANT" = true ]; then
     if [ "$AI_PROVIDER" = "gemini" ] && [ -z "$GEMINI_API_KEY" ]; then
       echo "AI Assistant installed (Gemini: $AI_MODEL); configure its API key in Studio before starting it."
@@ -1430,8 +1262,8 @@ Production-ready self-extracting installer for Linux systems. Includes complete 
 - Node.js runtime (with optional restricted \`NODE_LAUNCHER\`)
 - nginx reverse proxy
 - Let's Encrypt SSL/TLS
-- Selectable database (PostgreSQL, Microsoft SQL Server, both, or none)
-- Optional local AI Assistant (Ollama + \`spintheweb/assistant\`)
+- Optional PostgreSQL database
+- Optional AI Assistant (\`spintheweb/assistant\`) using Gemini API or local Ollama
 - systemd service
 
 ### Security

@@ -7100,7 +7100,6 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 					<query connector="wbol" parameters="/"><![CDATA[(
 $lang := "@@stwlanguage";
 $defaultlang := "@@stwdefaultlanguage";
-$multilingual := $count(langs) > 1;
 $escape := function($value) {
 	$replace($replace($replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"), "'", "&#39;")
 };
@@ -7128,7 +7127,7 @@ $tree := function($node, $parentpath) {(
 	$isEVis := $not($isContent) and $hasVis;
 	$evisIcon := $node.type = "Portal" ? "fa-globe" : $node.type = "Area" ? "fa-folder" : $node.type = "Page" ? "fa-file-lines" : ("fa-" & ($node.icon ?: "eye"));
 	$sec := $node.section ?: "";
-	$review := $multilingual and $node.verified = false;
+	$review := $node.verified = false;
 	$editorurl := "/stws/edit/edit";
 	{
 		"url": $editorurl,

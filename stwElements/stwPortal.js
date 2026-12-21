@@ -25,8 +25,8 @@ import { STWIndex } from "./stwIndex.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
 import { debugLog, envGet, readBooleanSetting } from "../stwComponents/stwConfig.js";
 import { registerWebbaselet } from "../stwComponents/stwWebbaselets.js";
-import { WBOL } from "../stwComponents/stwWBOL.js";
-import { initializeWBOLExport, registerWBOLExportSource, exportWBOL } from "../stwComponents/stwWBOLExport.js";
+import { WBOL, WBOL_SOURCE } from "../stwComponents/stwWBOL.js";
+import { initializeWBOLExport, registerWBOLExportSource, exportWBOL, getWBOLExportSources } from "../stwComponents/stwWBOLExport.js";
 import { initializeWebbaseSave, initializeWebbaseletSave } from "../stwComponents/stwWBOLSave.js";
 import { readFileSync } from "node:fs";
 
@@ -43,6 +43,7 @@ class STWPortal extends STWElement {
 	icon = "globe";
 	static #instance;
 	#webbaseletLoads = [];
+	#hasWbolSource;
 	static index = STWIndex;
 	langs;
 	connectors;
@@ -57,6 +58,7 @@ class STWPortal extends STWElement {
 		this.connectors = new Map(Object.entries(portal.connectors || {}));
 		this.mainpage = portal.mainpage;
 		this.version = portal.version || `v1.0.0 ${(new Date()).toISOString()}`;
+		this.#hasWbolSource = Boolean(portal[WBOL_SOURCE]);
 		STWIndex.set(this.uuid, this);
 		initializeWBOLExport(this, portal);
 	}
@@ -105,12 +107,12 @@ class STWPortal extends STWElement {
 				return fetch(url).then((response) => {
 					if (!response.ok) throw new Error(`Could not load webbaselet ${filepath}: HTTP ${response.status}`);
 					return response.text();
-				}).then((text) => load(WBOL(text))).catch((error) => {
+				}).then((text) => load(WBOL(text, this.langs[0]))).catch((error) => {
 					console.error(`${error.name}: ${error.message}`);
 				});
 			else {
 				const source = filepath.trimStart().startsWith("<") ? filepath : readFileSync(filepath, "utf8");
-				load(WBOL(source), filepath.trimStart().startsWith("<") ? "" : filepath, source);
+				load(WBOL(source, this.langs[0]), filepath.trimStart().startsWith("<") ? "" : filepath, source);
 			}
 		} catch (error) {
 			console.error(`${error.name}: ${error.message}`);
@@ -265,6 +267,17 @@ class STWPortal extends STWElement {
 	}
 	update(session, data) {
 		const langs = data.langs === undefined ? this.langs : parseLanguages(data.langs);
+		if (langs[0] !== this.langs[0] && this.#hasWbolSource) {
+			const sources = getWBOLExportSources(this);
+			const hasUntaggedText = node => {
+				if ((node.localName || node.tagName) === "text" && !node.getAttribute("xml:lang")) return true;
+				return Array.from(node.childNodes || []).some(child => child.nodeType === 1 && hasUntaggedText(child));
+			};
+			if ([sources.definition, ...sources.external.map(entry => entry.definition)]
+				.some(definition => hasUntaggedText(definition[WBOL_SOURCE]))) {
+				throw new TypeError("Set explicit xml:lang on untagged text before changing the webbase default language");
+			}
+		}
 		super.update(session, data);
 		this.langs = langs;
 		if (data.connectors) this.connectors = new Map(Object.entries(data.connectors));

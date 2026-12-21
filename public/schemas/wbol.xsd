@@ -453,11 +453,11 @@
 	</xs:complexType>
 
 	<xs:complexType name="LocalizedTextType" mixed="true">
-		<xs:attribute ref="xml:lang" use="required" />
+		<xs:attribute ref="xml:lang" use="optional" />
 	</xs:complexType>
 
 	<xs:complexType name="NameTextType" mixed="true">
-		<xs:attribute ref="xml:lang" use="required" />
+		<xs:attribute ref="xml:lang" use="optional" />
 		<xs:attribute name="slug" type="SlugType" use="required" />
 	</xs:complexType>
 

@@ -32,9 +32,13 @@ services:
       # Upload Configuration
       - MAX_UPLOADSIZE=200
       
-      # Security
+      # Security (.data/.env.docker controls defaults: ALLOW_DEV, ALLOW_ROOT, ALLOW_AI)
       - USERS=./.data/users.json
-      - ALLOW_ROOT=false
+      # - ALLOW_ROOT=false
+
+      # Embedded PostgreSQL (enabled by default; set to false when using an external DB)
+      # - EMBEDDED_POSTGRES=false
+      # - POSTGRES_PASSWORD=secret
       
       # Database Connection (if using external database)
       # - DB_HOST=mysql

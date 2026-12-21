@@ -17,7 +17,7 @@ import { DOMParser } from "@xmldom/xmldom";
 
 const WBOL_SOURCE = Symbol("wbolSource");
 
-function WBOL(source) {
+function WBOL(source, defaultLanguage) {
 	if (!source.trimStart().startsWith("<")) source = readFileSync(source, "utf8");
 
 	const document = new DOMParser({
@@ -41,7 +41,8 @@ function WBOL(source) {
 	switch (localName(root)) {
 		case "webbase":
 		case "webbaselet":
-			result = WBOLFragment(root);
+			result = WBOLFragment(root, defaultLanguage || (localName(root) === "webbase"
+				? root.getAttribute("langs")?.trim().split(/\s+/)[0] : undefined) || "en");
 			Object.defineProperty(result, WBOL_SOURCE, { value: root });
 			return result;
 		default:
@@ -49,7 +50,7 @@ function WBOL(source) {
 	}
 }
 
-function WBOLFragment(element) {
+function WBOLFragment(element, defaultLanguage) {
 	let obj = {};
 	const name = localName(element);
 	if (!["webbase", "webbaselet", "area", "page", "content", "shortcut"].includes(name))
@@ -76,11 +77,11 @@ function WBOLFragment(element) {
 	childElements(element).forEach((child) => {
 		switch (localName(child)) {
 			case "name":
-				obj = Object.assign(parseName(child, name === "webbase"), obj);
+				obj = Object.assign(parseName(child, name === "webbase", defaultLanguage), obj);
 				break;
 			case "layout":
 			case "metadata":
-				obj[localName(child)] = parseText(child);
+				obj[localName(child)] = parseText(child, defaultLanguage);
 				break;
 			case "connectors":
 				obj.connectors = {};
@@ -95,7 +96,7 @@ function WBOLFragment(element) {
 				obj.query = innerText(child);
 				break;
 			case "options":
-				obj.options = parseOptions(child);
+				obj.options = parseOptions(child, defaultLanguage);
 				break;
 			case "roles":
 			case "visibilities":
@@ -105,7 +106,7 @@ function WBOLFragment(element) {
 			case "children":
 				obj.children = [];
 				childElements(child).forEach(
-					(grandchild) => obj.children.push(WBOLFragment(grandchild))
+					(grandchild) => obj.children.push(WBOLFragment(grandchild, defaultLanguage))
 				);
 				break;
 			default:
@@ -124,17 +125,17 @@ function WBOLFragment(element) {
 	return obj;
 }
 
-function parseOptions(wbol) {
+function parseOptions(wbol, defaultLanguage) {
 	const obj = [];
 
 	if (!wbol) return obj;
 	childElements(wbol).filter((option) => localName(option) === "option").forEach((option) => {
 		obj.push({
-			name: parseText(option),
+			name: parseText(option, defaultLanguage),
 			ref: option.getAttribute("ref") ?? void 0,
 			parameters: option.getAttribute("parameters") ?? void 0,
 			visibility: parseVisibility(childElements(option).find(child => localName(child) === "visibility")),
-			options: parseOptions(childElements(option).find((options) => localName(options) === "options") ?? null)
+			options: parseOptions(childElements(option).find((options) => localName(options) === "options") ?? null, defaultLanguage)
 		});
 	});
 	return obj;
@@ -155,20 +156,20 @@ function innerText(wbol) {
 	return wbol.textContent ?? "";
 }
 
-function parseName(wbol, omitSlug = false) {
+function parseName(wbol, omitSlug = false, defaultLanguage) {
 	const obj = omitSlug ? { name: {} } : { name: {}, slug: {} };
 	childElements(wbol).filter((child) => localName(child) === "text").forEach((name) => {
-		const lang = name.getAttribute("xml:lang") || "en";
+		const lang = name.getAttribute("xml:lang") || defaultLanguage;
 		if (!omitSlug) obj.slug[lang] = name.getAttribute("slug") ?? void 0;
 		obj.name[lang] = name.textContent ?? "";
 	});
 	return obj;
 }
 
-function parseText(wbol) {
+function parseText(wbol, defaultLanguage) {
 	const obj = {};
 	childElements(wbol).filter((child) => localName(child) === "text").forEach(
-		(text) => obj[text.getAttribute("xml:lang") || "en"] = text.textContent ?? ""
+		(text) => obj[text.getAttribute("xml:lang") || defaultLanguage] = text.textContent ?? ""
 	);
 	return obj;
 }

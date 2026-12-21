@@ -78,13 +78,13 @@ function saveWebbase(portal) {
 		const previous = existsSync(path) ? readFileSync(path) : null;
 		if (relocated || !entry.path ? previous !== null : !previous || hash(previous) !== entry.sourceHash)
 			throw new WebbaseSaveConflict(`Linked webbaselet file changed or already exists: ${path}`);
-		writes.push({ path, contents: linkedContents, previous, expected: entry.sourceHash, entry, definition: WBOL(linkedContents) });
+		writes.push({ path, contents: linkedContents, previous, expected: entry.sourceHash, entry, definition: WBOL(linkedContents, portal.langs[0]) });
 	}
 	for (const entry of savable.filter(entry => changed.includes(entry.kind))) {
 		if (!existsSync(entry.path) || hash(readFileSync(entry.path)) !== entry.hash)
 			throw new WebbaseSaveConflict(`Webbaselet file changed on disk; restart Webspinner before saving: ${entry.path}`);
 		const webbaseletContents = exportWBOL(portal, entry.element);
-		writes.push({ path: entry.path, contents: webbaseletContents, previous: readFileSync(entry.path), expected: entry.hash, webbaselet: entry, definition: WBOL(webbaseletContents) });
+		writes.push({ path: entry.path, contents: webbaseletContents, previous: readFileSync(entry.path), expected: entry.hash, webbaselet: entry, definition: WBOL(webbaseletContents, portal.langs[0]) });
 	}
 	if (new Set(writes.map(item => resolve(item.path))).size !== writes.length)
 		throw new WebbaseSaveConflict("Multiple webbase sources resolve to the same file");

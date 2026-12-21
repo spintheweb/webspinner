@@ -10,30 +10,42 @@ Build the image locally (no registry push) and run it:
 # 1) Build locally and load into your Docker engine
 bash deployment/build-docker.sh
 
-# 2) Run the local image with persistent data
-docker run --rm \
+# 2) Run the ready-to-go image with persistent data (or pass --run to build-docker.sh)
+docker run -d \
+	--name webspinner-acme \
+	--restart unless-stopped \
 	-p 127.0.0.1:8080:8080 \
-	-e ALLOW_ROOT=true \
 	-v webspinner-data:/app/.data \
 	ghcr.io/spintheweb/webspinner:latest
 ```
 
 Notes:
-- Images are tagged locally as `ghcr.io/spintheweb/webspinner:latest` by default but are not pushed anywhere unless you explicitly use `--push`.
-- Open `http://localhost:8080` and sign in as `root` with the example password `password` to use `/stwc/admin/configuration`.
-- A new empty volume receives the example webbase, connector configuration, users and Docker settings. Existing volume files are not replaced.
-- Docker settings are stored in `/app/.data/.env.docker` and survive container recreation. Changes require a restart; explicitly supplied environment variables take precedence.
-- The example users have a publicly known password. Change or remove them before exposing the service, and disable root access when it is no longer needed. Loopback port binding does not restrict access from other Docker containers.
+- Images are tagged locally as `ghcr.io/spintheweb/webspinner:latest` by default (single local architecture for `--load`). They are not pushed anywhere unless you explicitly use `--push` (which defaults to `linux/amd64,linux/arm64`). Pass `--run` (and optionally `--port <port>`) to start the container right after building.
+- A new empty volume receives the **ACME Corp** starter webbase, demo accounts, embedded PostgreSQL cluster (`/app/.data/pgdata`) seeded with ACME Corp sample tables and data, auto-generated `STW_ASSISTANT_TOKEN`, and Gemini-ready Docker settings. Existing volume files and databases are preserved on restart and never overwritten.
+- Open `http://localhost:8080` to browse the public ACME Corp frontend (Home, Products, About, Contact) and `http://localhost:8080/ai-setup` for the guided Gemini AI Assistant setup page.
+- Demo accounts (all password-protected accounts use password `password`): `root`, `admin` (administrator), `leaddev` (lead developer), `dev` (developer), `employee` (ACME Operations), `supplier` (Supplier Portal), and `customer` (Customer Portal).
+- Embedded PostgreSQL listens only on container loopback (`127.0.0.1:5432`) and registers the `postgres` connector in `/app/.data/connectors.json` on first boot. Set `EMBEDDED_POSTGRES=false` if you want to connect to an external database instead.
+- Docker settings are stored in `/app/.data/.env.docker` and survive container recreation (`ALLOW_DEV=true`, `ALLOW_ROOT=true`, `ALLOW_AI=true`, `STW_ASSISTANT_PROVIDER=gemini`, `STW_ASSISTANT_MODEL=gemini-4-hydrogen`, `STW_ASSISTANT_CLOUD_OK=true`, `STW_ASSISTANT_AUTOSTART=true`). Changes require a restart; explicitly supplied environment variables take precedence.
+- The demo users have a publicly known password and root access is enabled out of the box for local evaluation. Change or remove them and set `ALLOW_ROOT=false` before exposing the service. Loopback port binding does not restrict access from other Docker containers.
 - Environment variables supported include `PORT`, `PORTAL_ROOT`, `WEBBASE`, `COMMON_WEBBASELET`, `ALLOW_ROOT`, and `SESSION_TIMEOUT` (in hours, default 1). HTTP requests, WebSocket messages, and heartbeat responses keep sessions active. After the last WebSocket closes, the session is removed after 30 seconds unless it reconnects sooner.
 - The standard Docker image supports SQL Server username/password connections but omits the native `msnodesqlv8` addon. SQL Server integrated authentication (`windowsAuth`) requires a custom image with that addon, a compatible ODBC driver, and the necessary authentication configuration.
 
 ### Bundled AI Assistant
 
-The image includes the Assistant service, but AI remains disabled by default.
-Webspinner starts the bundled service on demand using its existing managed-service
-support. The service listens only on container loopback; do not publish port 11435.
-Interaction logs are saved in `/app/.data/assistant-interactions.jsonl`, alongside
-the other persistent application data. No training corpus or model is bundled.
+The image includes the Assistant service pre-wired for **Google Gemini** (`gemini-4-hydrogen`
+by default) with `ALLOW_DEV=true`, `ALLOW_AI=true`, `STW_ASSISTANT_CLOUD_OK=true`,
+`STW_ASSISTANT_AUTOSTART=true`, and an auto-generated `STW_ASSISTANT_TOKEN` persisted
+in `/app/.data/.env.docker` on first boot. Webspinner starts the bundled service on
+demand using its managed-service support. The service listens only on container
+loopback; do not publish port 11435. Interaction logs are saved in
+`/app/.data/assistant-interactions.jsonl`, alongside the other persistent application
+data. No training corpus or model is bundled.
+
+Open `http://localhost:8080/ai-setup` for the guided Gemini setup page: sign in as
+`root`, paste your `GEMINI_API_KEY` from Google AI Studio, click **Save Gemini Settings**,
+then **Start** and **Test**. Advanced options remain available at `/stwc/admin/configuration`.
+You can still supply `GEMINI_API_KEY` as a runtime environment variable instead (never as
+a build argument).
 
 Local builds (`build-docker.sh`, `npm run dockerize`, and Compose) use the current
 files in the sibling `../assistant` checkout. Only the service modules, package
@@ -47,11 +59,11 @@ must supply the named context:
 docker build --build-context assistant=../assistant -f deployment/Dockerfile .
 ```
 
-To enable AI, configure `ALLOW_DEV=true`, `ALLOW_AI=true`, and a randomly generated
-`STW_ASSISTANT_TOKEN` of at least 32 characters through the persisted Docker
-settings or runtime environment. For Gemini, also configure `GEMINI_API_KEY`,
-`STW_ASSISTANT_PROVIDER=gemini`, and `STW_ASSISTANT_CLOUD_OK=true`. Supply secrets
-at runtime, never as build arguments.
+To switch providers or override defaults, configure `ALLOW_AI`, `STW_ASSISTANT_TOKEN`
+(at least 32 characters), `STW_ASSISTANT_PROVIDER`, `GEMINI_API_KEY`, and
+`STW_ASSISTANT_CLOUD_OK` through `/ai-setup`, `/stwc/admin/configuration`,
+`/app/.data/.env.docker`, or runtime environment variables. Supply secrets at runtime,
+never as build arguments.
 
 Ollama is **not installed**. To use a separately managed Ollama server, configure
 `STW_ASSISTANT_PROVIDER=ollama`, `STW_ASSISTANT_MODEL` to an installed model,
@@ -193,25 +205,25 @@ sudo bash deployment/release/server.sh
 `build-server.sh` produces a self-extracting installer in the `release/` directory.
 The installer activates Node.js for systemd and login shells, can optionally
 provision a restricted `NODE_LAUNCHER` for the `node` connector, lets you select
-PostgreSQL, Microsoft SQL Server (Linux x86_64), both, or no database, can
-optionally install `spintheweb/assistant` with either Gemini or local Ollama
-(`OLLAMA_NO_CLOUD=1`). Gemini uses `gemini-4-hydrogen`; its API key is optional
+PostgreSQL or no database, and can optionally install `spintheweb/assistant`
+with either Gemini or local Ollama (`OLLAMA_NO_CLOUD=1`). Gemini uses
+`gemini-4-hydrogen`; its API key is optional
 during setup and can be added later by root in Studio's AI Assistant settings.
 Without a key, the installer skips the separate Assistant systemd service.
 Ollama offers a choice of local model. The installer also asks for an initial
-root password. In-place upgrades offer to add `NODE_LAUNCHER`, Microsoft SQL
-Server, or the AI Assistant when not yet configured, and automatically refresh
+root password. In-place upgrades offer to add `NODE_LAUNCHER` or the AI
+Assistant when not yet configured, and automatically refresh
 `/opt/webspinner/assistant` when present (preserving its `.env` and `.data`).
-Fresh installs set `ALLOW_DEV=true` and `ALLOW_ROOT=false`; enable root access
-in the installed `.env` if needed.
+Fresh installs set `ALLOW_DEV=true` and `ALLOW_ROOT=false`; enable root access in
+the installed `.env` if needed.
 Fresh native installations set `TRUST_PROXY=true` for the configured nginx
 proxy. Existing installations must set it in `.env` and restart Webspinner
 when nginx terminates TLS.
-The native Linux installer omits the `msnodesqlv8` addon, as does the standard
-Docker image. SQL Server username/password connections remain available;
-Windows integrated authentication requires a separately provisioned addon and
-compatible driver.
-The installer refuses to reuse an existing `webspinner` database or role.
+The native Linux installer offers PostgreSQL or no database; it does not
+install SQL Server. SQL Server username/password connections can still be
+configured separately; Windows integrated authentication requires a separately
+provisioned addon and compatible driver.
+The installer refuses to reuse an existing PostgreSQL database or role.
 The installer includes example user accounts whose password is `password`.
 Change their passwords or remove the accounts before exposing the server; the
 root account instead uses the password entered during installation. Administrators

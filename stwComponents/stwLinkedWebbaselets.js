@@ -249,7 +249,7 @@ async function loadLinkedWebbaselets(portal, definition, filePath, _externalSour
 				const sourceKey = path || source;
 				if (usedSources.has(sourceKey)) throw new Error(`Recursive or duplicate webbaselet source: ${sourceKey}`);
 				const text = path ? readFileSync(path, "utf8") : await fetchHTTPS(source);
-				const linked = WBOL(text);
+				const linked = WBOL(text, portal.langs[0]);
 				allocated = validateDefinition(linked, uuid);
 				const element = new STWArea(linked);
 				element.parent = portal;
@@ -312,7 +312,7 @@ async function attachLinkedWebbaselet(portal, src) {
 	}
 
 	const text = await fetchHTTPS(source);
-	const linked = WBOL(text);
+	const linked = WBOL(text, portal.langs[0]);
 	const allocated = validateDefinition(linked);
 	if (entries.some(entry => entry.uuid === linked.uuid)) {
 		for (const id of allocated) STWIndex.delete(id);

@@ -174,9 +174,16 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 		return secureResponse("Method not allowed", { status: 405, headers: { Allow: "GET" } });
 	let response = secureResponse(null, { status: 204 });
 	if (request.method === "GET" && (api || !new URL(request.url).searchParams.has("stwActionToken"))) {
-		if (!element && !pathname.includes("/."))
+		if (!element && !pathname.includes("/.")) {
 			response = await serveFile(request, `./public${pathname}`);
-		else if (element?.type === "Page" || element?.type === "Area" || element?.type === "Portal")
+			const destination = request.headers.get("sec-fetch-dest");
+			const mode = request.headers.get("sec-fetch-mode");
+			const navigation = destination ? destination === "document" :
+				mode ? mode === "navigate" :
+					(request.headers.get("accept") || "").split(",").some(value => value.trim().startsWith("text/html"));
+			if (response.status === 404 && navigation)
+				response = secureResponse(null, { status: 303, headers: { Location: "/" } });
+		} else if (element?.type === "Page" || element?.type === "Area" || element?.type === "Portal")
 			response = await resolved.node.serve(request, session, resolved);
 		else if (!api && typeof element?.serveResource === "function" && (typeof element.isResource !== "function" || element.isResource(activeSession, resolved))) {
 			try {

@@ -112,7 +112,7 @@ b(';stwsearch')b(';stwreset')</text></layout>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-13T08:02:06.906Z"
 }</text></metadata></page><page uuid="p6J0NxukuNOpxjfvLNmV7XN" origin="w4xSP56cYx8n53DB5oxNXXH"><name><text xml:lang="it" slug="customer">Customer</text><text xml:lang="en" slug="customer">Customer</text></name><children><content uuid="c3a8OHkGNGvOG4zL6duXjTr" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1.1" verified="false">
-					<name><text xml:lang="en" slug="customer_view">Customer (View)</text><text xml:lang="it" slug="customer">Customer</text></name>
+					<name><text xml:lang="en" slug="customer-view">Customer (View)</text><text xml:lang="it" slug="customer">Customer</text></name>
 					<query connector="mysqlsample">SELECT 
     customerNumber,
     customerName,
@@ -203,7 +203,7 @@ l('Line total')f('#,##0.00')
 </text></layout><metadata><text xml:lang="en">{
 	"modified": "2026-12-15T07:49:09.589Z"
 }</text></metadata></content><content uuid="c3TneKiYzIdM52400uPX7st" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1" verified="false">
-					<name><text xml:lang="en" slug="customer_edit">Customer (Edit)</text><text xml:lang="it" slug="customer">Customer</text></name>
+					<name><text xml:lang="en" slug="customer-edit">Customer (Edit)</text><text xml:lang="it" slug="customer">Customer</text></name>
 					<query connector="mysqlsample">SELECT 
     customerNumber,
     customerName,

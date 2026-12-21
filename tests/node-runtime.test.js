@@ -74,7 +74,8 @@ import { executeImapQuery, executeSmtpAction, parseImapCommand } from "../stwCom
 import { STWSecurity, resolveRoles, resetLoginRateLimits } from "../stwComponents/stwSecurity.js";
 import { STWSession } from "../stwComponents/stwSession.js";
 import { readSessionTimeout, startSessionCleanup, touchSession } from "../stwComponents/stwSessionLifecycle.js";
-import { negotiateLanguage, parseAcceptLanguage } from "../stwComponents/stwLocalization.js";
+import { localizedEntry, negotiateLanguage, parseAcceptLanguage, translate } from "../stwComponents/stwLocalization.js";
+import { invalidateLanguageReview, localizedReviewSnapshot } from "../stwComponents/stwLanguageReview.js";
 import { handleWebSocket } from "../stwComponents/stwWebSocket.js";
 import { registerStudioConnection } from "../stwComponents/stwStudioEvents.js";
 import {
@@ -4228,13 +4229,67 @@ test("localized WBOL properties prefer the session, default, then first availabl
 	assert.throws(() => invalid.getLayout(session), /Syntax error/);
 });
 
-test("language preferences respect order, quality, and supported locale variants", () => {
+test("language preferences preserve requested language and region", () => {
 	const languages = ["it", "en", "pt-BR"];
 	const preferred = parseAcceptLanguage("fr;q=1, pt-BR;q=0.8, en-US;q=0.9, it;q=0, de;q=0.5");
 	assert.deepEqual(preferred, ["fr", "en-US", "pt-BR", "de"]);
-	assert.equal(negotiateLanguage(languages, preferred, "it"), "en");
+	assert.equal(negotiateLanguage(languages, preferred, "it"), "fr");
 	assert.equal(negotiateLanguage(languages, ["PT-br", "en-US"], "it"), "pt-BR");
-	assert.equal(negotiateLanguage(languages, ["fr", "de"], "it"), "it");
+	assert.equal(negotiateLanguage(languages, ["fr", "de"], "it"), "fr");
+	assert.equal(negotiateLanguage(languages, [], "it"), "it");
+});
+
+test("localized source selection respects regional sources and authored overrides", () => {
+	const session = new STWSession("regional-source", {}, { langs: ["it"] });
+	const values = new Map([["it", "Indirizzo"], ["it-US", "Indirizzo US"], ["en-US", "US address"]]);
+	session.setLanguage("ja-US");
+	assert.deepEqual(localizedEntry(values, session), ["it-US", "Indirizzo US"]);
+	session.setLanguage("en-US");
+	assert.deepEqual(localizedEntry(values, session), ["en-US", "US address"]);
+	session.setLanguage("ja-JP");
+	assert.deepEqual(localizedEntry(values, session), ["it", "Indirizzo"]);
+	values.delete("it");
+	values.delete("it-US");
+	assert.deepEqual(localizedEntry(values, session), ["en-US", "US address"]);
+	assert.equal(translate("Indirizzo", "it", "ja-JP"), "Indirizzo");
+});
+
+test("untagged WBOL text uses the webbase or including webbase default", () => {
+	const portal = WBOL('<webbase langs="it en"><name><text>Portale</text></name><children><page><name><text slug="pagina">Pagina</text></name><children><content><layout><text>testo</text></layout><options><option><text>Opzione</text></option></options></content></children></page></children></webbase>');
+	assert.equal(portal.name.it, "Portale");
+	assert.equal(portal.children[0].name.it, "Pagina");
+	assert.equal(portal.children[0].children[0].layout.it, "testo");
+	assert.equal(portal.children[0].children[0].options[0].name.it, "Opzione");
+	const linked = WBOL('<webbaselet langs="en"><name><text>Testo</text></name></webbaselet>', "it");
+	assert.equal(linked.name.it, "Testo");
+});
+
+test("changing the default language rejects untagged WBOL source", () => {
+	const definition = WBOL('<webbase uuid="wUntaggedDefaultTest001" langs="it en"><name><text>Portale</text></name><children/></webbase>');
+	const portal = new STWPortal(definition);
+	const session = new STWSession("default-language-change", {}, portal);
+	try {
+		assert.throws(() => portal.update(session, { langs: ["en", "it"] }), /explicit xml:lang/);
+		assert.deepEqual(portal.langs, ["it", "en"]);
+	} finally {
+		STWIndex.delete(portal.uuid);
+	}
+});
+
+test("language review is invalidated only when an authored override loses its source", () => {
+	const portal = { langs: ["it", "ja-US"] };
+	const element = new STWElement({ type: "Page", name: { it: "Indirizzo", "it-US": "Indirizzo US", "ja-US": "住所" } });
+	let before = localizedReviewSnapshot(element);
+	element.name.set("it", "Indirizzo nuovo");
+	assert.equal(invalidateLanguageReview(element, portal, before), false);
+	before = localizedReviewSnapshot(element);
+	element.name.set("it-US", "Indirizzo USA");
+	assert.equal(invalidateLanguageReview(element, portal, before), true);
+	assert.equal(element.verified, false);
+	const sourceOnly = new STWElement({ type: "Page", name: { it: "Prima" } });
+	before = localizedReviewSnapshot(sourceOnly);
+	sourceOnly.name.set("it", "Dopo");
+	assert.equal(invalidateLanguageReview(sourceOnly, portal, before), false);
 });
 
 test("language route switches the session and reloads the referring page", async () => {
@@ -4276,6 +4331,19 @@ test("language route switches the session and reloads the referring page", async
 		if (hadOwnFind) portal.find = previousFind;
 		else delete portal.find;
 	}
+});
+
+test("missing page navigations redirect home while missing assets return 404", async () => {
+	const session = new STWSession("missing-navigation", {}, STWPortal.instance);
+	const navigation = await handleHttp(new Request("http://localhost/stw-nonexistent-page", {
+		headers: { Accept: "text/html" }
+	}), session, session.sessionId);
+	assert.equal(navigation.status, 303);
+	assert.equal(navigation.headers.get("location"), "/");
+	const asset = await handleHttp(new Request("http://localhost/stw-nonexistent-asset.js", {
+		headers: { Accept: "text/html, */*", "Sec-Fetch-Dest": "script" }
+	}), session, session.sessionId);
+	assert.equal(asset.status, 404);
 });
 
 test("WebSocket associates trigger positions only with modal menus", async () => {
@@ -4378,10 +4446,10 @@ test("WebSocket language negotiation synchronizes the session language placehold
 			resource: "/nonexistent",
 			options: { lang: "en", langs: ["fr-CA", "it-IT", "en"], tz: "UTC" }
 		})));
-		assert.equal(session.placeholders.get("@@stwlanguage"), "it");
-		assert.equal(languageAtLookup, "it");
+		assert.equal(session.placeholders.get("@@stwlanguage"), "fr-CA");
+		assert.equal(languageAtLookup, "fr-CA");
 		session.setPlaceholders(new Request("http://localhost/"));
-		assert.equal(session.placeholders.get("@@stwlanguage"), "it");
+		assert.equal(session.placeholders.get("@@stwlanguage"), "fr-CA");
 		session.setLanguage("it", true);
 		await handlers.get("message")(Buffer.from(JSON.stringify({
 			method: "HEAD",
@@ -7721,7 +7789,9 @@ test("WBOL developer and LeadDeveloper routes enforce their RBV permissions", as
 		const fallbackElement = await (await call(`${tabsId}?locale=de`)).json();
 		assert.equal(fallbackElement.name, "Settings");
 		assert.equal(fallbackElement.layout, "l('English')");
-		assert.equal((await (await call(`${tabsId}?locale=de&fallback=false`)).json()).name, "");
+		const exactElement = await (await call(`${tabsId}?locale=de&fallback=false`)).json();
+		assert.equal(exactElement.name, "");
+		assert.equal(exactElement.layout, "");
 
 		response = await call(`${tabsId}?locale=fr`, "PATCH", {
 			name: "Parametres generaux",

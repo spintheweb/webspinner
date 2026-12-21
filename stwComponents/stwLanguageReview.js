@@ -1,3 +1,5 @@
+import { canonicalLocale, localizedEntry } from "./stwLocalization.js";
+
 function localizedReviewSnapshot(element) {
 	const map = (values, metadata = false) => {
 		if (!(values instanceof Map)) return [];
@@ -31,7 +33,39 @@ function localizedReviewSnapshot(element) {
 }
 
 function invalidateLanguageReview(element, portal, previous) {
-	const changed = portal?.langs?.length > 1 && localizedReviewSnapshot(element) !== previous;
+	const defaultLanguage = canonicalLocale(portal?.langs?.[0]);
+	if (!defaultLanguage) return false;
+	const before = JSON.parse(previous);
+	const after = JSON.parse(localizedReviewSnapshot(element));
+	const defaultBase = new Intl.Locale(defaultLanguage).language;
+	const needsReview = (oldEntries = [], newEntries = []) => {
+		const oldMap = new Map(oldEntries);
+		const newMap = new Map(newEntries);
+		const source = (values, target) => {
+			const candidates = new Map([...values].filter(([locale]) =>
+				canonicalLocale(locale) && new Intl.Locale(locale).language === defaultBase));
+			if (!candidates.size) {
+				for (const [locale, value] of values)
+					if (canonicalLocale(locale) !== canonicalLocale(target)) candidates.set(locale, value);
+			}
+			return localizedEntry(candidates, {
+				placeholders: new Map([["@@stwlanguage", target], ["@@stwdefaultlanguage", defaultLanguage]])
+			});
+		};
+		for (const [locale, value] of oldMap) {
+			const normalized = canonicalLocale(locale);
+			if (!normalized || new Intl.Locale(normalized).language === defaultBase ||
+				!newMap.has(locale) || newMap.get(locale) !== value) continue;
+			if (JSON.stringify(source(oldMap, locale)) !== JSON.stringify(source(newMap, locale)))
+				return true;
+		}
+		return false;
+	};
+	const checkOptions = (oldOptions = [], newOptions = []) =>
+		oldOptions.some(([name, children], index) =>
+			needsReview(name, newOptions[index]?.[0]) || checkOptions(children, newOptions[index]?.[1]));
+	const changed = before.slice(0, 4).some((entries, index) => needsReview(entries, after[index])) ||
+		checkOptions(before[4], after[4]);
 	if (changed)
 		element.verified = false;
 	return Boolean(changed);

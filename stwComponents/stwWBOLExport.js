@@ -214,7 +214,7 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 		const slugChanged = !root && changed(current, previous, "slug");
 		if (nameChanged || slugChanged) {
 			const container = child(node, "name");
-			const old = new Map(elements(container, "text").map(text => [text.getAttribute("xml:lang") || "en", text]));
+			const old = new Map(elements(container, "text").map(text => [text.getAttribute("xml:lang") || portal.langs[0] || "en", text]));
 			const languages = root
 				? new Set(Object.keys(current.name || {}))
 				: new Set([...Object.keys(current.name || {}), ...Object.keys(current.slug || {})]);

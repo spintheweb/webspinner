@@ -1,0 +1,727 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd"
+    uuid="w2qMgX9n6HJeotMwGoQDSTP" mainpage="p4rI565JiGqyrdL4dSaRrqN" protocol="http://" langs="en">
+  <name>
+    <text xml:lang="en">ACME Corp</text>
+  </name>
+  <connectors>
+    <connector id="postgres" queryLanguage="sql" connection-string="" />
+  </connectors>
+  <metadata>
+    <text xml:lang="en"><![CDATA[{
+  "purpose": "Ready-to-go ACME Corp starter portal showcasing a public guest frontend, role-scoped employee/supplier/customer backend portals backed by embedded PostgreSQL, and a guided Gemini AI Assistant setup page.",
+  "domain": "starter-portal"
+}]]></text>
+  </metadata>
+  <visibility>
+    <role id="root" visibility="true" />
+    <role id="administrator" visibility="false" />
+    <role id="guest" visibility="false" />
+    <role id="user" visibility="false" />
+    <role id="developer" visibility="false" />
+    <role id="leaddeveloper" visibility="false" />
+    <role id="seo" visibility="false" />
+    <role id="ai_agent" visibility="false" />
+    <role id="employee" visibility="false" />
+    <role id="supplier" visibility="false" />
+    <role id="customer" visibility="false" />
+  </visibility>
+  <children>
+    <content uuid="c4iu61Ku7VQwfLzIR94ntvQ" origin="w2qMgX9n6HJeotMwGoQDSTP" type="menus" section="header" sequence="1">
+      <name><text xml:lang="en" slug="menu">Menu</text></name>
+      <visibility>
+        <role id="guest" visibility="true" />
+        <role id="user" visibility="true" />
+        <role id="root" visibility="true" />
+      </visibility>
+      <options>
+        <option ref="p4rI565JiGqyrdL4dSaRrqN" />
+        <option ref="p6WphnJ3ANkEsOpzKCYla8S" />
+        <option ref="p0ycAr3pklSEVw3eNNf7SA7" />
+        <option ref="p1Az28IbcZ0LuG5Qe5HyNCG" />
+        <option ref="a0rIKDqhZLnNkdZ6VJSeUel" />
+        <option ref="a5QDGMxeikP2pSxSmXtISug" />
+        <option ref="a45di7VnMfNSpGbhaqwcGP7" />
+        <option ref="p4IvW4Dr6pd8vXl8AmF5hkq" />
+        <option ref="/stwc/users" />
+        <option ref="/stwc/admin/configuration" />
+        <option />
+        <option>
+          <text xml:lang="en"><![CDATA[<i class="fa-light fa-user" title="Sign in" aria-label="Sign in"></i>]]></text>
+          <visibility>
+            <role id="guest" visibility="true" />
+            <role id="user" visibility="false" />
+            <role id="root" visibility="false" />
+          </visibility>
+          <options>
+            <option ref="c1gTN1V3UgEaG6Vp3nWtnwR" />
+          </options>
+        </option>
+      </options>
+    </content>
+
+    <content uuid="c1gTN1V3UgEaG6Vp3nWtnwR" ref="c5NFNrQaPOxr4yZ4Po3oMwV" origin="w2qMgX9n6HJeotMwGoQDSTP" type="shortcut">
+      <name><text xml:lang="en" slug="sign-in">Sign in</text></name>
+      <visibility>
+        <role id="guest" visibility="true" />
+        <role id="user" visibility="false" />
+        <role id="root" visibility="false" />
+      </visibility>
+    </content>
+
+    <content uuid="c5MY4QdT2B7wtkLmDxyu2rO" ref="c3E8j7GKWTKU1z92E74cWfk" origin="w2qMgX9n6HJeotMwGoQDSTP" type="shortcut" section="leftPanel" sequence="1">
+      <name><text xml:lang="en" slug="sign-out">Sign out</text></name>
+      <visibility>
+        <role id="guest" visibility="false" />
+        <role id="user" visibility="true" />
+        <role id="root" visibility="true" />
+      </visibility>
+    </content>
+
+    <content uuid="c4LGc37dEQN8BRMhA3COAwx" origin="w2qMgX9n6HJeotMwGoQDSTP" type="text" section="footer" sequence="1">
+      <name><text xml:lang="en" slug="footer">Footer</text></name>
+      <visibility>
+        <role id="guest" visibility="true" />
+        <role id="user" visibility="true" />
+        <role id="root" visibility="true" />
+      </visibility>
+      <layout>
+        <text xml:lang="en"><![CDATA[<p>ACME Corp &middot; Powered by Spin the Web &amp; Webspinner &middot; Embedded PostgreSQL &middot; <a href="/ai-setup">AI Assistant Setup</a></p>]]></text>
+      </layout>
+    </content>
+
+    <page uuid="p4rI565JiGqyrdL4dSaRrqN" origin="w2qMgX9n6HJeotMwGoQDSTP" sequence="1">
+      <name><text xml:lang="en" slug="home">Home</text></name>
+      <visibility>
+        <role id="guest" visibility="true" />
+        <role id="user" visibility="true" />
+        <role id="root" visibility="true" />
+      </visibility>
+      <metadata>
+        <text xml:lang="en"><![CDATA[{"purpose": "ACME Corp public landing page with featured products from PostgreSQL and ready-to-go demo account instructions."}]]></text>
+      </metadata>
+      <children>
+        <content uuid="c0JsDDlJdDHK6b4DcPJxavs" origin="w2qMgX9n6HJeotMwGoQDSTP" type="text" section="main" sequence="1">
+          <name><text xml:lang="en" slug="welcome">Welcome to ACME Corp</text></name>
+          <visibility>
+            <role id="guest" visibility="true" />
+            <role id="user" visibility="true" />
+            <role id="root" visibility="true" />
+          </visibility>
+          <layout>
+            <text xml:lang="en"><![CDATA[
+<h1>ACME Corp Industrial Solutions</h1>
+<p>Welcome to the ready-to-go <strong>ACME Corp</strong> portal running on Webspinner with an embedded PostgreSQL database, role-based portals, and the bundled Gemini AI Assistant.</p>
+<p>
+  <a href="/products">Browse Products</a> &middot;
+  <a href="/contact">Contact Sales</a> &middot;
+  <a href="/ai-setup">Configure Gemini AI Assistant</a>
+</p>
+]]></text>
+          </layout>
+        </content>
+
+        <content uuid="c6Tt1sDUvDohvjK8HKDfCQ5" origin="w2qMgX9n6HJeotMwGoQDSTP" type="table" section="main" sequence="2">
+          <name><text xml:lang="en" slug="featured-products">Featured Products</text></name>
+          <visibility>
+            <role id="guest" visibility="true" />
+            <role id="user" visibility="true" />
+            <role id="root" visibility="true" />
+          </visibility>
+          <query connector="postgres"><![CDATA[SELECT sku, name, category, unit_price FROM acme_products WHERE active = 1 ORDER BY id LIMIT 4]]></query>
+          <layout>
+            <text xml:lang="en"><![CDATA[\s('caption="Featured Products" rows="4" nodata="No products available."')
+l('SKU')f
+l('Product')f
+l('Category')f
+l('Unit Price (USD)')f('#,##0.00')]]></text>
+          </layout>
+        </content>
+
+        <content uuid="c3gsrKUhC2ys7AZkhDNXIyf" origin="w2qMgX9n6HJeotMwGoQDSTP" type="text" section="main" sequence="3">
+          <name><text xml:lang="en" slug="demo-accounts">Demo Accounts</text></name>
+          <visibility>
+            <role id="guest" visibility="true" />
+            <role id="user" visibility="true" />
+            <role id="root" visibility="true" />
+          </visibility>
+          <layout>
+            <text xml:lang="en"><![CDATA[
+<h2>Ready-to-Go Demo Accounts</h2>
+<p>Use the top-right user icon to sign in. Every seeded password-protected account uses the password <strong>password</strong>:</p>
+<table>
+  <thead>
+    <tr><th>Username</th><th>Roles</th><th>Access</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>root</code></td><td>root</td><td>Full access, AI Assistant setup, Configuration, Studio (<code>Alt+F12</code>)</td></tr>
+    <tr><td><code>admin</code></td><td>administrator</td><td>Operations portal and Users management</td></tr>
+    <tr><td><code>leaddev</code></td><td>leaddeveloper</td><td>Studio (<code>Alt+F12</code>) and developer tooling</td></tr>
+    <tr><td><code>dev</code></td><td>developer</td><td>Studio (<code>Alt+F12</code>)</td></tr>
+    <tr><td><code>employee</code></td><td>employee</td><td>ACME Operations (dashboard, products, orders, POs, inquiries)</td></tr>
+    <tr><td><code>supplier</code></td><td>supplier</td><td>Supplier Portal (assigned purchase orders and supplied products)</td></tr>
+    <tr><td><code>customer</code></td><td>customer</td><td>Customer Portal (orders, new order form, support tickets)</td></tr>
+  </tbody>
+</table>
+<p><strong>Security notice:</strong> Change or remove demo accounts and disable <code>ALLOW_ROOT</code> before exposing this container outside a trusted local environment.</p>
+]]></text>
+          </layout>
+        </content>
+      </children>
+    </page>
+
+    <page uuid="p6WphnJ3ANkEsOpzKCYla8S" origin="w2qMgX9n6HJeotMwGoQDSTP" sequence="2">
+      <name><text xml:lang="en" slug="products">Products</text></name>
+      <visibility>
+        <role id="guest" visibility="true" />
+        <role id="user" visibility="true" />
+        <role id="root" visibility="true" />
+      </visibility>
+      <metadata>
+        <text xml:lang="en"><![CDATA[{"purpose": "Public filterable ACME Corp product catalog queried live from PostgreSQL."}]]></text>
+      </metadata>
+      <children>
+        <content uuid="c2K1xLJ9SSXqXMefjOkqpmx" origin="w2qMgX9n6HJeotMwGoQDSTP" type="text" section="main" sequence="1">
+          <name><text xml:lang="en" slug="catalog-intro">Catalog Overview</text></name>
+          <visibility>
+            <role id="guest" visibility="true" />
+            <role id="user" visibility="true" />
+            <role id="root" visibility="true" />
+          </visibility>
+          <layout>
+            <text xml:lang="en"><![CDATA[<h1>ACME Corp Product Catalog</h1><p>Explore our precision hardware, industrial sensors, automation kits, and safety systems. Filter by category or product name below.</p>]]></text>
+          </layout>
+        </content>
+
+        <content uuid="c64dPqUvQpJCTAAAQY1Xnz8" origin="w2qMgX9n6HJeotMwGoQDSTP" type="table" section="main" sequence="2">
+          <name><text xml:lang="en" slug="product-catalog">Product Catalog</text></name>
+          <visibility>
+            <role id="guest" visibility="true" />
+            <role id="user" visibility="true" />
+            <role id="root" visibility="true" />
+          </visibility>
+          <query connector="postgres"><![CDATA[SELECT sku, name, category, summary, unit_price, stock_qty FROM acme_products WHERE active = 1 { AND [category = '@category'] AND [name ILIKE '%@name%'] } ORDER BY category, name]]></query>
+          <layout>
+            <text xml:lang="en"><![CDATA[\s('caption="Active Products" rows="20" nodata="No products match your filter."')
+l('SKU')f
+l('Product;name')e
+l('Category;category')d(';;2;Precision Hardware;Precision Hardware;Industrial Sensors;Industrial Sensors;Automation Kits;Automation Kits;Safety Systems;Safety Systems')
+l('Summary')f
+l('Unit Price (USD)')f('#,##0.00')
+l('In Stock')f('#,##0')
+b('.;stwfilter')b(';stwreset')]]></text>
+          </layout>
+        </content>
+      </children>
+    </page>
+
+    <page uuid="p0ycAr3pklSEVw3eNNf7SA7" origin="w2qMgX9n6HJeotMwGoQDSTP" sequence="3">
+      <name><text xml:lang="en" slug="about">About</text></name>
+      <visibility>
+        <role id="guest" visibility="true" />
+        <role id="user" visibility="true" />
+        <role id="root" visibility="true" />
+      </visibility>
+      <metadata>
+        <text xml:lang="en"><![CDATA[{"purpose": "Public company overview for ACME Corp."}]]></text>
+      </metadata>
+      <children>
+        <content uuid="c5pwuSHPJO8kLxZEo1MvBkA" origin="w2qMgX9n6HJeotMwGoQDSTP" type="text" section="main" sequence="1">
+          <name><text xml:lang="en" slug="about-acme">About ACME Corp</text></name>
+          <visibility>
+            <role id="guest" visibility="true" />
+            <role id="user" visibility="true" />
+            <role id="root" visibility="true" />
+          </visibility>
+          <layout>
+            <text xml:lang="en"><![CDATA[
+<h1>About ACME Corp</h1>
+<p>Founded to make industrial automation dependable and accessible, ACME Corp designs and supplies precision actuators, smart sensors, turnkey PLC kits, and SIL-rated safety systems for manufacturers worldwide.</p>
+<h2>Capabilities</h2>
+<ul>
+  <li><strong>Precision Hardware:</strong> High-duty linear actuators and CNC-machined coupling components.</li>
+  <li><strong>Industrial Sensing:</strong> Optical proximity and multi-zone thermal monitoring built for harsh environments.</li>
+  <li><strong>Automation &amp; Telemetry:</strong> Modular control bundles and edge gateways for rapid line retrofits.</li>
+  <li><strong>Safety Systems:</strong> Certified relays and optical light curtains protecting modern robotic cells.</li>
+</ul>
+<h2>Global Operations</h2>
+<p>Engineering Headquarters: Chicago, IL &middot; European Distribution: Milan, IT &middot; Nordic Supplier Hub: Gothenburg, SE</p>
+]]></text>
+          </layout>
+        </content>
+      </children>
+    </page>
+
+    <page uuid="p1Az28IbcZ0LuG5Qe5HyNCG" origin="w2qMgX9n6HJeotMwGoQDSTP" sequence="4">
+      <name><text xml:lang="en" slug="contact">Contact</text></name>
+      <visibility>
+        <role id="guest" visibility="true" />
+        <role id="user" visibility="true" />
+        <role id="root" visibility="true" />
+      </visibility>
+      <metadata>
+        <text xml:lang="en"><![CDATA[{"purpose": "Public contact page with a live PostgreSQL-backed inquiry submission form."}]]></text>
+      </metadata>
+      <children>
+        <content uuid="c6VvBkt0dN7yxTRCOx0wxy4" origin="w2qMgX9n6HJeotMwGoQDSTP" type="text" section="main" sequence="1">
+          <name><text xml:lang="en" slug="contact-details">Contact Details</text></name>
+          <visibility>
+            <role id="guest" visibility="true" />
+            <role id="user" visibility="true" />
+            <role id="root" visibility="true" />
+          </visibility>
+          <layout>
+            <text xml:lang="en"><![CDATA[<h1>Contact ACME Corp</h1><p>Email: <code>sales\@acme-corp.example</code> &middot; Phone: <code>+1 (555) 010-2026</code></p><p>Submit an inquiry below. Entries are saved directly to PostgreSQL and appear immediately inside the employee Operations portal.</p>]]></text>
+          </layout>
+        </content>
+
+        <content uuid="c1aR46bYhzZr9LougF64ufE" origin="w2qMgX9n6HJeotMwGoQDSTP" type="form" section="main" sequence="2">
+          <name><text xml:lang="en" slug="inquiry-form">Send an Inquiry</text></name>
+          <visibility>
+            <role id="guest" visibility="true" />
+            <role id="user" visibility="true" />
+            <role id="root" visibility="true" />
+          </visibility>
+          <query connector="postgres"><![CDATA[SELECT id, submitted_by, full_name, email, company, topic, message FROM acme_inquiries WHERE 1 = 0]]></query>
+          <layout>
+            <text xml:lang="en"><![CDATA[\s('caption="Send an Inquiry" key="id"')
+h('id;@@id')h('submitted_by;@@stwlogin')
+l('Full Name')e(';full_name;@@full_name')\a('required')\n
+l('Email')e('email;email;@@email')\a('required')\n
+l('Company')e(';company;@@company')\n
+l('Topic')D('topic;@@topic;2;general;General;sales;Sales & Pricing;support;Technical Support;partnership;Partnership')\n
+l('Message')m('textarea;message;@@message')\a('required rows="4"')\n
+b('/contact;stwinsert;postgres;SELECT id, submitted_by, full_name, email, company, topic, message FROM acme_inquiries')t('Submit Inquiry')]]></text>
+          </layout>
+        </content>
+      </children>
+    </page>
+
+    <page uuid="p4IvW4Dr6pd8vXl8AmF5hkq" origin="w2qMgX9n6HJeotMwGoQDSTP" sequence="5">
+      <name><text xml:lang="en" slug="ai-setup">AI Setup</text></name>
+      <visibility>
+        <role id="guest" visibility="true" />
+        <role id="user" visibility="true" />
+        <role id="root" visibility="true" />
+      </visibility>
+      <metadata>
+        <text xml:lang="en"><![CDATA[{"purpose": "Guided configuration page for enabling the bundled Gemini AI Assistant in Webspinner Docker deployments."}]]></text>
+      </metadata>
+      <children>
+        <content uuid="c6kq8PA3iWQPDOzgEIXAl0q" origin="w2qMgX9n6HJeotMwGoQDSTP" type="text" section="main" sequence="1">
+          <name><text xml:lang="en" slug="gemini-guide">Gemini AI Assistant Setup Guide</text></name>
+          <visibility>
+            <role id="guest" visibility="true" />
+            <role id="user" visibility="true" />
+            <role id="root" visibility="true" />
+          </visibility>
+          <layout>
+            <text xml:lang="en"><![CDATA[
+<h1>Gemini AI Assistant Setup</h1>
+<p>This container ships with the Spin the Web AI Assistant pre-wired for <strong>Google Gemini</strong> (<code>gemini-4-hydrogen</code> by default) and an auto-generated internal token.</p>
+<ol>
+  <li><strong>Get a Gemini API key</strong> from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.</li>
+  <li><strong>Sign in as <code>root</code></strong> (default password: <code>password</code>) using the top-right user menu.</li>
+  <li><strong>Enter your key below</strong>, confirm the model and <code>ALLOW_AI = true</code>, and click <strong>Save Gemini Settings</strong>.</li>
+  <li><strong>Click Start &amp; Test</strong> to launch the managed Assistant service on container loopback and verify connectivity.</li>
+  <li><strong>Open Studio</strong> with <code>Alt+F12</code> (as <code>root</code>, <code>leaddev</code>, or <code>dev</code>) to use the AI Assistant directly on this portal.</li>
+</ol>
+<p>Settings and the generated <code>STW_ASSISTANT_TOKEN</code> persist inside <code>/app/.data/.env.docker</code> on the data volume. You can also manage advanced options (port, remote URL, Ollama host, privacy cap) in <a href="/stwc/admin/configuration">Configuration &rarr; AI Assistant</a>.</p>
+]]></text>
+          </layout>
+        </content>
+
+        <content uuid="c6vDmA6KJ8jdWiboFdTs9OM" origin="w2qMgX9n6HJeotMwGoQDSTP" type="form" section="main" sequence="2">
+          <name><text xml:lang="en" slug="gemini-configuration">Gemini Configuration</text></name>
+          <visibility>
+            <role id="guest" visibility="false" />
+            <role id="user" visibility="false" />
+            <role id="root" visibility="true" />
+          </visibility>
+          <query connector="wbol" parameters="/assistant/admin"><![CDATA[{
+  "is_unauthorized": ($not(running) and status = "unauthorized") ? " " : "",
+  "is_stopped": ($not(running) and status != "unauthorized") ? " " : "",
+  "scope_managed": (running and managed) ? $string(pid) : "",
+  "scope_external": (running and $not(managed) and isLoopback) ? " " : "",
+  "scope_remote": (running and $not(managed) and $not(isLoopback)) ? " " : "",
+  "endpoint": endpoint ? endpoint : "",
+  "live_provider_model": (running and liveProvider and liveModel) ? (liveProvider & ": " & liveModel) : "",
+  "live_provider_default": (running and liveProvider and $not(liveModel)) ? liveProvider : "",
+  "script_missing": ($not(running) and isLoopback and $not(scriptFound)) ? " " : "",
+  "can_autostart": ($not(running) and ($not(isLoopback) or scriptFound) and canAutostart) ? " " : "",
+  "has_api_key": config.hasApiKey ? " " : "",
+  "no_api_key": config.hasApiKey ? "" : " ",
+  "has_token": config.hasToken ? " " : "",
+  "no_token": config.hasToken ? "" : " ",
+  "allow_ai": config.ALLOW_AI,
+  "provider": config.STW_ASSISTANT_PROVIDER,
+  "model": config.STW_ASSISTANT_MODEL,
+  "cloud_ok": config.STW_ASSISTANT_CLOUD_OK,
+  "autostart": config.STW_ASSISTANT_AUTOSTART,
+  "disable_start": (running or $not(isLoopback) or $not(scriptFound)) ? "disabled" : "",
+  "disable_restart": ($not(isLoopback) or $not(scriptFound)) ? "disabled" : "",
+  "disable_stop": managed ? "" : "disabled"
+}]]></query>
+          <metadata>
+            <text xml:lang="en"><![CDATA[{"purpose": "Root-only live configuration form for saving the Gemini API key and starting, restarting, stopping, or testing the bundled AI Assistant."}]]></text>
+          </metadata>
+          <layout>
+            <text xml:lang="en"><![CDATA[\s('caption="Gemini Configuration"')
+\nv(';;"{<i class='fa-light fa-circle-check' aria-hidden='true'></i> Running (managed, PID @@scope_managed)}{<i class='fa-light fa-circle-check' aria-hidden='true'></i> Running (external)@@scope_external}{<i class='fa-light fa-circle-check' aria-hidden='true'></i> Running (remote)@@scope_remote}{<i class='fa-light fa-triangle-exclamation' aria-hidden='true'></i> Token mismatch@@is_unauthorized}{<i class='fa-light fa-circle-stop' aria-hidden='true'></i> Stopped@@is_stopped}"')\a('data-stw-ai-status')v(';;"{ · @@endpoint}{ · @@live_provider_model}{ · @@live_provider_default: default}{ · local assistant/server.js not found@@script_missing}{ · auto-starts on first prompt@@can_autostart}"')\a('data-stw-ai-meta')
+b('.;stwsubmit;wbol;/assistant/admin?action=start')\a('@@disable_start')t('Start')
+b('.;stwsubmit;wbol;/assistant/admin?action=restart')\a('@@disable_restart')t('Restart')
+b('.;stwsubmit;wbol;/assistant/admin?action=stop')\a('@@disable_stop')t('Stop')
+b('.;stwsubmit;wbol;/assistant/admin?action=test')t('Test')
+\nL('ALLOW_AI')D('ALLOW_AI;@@allow_ai;1;false;true')
+L('Provider')D('STW_ASSISTANT_PROVIDER;@@provider;1;gemini;ollama')
+L('Model')e('text;STW_ASSISTANT_MODEL;@@model;1;gemini-4-hydrogen;gemini-4-argon;gemini-4-neon;gemini-4-carbon')\a('placeholder="e.g. gemini-4-hydrogen"')
+\nL('Gemini API Key')w('GEMINI_API_KEY')\a('autocomplete="new-password" placeholder="{Configured@@has_api_key(leave blank to keep)}{Paste Gemini API key@@no_api_key}"')
+L('Cloud AI Allowed')D('STW_ASSISTANT_CLOUD_OK;@@cloud_ok;1;true;false')
+L('Auto-start on Prompt')D('STW_ASSISTANT_AUTOSTART;@@autostart;1;true;false')
+\nc('clearApiKey;;2;true;Clear stored Gemini API key')
+v(';;"{Token: configured@@has_token}{Token: auto-generated on save/start@@no_token}"')\a('')
+b('.;stwupdate;wbol;/assistant/admin')t('Save Gemini Settings')]]></text>
+          </layout>
+        </content>
+
+        <content uuid="c1Vm0BmkL0JaEWkyE9TUbyX" origin="w2qMgX9n6HJeotMwGoQDSTP" type="text" section="main" sequence="2.1">
+          <name><text xml:lang="en" slug="gemini-sign-in-required">Sign in as root to configure</text></name>
+          <visibility>
+            <role id="guest" visibility="true" />
+            <role id="user" visibility="true" />
+            <role id="root" visibility="false" />
+          </visibility>
+          <layout>
+            <text xml:lang="en"><![CDATA[<p><strong>Root access required:</strong> Sign in as <code>root</code> (default password: <code>password</code>) using the top-right user menu to enter your Gemini API key and control the AI Assistant from this page.</p>]]></text>
+          </layout>
+        </content>
+      </children>
+    </page>
+
+    <area uuid="a0rIKDqhZLnNkdZ6VJSeUel" origin="w2qMgX9n6HJeotMwGoQDSTP" mainpage="p4ULgIqICV8o7nFClKQKJHN" sequence="10">
+      <name><text xml:lang="en" slug="operations">Operations</text></name>
+      <visibility>
+        <role id="guest" visibility="false" />
+        <role id="employee" visibility="true" />
+        <role id="administrator" visibility="true" />
+        <role id="root" visibility="true" />
+      </visibility>
+      <metadata>
+        <text xml:lang="en"><![CDATA[{"purpose": "Internal ACME Corp operations back-office area for employees, administrators, and root."}]]></text>
+      </metadata>
+      <children>
+        <content uuid="c1aTyR1Qe0BJ6GyxuaEsf1q" origin="a0rIKDqhZLnNkdZ6VJSeUel" type="menus" section="leftPanel" sequence="2">
+          <name><text xml:lang="en" slug="operations-menu">Operations</text></name>
+          <layout>
+            <text xml:lang="en"><![CDATA[\s('caption="Operations" mode="vertical"')]]></text>
+          </layout>
+          <options>
+            <option ref="p4ULgIqICV8o7nFClKQKJHN" />
+            <option ref="p2XP1Kbj8wF9E0ZdKSvnLDC" />
+            <option ref="p5e38Up0ZCc7bHGm8BXcWkb" />
+            <option ref="p6HJg5awe0MpbxysXXfyGvY" />
+            <option ref="p0SM2feIY4GjytSroKxhFlv" />
+          </options>
+        </content>
+
+        <page uuid="p4ULgIqICV8o7nFClKQKJHN" origin="a0rIKDqhZLnNkdZ6VJSeUel" sequence="1">
+          <name><text xml:lang="en" slug="dashboard">Dashboard</text></name>
+          <children>
+            <content uuid="c4FkkJOXKVTQEpbxBS8g8OJ" origin="a0rIKDqhZLnNkdZ6VJSeUel" type="table" section="main" sequence="1">
+              <name><text xml:lang="en" slug="orders-by-status">Orders by Status</text></name>
+              <query connector="postgres"><![CDATA[SELECT status, COUNT(*) AS order_count, COALESCE(SUM(quantity * unit_price), 0) AS total_value FROM acme_orders GROUP BY status ORDER BY status]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="Customer Orders by Status" rows="10" nodata="No orders found."')
+l('Status')n('2;pending;Pending;approved;Approved;processing;Processing;shipped;Shipped;delivered;Delivered;cancelled;Cancelled')
+l('Orders')f('#,##0')
+l('Total Value (USD)')f('#,##0.00')]]></text>
+              </layout>
+            </content>
+
+            <content uuid="c1F0MsVq11ubwRKr9OOdkU9" origin="a0rIKDqhZLnNkdZ6VJSeUel" type="table" section="main" sequence="2">
+              <name><text xml:lang="en" slug="open-inquiries">Open Inquiries</text></name>
+              <query connector="postgres"><![CDATA[SELECT created_on, full_name, company, topic, status, message FROM acme_inquiries WHERE status IN ('new', 'in_review') ORDER BY created_on DESC]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="Open Inquiries & Support Tickets" rows="10" nodata="No open inquiries."')
+l('Date')f('yyyy-MM-dd')
+l('Name')f
+l('Company')f
+l('Topic')n('2;general;General;sales;Sales;support;Support;order;Order;partnership;Partnership')
+l('Status')n('2;new;New;in_review;In review;replied;Replied;closed;Closed')
+l('Message')f]]></text>
+              </layout>
+            </content>
+
+            <content uuid="c5VR5D7dF3n1QqJbr5RXLgd" origin="a0rIKDqhZLnNkdZ6VJSeUel" type="table" section="main" sequence="3">
+              <name><text xml:lang="en" slug="low-stock-products">Low-Stock Products</text></name>
+              <query connector="postgres"><![CDATA[SELECT sku, name, category, stock_qty, supplier_login FROM acme_products WHERE stock_qty < 25 ORDER BY stock_qty ASC]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="Low-Stock Alerts (< 25 units)" rows="10" nodata="All products are sufficiently stocked."')
+l('SKU')f
+l('Product')f
+l('Category')f
+l('In Stock')f('#,##0')
+l('Supplier')f]]></text>
+              </layout>
+            </content>
+          </children>
+        </page>
+
+        <page uuid="p2XP1Kbj8wF9E0ZdKSvnLDC" origin="a0rIKDqhZLnNkdZ6VJSeUel" sequence="2">
+          <name><text xml:lang="en" slug="products">Products &amp; Stock</text></name>
+          <children>
+            <content uuid="c7CF1iPlgXmZ51IPuDNEtc4" origin="a0rIKDqhZLnNkdZ6VJSeUel" type="table" section="main" sequence="1">
+              <name><text xml:lang="en" slug="products-management">Products &amp; Stock</text></name>
+              <query connector="postgres"><![CDATA[SELECT id, sku, name, category, summary, unit_price, stock_qty, supplier_login, active FROM acme_products { WHERE [category = '@category'] AND [name ILIKE '%@name%'] } ORDER BY sku]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="Products & Stock" key="id" rows="20" nodata="No products match the current filter."')
+>
+l('SKU;sku')e
+l('Name;name')e
+l('Category;category')d(';;2;Precision Hardware;Precision Hardware;Industrial Sensors;Industrial Sensors;Automation Kits;Automation Kits;Safety Systems;Safety Systems')
+l('Summary')e
+l('Unit Price')e('0.00')
+l('Stock')e('0')
+l('Supplier')e
+l('Active')D(';;2;1;Yes;0;No')
+b('.;stwfilter')b(';stwreset')b('.;stwinsert;postgres;SELECT id, sku, name, category, summary, unit_price, stock_qty, supplier_login, active FROM acme_products')b('.;stwupdate;postgres;SELECT id, sku, name, category, summary, unit_price, stock_qty, supplier_login, active FROM acme_products')b('.;stwdelete;postgres;SELECT id FROM acme_products')]]></text>
+              </layout>
+            </content>
+          </children>
+        </page>
+
+        <page uuid="p5e38Up0ZCc7bHGm8BXcWkb" origin="a0rIKDqhZLnNkdZ6VJSeUel" sequence="3">
+          <name><text xml:lang="en" slug="orders">Customer Orders</text></name>
+          <children>
+            <content uuid="c7F5mL6BVqfBxpu4lnIzuez" origin="a0rIKDqhZLnNkdZ6VJSeUel" type="table" section="main" sequence="1">
+              <name><text xml:lang="en" slug="orders-management">Customer Orders</text></name>
+              <query connector="postgres"><![CDATA[SELECT id, order_code, customer_login, customer_company, product_id, quantity, unit_price, status, order_date, notes FROM acme_orders { WHERE [status = '@status'] AND [customer_company ILIKE '%@customer_company%'] } ORDER BY order_date DESC, id DESC]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="Customer Orders" key="id" rows="20" nodata="No customer orders found."')
+>
+l('Order Code')f
+l('Customer Login')e
+l('Company;customer_company')e
+l('Product')d(';;postgres;SELECT id, name FROM acme_products ORDER BY name')
+l('Qty')e('0')
+l('Unit Price')e('0.00')
+l('Status;status')D(';;2;pending;Pending;approved;Approved;processing;Processing;shipped;Shipped;delivered;Delivered;cancelled;Cancelled')
+l('Order Date')e('date')
+l('Notes')e
+b('.;stwfilter')b(';stwreset')b('.;stwinsert;postgres;SELECT id, customer_login, customer_company, product_id, quantity, unit_price, status, order_date, notes FROM acme_orders')b('.;stwupdate;postgres;SELECT id, customer_login, customer_company, product_id, quantity, unit_price, status, order_date, notes FROM acme_orders')b('.;stwdelete;postgres;SELECT id FROM acme_orders')]]></text>
+              </layout>
+            </content>
+          </children>
+        </page>
+
+        <page uuid="p6HJg5awe0MpbxysXXfyGvY" origin="a0rIKDqhZLnNkdZ6VJSeUel" sequence="4">
+          <name><text xml:lang="en" slug="purchase-orders">Supplier POs</text></name>
+          <children>
+            <content uuid="c3Ejwf2Z5t7bJonXdUFjNrI" origin="a0rIKDqhZLnNkdZ6VJSeUel" type="table" section="main" sequence="1">
+              <name><text xml:lang="en" slug="pos-management">Supplier Purchase Orders</text></name>
+              <query connector="postgres"><![CDATA[SELECT id, po_code, supplier_login, supplier_company, product_id, quantity, expected_date, status, tracking_ref, notes FROM acme_purchase_orders { WHERE [status = '@status'] AND [supplier_company ILIKE '%@supplier_company%'] } ORDER BY expected_date ASC, id DESC]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="Supplier Purchase Orders" key="id" rows="20" nodata="No purchase orders found."')
+>
+l('PO Code')f
+l('Supplier Login')e
+l('Company;supplier_company')e
+l('Product')d(';;postgres;SELECT id, name FROM acme_products ORDER BY name')
+l('Qty')e('0')
+l('Expected Date')e('date')
+l('Status;status')D(';;2;requested;Requested;confirmed;Confirmed;in_transit;In transit;received;Received;cancelled;Cancelled')
+l('Tracking Ref')e
+l('Notes')e
+b('.;stwfilter')b(';stwreset')b('.;stwinsert;postgres;SELECT id, supplier_login, supplier_company, product_id, quantity, expected_date, status, tracking_ref, notes FROM acme_purchase_orders')b('.;stwupdate;postgres;SELECT id, supplier_login, supplier_company, product_id, quantity, expected_date, status, tracking_ref, notes FROM acme_purchase_orders')b('.;stwdelete;postgres;SELECT id FROM acme_purchase_orders')]]></text>
+              </layout>
+            </content>
+          </children>
+        </page>
+
+        <page uuid="p0SM2feIY4GjytSroKxhFlv" origin="a0rIKDqhZLnNkdZ6VJSeUel" sequence="5">
+          <name><text xml:lang="en" slug="inquiries">Inquiries</text></name>
+          <children>
+            <content uuid="c5uQriPyB30GlWqCjVt5UKC" origin="a0rIKDqhZLnNkdZ6VJSeUel" type="table" section="main" sequence="1">
+              <name><text xml:lang="en" slug="inquiries-triage">Inquiries &amp; Tickets</text></name>
+              <query connector="postgres"><![CDATA[SELECT id, created_on, submitted_by, full_name, email, company, topic, message, status FROM acme_inquiries { WHERE [status = '@status'] AND [topic = '@topic'] } ORDER BY created_on DESC, id DESC]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="Inquiries & Support Tickets" key="id" rows="20" nodata="No inquiries found."')
+>
+l('Date')f('yyyy-MM-dd')
+l('Submitted By')f
+l('Name')f
+l('Email')f
+l('Company')f
+l('Topic;topic')d(';;2;general;General;sales;Sales;support;Support;order;Order;partnership;Partnership')
+l('Message')f
+l('Status;status')D(';;2;new;New;in_review;In review;replied;Replied;closed;Closed')
+b('.;stwfilter')b(';stwreset')b('.;stwupdate;postgres;SELECT id, status FROM acme_inquiries')b('.;stwdelete;postgres;SELECT id FROM acme_inquiries')]]></text>
+              </layout>
+            </content>
+          </children>
+        </page>
+      </children>
+    </area>
+
+    <area uuid="a5QDGMxeikP2pSxSmXtISug" origin="w2qMgX9n6HJeotMwGoQDSTP" mainpage="p5ij0YyReyvnoMNqH3GGjqw" sequence="20">
+      <name><text xml:lang="en" slug="supplier-portal">Supplier Portal</text></name>
+      <visibility>
+        <role id="guest" visibility="false" />
+        <role id="supplier" visibility="true" />
+        <role id="root" visibility="true" />
+      </visibility>
+      <metadata>
+        <text xml:lang="en"><![CDATA[{"purpose": "Role-scoped portal where suppliers track assigned purchase orders and supplied catalog items."}]]></text>
+      </metadata>
+      <children>
+        <content uuid="c0d5YDT2wg39md1u3S8ZyZy" origin="a5QDGMxeikP2pSxSmXtISug" type="menus" section="leftPanel" sequence="2">
+          <name><text xml:lang="en" slug="supplier-menu">Supplier Portal</text></name>
+          <layout>
+            <text xml:lang="en"><![CDATA[\s('caption="Supplier Portal" mode="vertical"')]]></text>
+          </layout>
+          <options>
+            <option ref="p5ij0YyReyvnoMNqH3GGjqw" />
+            <option ref="p3qeJdUT1JnztKv1bNc1W7U" />
+          </options>
+        </content>
+
+        <page uuid="p5ij0YyReyvnoMNqH3GGjqw" origin="a5QDGMxeikP2pSxSmXtISug" sequence="1">
+          <name><text xml:lang="en" slug="purchase-orders">Purchase Orders</text></name>
+          <children>
+            <content uuid="c5dkfth30qB3wC6FEooWd0n" origin="a5QDGMxeikP2pSxSmXtISug" type="table" section="main" sequence="1">
+              <name><text xml:lang="en" slug="assigned-pos">Assigned Purchase Orders</text></name>
+              <query connector="postgres"><![CDATA[SELECT id, po_code, supplier_company, product_id, quantity, expected_date, status, tracking_ref, notes FROM acme_purchase_orders WHERE (supplier_login = '@@stwlogin' OR '@@stwlogin' = 'root') ORDER BY expected_date ASC]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="Assigned Purchase Orders" key="id" rows="20" nodata="No purchase orders are currently assigned to your account."')
+>
+l('PO Code')f
+l('Company')f
+l('Product')n('postgres;SELECT id, name FROM acme_products ORDER BY name')
+l('Qty')f('#,##0')
+l('Expected Date')f('yyyy-MM-dd')
+l('Status')D(';;2;requested;Requested;confirmed;Confirmed;in_transit;In transit;received;Received')
+l('Tracking Ref')e
+l('Notes')e
+b('.;stwupdate;postgres;SELECT id, status, tracking_ref, notes FROM acme_purchase_orders')]]></text>
+              </layout>
+            </content>
+          </children>
+        </page>
+
+        <page uuid="p3qeJdUT1JnztKv1bNc1W7U" origin="a5QDGMxeikP2pSxSmXtISug" sequence="2">
+          <name><text xml:lang="en" slug="products">Supplied Products</text></name>
+          <children>
+            <content uuid="c0cN0bcIHnTK0dMo0zjiAL1" origin="a5QDGMxeikP2pSxSmXtISug" type="table" section="main" sequence="1">
+              <name><text xml:lang="en" slug="supplied-products">Supplied Products</text></name>
+              <query connector="postgres"><![CDATA[SELECT sku, name, category, unit_price, stock_qty, active FROM acme_products WHERE (supplier_login = '@@stwlogin' OR '@@stwlogin' = 'root') ORDER BY sku]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="Supplied Catalog Items" rows="20" nodata="No products are assigned to your supplier account."')
+l('SKU')f
+l('Product')f
+l('Category')f
+l('Unit Price (USD)')f('#,##0.00')
+l('Current Stock')f('#,##0')
+l('Active')n('2;1;Yes;0;No')]]></text>
+              </layout>
+            </content>
+          </children>
+        </page>
+      </children>
+    </area>
+
+    <area uuid="a45di7VnMfNSpGbhaqwcGP7" origin="w2qMgX9n6HJeotMwGoQDSTP" mainpage="p6pAgHwpS4JpVHtM7eH37XX" sequence="30">
+      <name><text xml:lang="en" slug="customer-portal">Customer Portal</text></name>
+      <visibility>
+        <role id="guest" visibility="false" />
+        <role id="customer" visibility="true" />
+        <role id="root" visibility="true" />
+      </visibility>
+      <metadata>
+        <text xml:lang="en"><![CDATA[{"purpose": "Role-scoped self-service portal for customers to review orders, submit new orders, and open support tickets."}]]></text>
+      </metadata>
+      <children>
+        <content uuid="c09MOaHvnTpzLzD7JuOT1Pu" origin="a45di7VnMfNSpGbhaqwcGP7" type="menus" section="leftPanel" sequence="2">
+          <name><text xml:lang="en" slug="customer-menu">Customer Portal</text></name>
+          <layout>
+            <text xml:lang="en"><![CDATA[\s('caption="Customer Portal" mode="vertical"')]]></text>
+          </layout>
+          <options>
+            <option ref="p6pAgHwpS4JpVHtM7eH37XX" />
+            <option ref="p6SSLb4GfpL2zac2q5C7yhB" />
+            <option ref="p4XG0q3x6juqWhX28AHZLYy" />
+          </options>
+        </content>
+
+        <page uuid="p6pAgHwpS4JpVHtM7eH37XX" origin="a45di7VnMfNSpGbhaqwcGP7" sequence="1">
+          <name><text xml:lang="en" slug="orders">My Orders</text></name>
+          <children>
+            <content uuid="c2nyrktpiX2CYihGkAvHaIq" origin="a45di7VnMfNSpGbhaqwcGP7" type="table" section="main" sequence="1">
+              <name><text xml:lang="en" slug="my-orders">My Orders</text></name>
+              <query connector="postgres"><![CDATA[SELECT order_code, order_date, product_id, quantity, unit_price, status, notes FROM acme_orders WHERE (customer_login = '@@stwlogin' OR '@@stwlogin' = 'root') ORDER BY order_date DESC, id DESC]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="My Orders" rows="20" nodata="You have not placed any orders yet."')
+l('Order Code')f
+l('Order Date')f('yyyy-MM-dd')
+l('Product')n('postgres;SELECT id, name FROM acme_products ORDER BY name')
+l('Qty')f('#,##0')
+l('Unit Price (USD)')f('#,##0.00')
+l('Status')n('2;pending;Pending;approved;Approved;processing;Processing;shipped;Shipped;delivered;Delivered;cancelled;Cancelled')
+l('Notes')f]]></text>
+              </layout>
+            </content>
+          </children>
+        </page>
+
+        <page uuid="p6SSLb4GfpL2zac2q5C7yhB" origin="a45di7VnMfNSpGbhaqwcGP7" sequence="2">
+          <name><text xml:lang="en" slug="new-order">New Order</text></name>
+          <children>
+            <content uuid="c7v964CpuK5YoWWmaiaI1im" origin="a45di7VnMfNSpGbhaqwcGP7" type="form" section="main" sequence="1">
+              <name><text xml:lang="en" slug="place-order">Place an Order</text></name>
+              <query connector="postgres"><![CDATA[SELECT id, customer_login, customer_company, product_id, quantity, status, notes FROM acme_orders WHERE 1 = 0]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="Place a New Order" key="id"')
+h('id;@@id')h('customer_login;@@stwlogin')h('customer_company;@@stwloginname')h('status;pending')
+l('Product')d('product_id;@@product_id;postgres;SELECT id, name FROM acme_products WHERE active = 1 ORDER BY name')\a('required')\n
+l('Quantity')e('number;quantity;@@quantity')\a('required min="1" value="1"')\n
+l('Notes')m('textarea;notes;@@notes')\a('rows="3" placeholder="Delivery dock, voltage spec, or reference PO"')\n
+b('/customer-portal/orders;stwinsert;postgres;SELECT id, customer_login, customer_company, product_id, quantity, status, notes FROM acme_orders')t('Place Order')]]></text>
+              </layout>
+            </content>
+          </children>
+        </page>
+
+        <page uuid="p4XG0q3x6juqWhX28AHZLYy" origin="a45di7VnMfNSpGbhaqwcGP7" sequence="3">
+          <name><text xml:lang="en" slug="support">Support Tickets</text></name>
+          <children>
+            <content uuid="c0ODayTTVWDc2dYnVPQWuen" origin="a45di7VnMfNSpGbhaqwcGP7" type="table" section="main" sequence="1">
+              <name><text xml:lang="en" slug="my-tickets">My Support Tickets</text></name>
+              <query connector="postgres"><![CDATA[SELECT created_on, topic, status, message FROM acme_inquiries WHERE (submitted_by = '@@stwlogin' OR '@@stwlogin' = 'root') ORDER BY created_on DESC, id DESC]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="My Support Tickets" rows="15" nodata="No support tickets submitted yet."')
+l('Date')f('yyyy-MM-dd')
+l('Topic')n('2;general;General;sales;Sales;support;Support;order;Order;partnership;Partnership')
+l('Status')n('2;new;New;in_review;In review;replied;Replied;closed;Closed')
+l('Message')f]]></text>
+              </layout>
+            </content>
+
+            <content uuid="c7CgAOsuc0hbwcOsdM6GWrY" origin="a45di7VnMfNSpGbhaqwcGP7" type="form" section="main" sequence="2">
+              <name><text xml:lang="en" slug="open-ticket">Open a Support Ticket</text></name>
+              <query connector="postgres"><![CDATA[SELECT id, submitted_by, full_name, email, company, topic, message FROM acme_inquiries WHERE 1 = 0]]></query>
+              <layout>
+                <text xml:lang="en"><![CDATA[\s('caption="Open a Support Ticket" key="id"')
+h('id;@@id')h('submitted_by;@@stwlogin')h('full_name;@@stwloginname')h('topic;support')
+l('Email')e('email;email;@@email')\a('required')\n
+l('Company')e(';company;@@company')\n
+l('Message')m('textarea;message;@@message')\a('required rows="4"')\n
+b('/customer-portal/support;stwinsert;postgres;SELECT id, submitted_by, full_name, email, company, topic, message FROM acme_inquiries')t('Open Ticket')]]></text>
+              </layout>
+            </content>
+          </children>
+        </page>
+      </children>
+    </area>
+  </children>
+</webbase>

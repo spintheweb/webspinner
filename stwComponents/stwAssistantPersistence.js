@@ -185,9 +185,9 @@ function childOrCreate(document, parent, name) {
 	return node;
 }
 
-function writeLocalized(document, node, field, locale, value) {
+function writeLocalized(document, node, field, locale, value, defaultLanguage) {
 	const container = childOrCreate(document, node, field === "slug" ? "name" : field);
-	const matches = children(container, "text").filter((text) => (text.getAttribute("xml:lang") || "en") === locale);
+	const matches = children(container, "text").filter((text) => (text.getAttribute("xml:lang") || defaultLanguage) === locale);
 	if (matches.length > 1) throw new Error(`Duplicate ${field} locale in source`);
 	const text = matches[0] || document.createElementNS(node.namespaceURI, "text");
 	if (field === "metadata" && !value) {
@@ -214,7 +214,7 @@ function prepareEditPlan(element, locale, rawChanges, expectedElementHash = null
 	let portal = element;
 	while (portal.parent) portal = portal.parent;
 	const reviewInvalidated = invalidateLanguageReview(shadow, portal, localizedReviewSnapshot(element));
-	return { uuid: element.uuid, element, changes, shadow, reviewInvalidated };
+	return { uuid: element.uuid, element, changes, shadow, reviewInvalidated, defaultLanguage: portal.langs?.[0] || "en" };
 }
 
 function assertDomEditMatchesRunning(sourceParsed, { element, changes }, locale) {
@@ -241,7 +241,7 @@ function assertDomEditMatchesRunning(sourceParsed, { element, changes }, locale)
 	}
 }
 
-function applyEditToDomNode(document, node, changes, locale) {
+function applyEditToDomNode(document, node, changes, locale, defaultLanguage) {
 	for (const [field, value] of Object.entries(changes)) {
 		if (field === "query" || field === "params") {
 			const query = children(node, "query");
@@ -259,7 +259,7 @@ function applyEditToDomNode(document, node, changes, locale) {
 			if (value !== "") node.setAttribute("sequence", value);
 			else node.removeAttribute("sequence");
 		} else {
-			writeLocalized(document, node, field, locale, value);
+			writeLocalized(document, node, field, locale, value, defaultLanguage);
 		}
 	}
 }
@@ -284,12 +284,12 @@ function applyPersistentChanges(element, locale, changes, revision, { webbaseOnl
 	if (source.path !== revision.path || hash(source.source) !== revision.sourceHash) {
 		throw new AssistantConflictError("The element or WBOL source changed since the proposal; request a new proposal");
 	}
-	assertDomEditMatchesRunning(WBOL(source.source), plan, locale);
-	applyEditToDomNode(source.document, source.node, plan.changes, locale);
+	assertDomEditMatchesRunning(WBOL(source.source, plan.defaultLanguage), plan, locale);
+	applyEditToDomNode(source.document, source.node, plan.changes, locale, plan.defaultLanguage);
 	if (plan.reviewInvalidated)
 		source.node.setAttribute("verified", "false");
 	const xml = new XMLSerializer().serializeToString(source.document);
-	const updated = findDefinition(WBOL(xml), element.uuid);
+	const updated = findDefinition(WBOL(xml, plan.defaultLanguage), element.uuid);
 	if (!updated || Object.entries(plan.changes).some(([field, value]) => definitionValue(updated, field, locale) !== value)) {
 		throw new Error("WBOL source did not round-trip the proposed changes");
 	}
@@ -735,7 +735,7 @@ function applyPersistentProposal(portal, locale, { edits = [], creates = [], mov
 	// 3. Edits
 	for (const editPlan of editPlans) {
 		const node = locateSingle(editPlan.uuid);
-		applyEditToDomNode(document, node, editPlan.changes, locale);
+		applyEditToDomNode(document, node, editPlan.changes, locale, editPlan.defaultLanguage);
 		if (editPlan.reviewInvalidated)
 			node.setAttribute("verified", "false");
 	}

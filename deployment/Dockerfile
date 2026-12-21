@@ -3,6 +3,13 @@
 ARG NODE_VERSION=26
 FROM node:${NODE_VERSION}-bookworm-slim
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql postgresql-client ca-certificates \
+    && ln -sfn "$(dirname "$(find /usr/lib/postgresql -maxdepth 3 -name initdb -print -quit)")" /usr/local/pgsql-bin \
+    && rm -rf /var/lib/apt/lists/* /var/lib/postgresql/*
+
+ENV PATH="/usr/local/pgsql-bin:${PATH}"
+
 WORKDIR /app
 COPY package.json package-lock.json ./
 ENV NODE_ENV=production
@@ -16,7 +23,8 @@ COPY public ./public
 COPY webbaselets ./webbaselets
 COPY --from=assistant server.js assistant.js log.js package.json LICENSE README.md ./assistant/
 COPY deployment/entrypoint.sh deployment/docker.env ./deployment/
-COPY deployment/seed/connectors.json deployment/seed/users.json deployment/seed/webbase.wbol ./.data/
+COPY deployment/docker ./deployment/docker
+COPY deployment/docker/connectors.json deployment/docker/users.json deployment/docker/webbase.wbol ./.data/
 COPY LICENSE README.md ./
 
 RUN mkdir -p .cert \
@@ -26,14 +34,15 @@ RUN mkdir -p .cert \
 
 USER node
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD node -e "fetch('http://localhost:' + (process.env.PORT || '8080')).then(() => process.exit(0)).catch(() => process.exit(1))"
+HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://localhost:' + (process.env.PORT || '8080')).then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 ENV PORT=8080
-ENV ALLOW_ROOT=false
-ENV ALLOW_AI=false
 ENV STW_ASSISTANT_SCRIPT=/app/assistant/server.js
 ENV STW_ASSISTANT_LOG=/app/.data/assistant-interactions.jsonl
 ENV SPINNER_ENV=docker
+ENV PGDATA=/app/.data/pgdata
+ENV POSTGRES_DB=webspinner
+ENV POSTGRES_USER=webspinner
 
 ENTRYPOINT ["/app/deployment/entrypoint.sh"]
