@@ -7,7 +7,7 @@
  * synthetic examples. Never executes connectors and never exposes live data,
  * passwords, connector secrets, or user accounts.
  *
- * @author Gemini
+ * @author Giancarlo Trevisan
  * @module stwAgentContract
  * @note Copilot-assisted
  * @license AGPL-3.0-or-later

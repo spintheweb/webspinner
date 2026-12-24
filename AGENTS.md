@@ -22,8 +22,18 @@ runtime. Start with [README.md](README.md),
 - Studio assistant requests are optional and proposal-based. Preserve
   developer review before applying generated WBOL, layouts, or queries. Do
   not expose credentials or unredacted live records to an assistant.
-- Preserve the documented Node.js and WBOL compatibility expectations. For
-  runtime changes, run `npm test`; use `npm run build:client` or
+- Preserve the documented Node.js and WBOL compatibility expectations. When
+  ordering sectioned contents by `sequence` (e.g., in `stwPage.js` or
+  `stwWebSocket.js`), compare numerically (`"2"` before `"10"`) and preserve
+  first-seen section order.
+- When authoring built-in WBOL/WBLL (`stwCommon.wbol`, `stwStudio.wbol`):
+  keep `<query>` commands data-only (no `@@stwlanguage` branching or HTML
+  markup), put localized labels/markup in `<layout><text xml:lang="...">`,
+  keep JS minimal (no DOM/HTML injection or JS localization), preserve native
+  STW CSS/UX, omit redundant `header`/`caption` inside `tabs` panels, and
+  assign distinct integer `sequence` parts to siblings that should render
+  together (same integer part forms an RBV-only exclusive fallback group).
+- For runtime changes, run `npm test`; use `npm run build:client` or
   `npm run dev:tasks` when the affected client assets or schema synchronization
   require them. Do not claim checks that were not run.
 
