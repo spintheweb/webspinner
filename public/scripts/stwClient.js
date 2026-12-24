@@ -20,8 +20,25 @@ const stwPendingStudioBlocks = new Map();
 const stwPendingStudioDeletions = new Set();
 let stwPendingStudioTreeChange = false;
 let stwStudioReady;
+let stwResourcesReady;
+const stwMessages = Object.create(null);
+if (typeof window !== "undefined") window.stwMessages = stwMessages;
 const stwMessageResource = "c8HsLk3VqP0aWm2NyR6DfZ";
 const stwPendingMessages = [];
+
+function stwMsg(key, params) {
+	let text = stwMessages[key];
+	if (typeof text !== "string") return "";
+	if (params && typeof params === "object") {
+		for (const [k, v] of Object.entries(params)) text = text.replaceAll(`{${k}}`, String(v ?? ""));
+	}
+	return text;
+}
+
+function stwTemplate(id, root = document) {
+	const tpl = (root && root !== document ? root.querySelector?.(`#${id}`) : null) || document.getElementById?.(id);
+	return tpl?.content?.firstElementChild?.cloneNode(true) || null;
+}
 
 function stwMessage(message, severity = "info") {
 	const text = message instanceof Error ? message.message : String(message ?? "");
@@ -562,8 +579,11 @@ function _stwSyncDialogExpandState(dialog) {
 	const expanded = dialog.classList.contains("stwDialogExpanded");
 	icon.classList.toggle("fa-expand", !expanded);
 	icon.classList.toggle("fa-compress", expanded);
-	icon.title = expanded ? "Restore dialog" : "Expand dialog";
-	icon.setAttribute("aria-label", icon.title);
+	// Labels are authored in WBOL (data-stw-label-*); the script never contains UI text.
+	const label = expanded ? icon.dataset?.stwLabelRestore : icon.dataset?.stwLabelExpand;
+	if (!label) return;
+	icon.title = label;
+	icon.setAttribute("aria-label", label);
 }
 
 function stwToggleDialogExpand(event) {
@@ -649,6 +669,12 @@ function stwStartWebsocket() {
 				if (typeof data.studioPreviewUrl === "string") sessionStorage.setItem(stwStudioReturnUrlKey, data.studioPreviewUrl);
 				sessionStorage.setItem(stwStudioActiveKey, "true");
 			}
+			if (data.resources && typeof data.resources === "object") {
+				stwResourcesReady = _stwLoadPageResources(data.resources).catch(error => {
+					console.error("Could not load page resources:", error);
+				});
+				await stwResourcesReady;
+			}
 			if (!stwCanStudio) {
 				stwPendingStudioBlocks.clear();
 				stwPendingStudioDeletions.clear();
@@ -657,8 +683,8 @@ function stwStartWebsocket() {
 				return;
 			}
 			stwStudioReady ||= (async () => {
-				if (_isStudioPage()) await _stwLoadStyle("/stws/studio-style");
-				await _stwLoadScript("/stws/studio-script");
+				if (_isStudioPage()) await _stwLoadStyle("/stws/style.css");
+				await _stwLoadScript("/stws/script.js");
 				if (typeof _stwStudioLoadMessages === "function") await _stwStudioLoadMessages();
 			})().catch(error => {
 				stwCanStudio = false;
@@ -685,6 +711,7 @@ function stwStartWebsocket() {
 			return;
 		}
 
+		if (stwResourcesReady) await stwResourcesReady;
 		if (stwStudioReady) await stwStudioReady;
 
 		if (data.method === "STW_TREE_CHANGED") {
@@ -964,6 +991,47 @@ function _stwLoadStyle(href) {
 		document.head.appendChild(l);
 	});
 	return _stwLoading[href];
+}
+
+function _stwLoadTemplates(url) {
+	const key = `templates:${url}`;
+	if (_stwLoading[key]) return _stwLoading[key];
+	_stwLoading[key] = fetch(url, { credentials: "same-origin" }).then(async (res) => {
+		if (!res.ok) throw new Error(`Failed to load templates: ${url} (${res.status})`);
+		const html = await res.text();
+		if (typeof document !== "undefined" && document.body) {
+			let host = document.body.querySelector(`div[data-stw-templates="${CSS.escape ? CSS.escape(url) : url}"]`);
+			if (!host) {
+				host = document.createElement("div");
+				host.hidden = true;
+				host.dataset.stwTemplates = url;
+				document.body.appendChild(host);
+			}
+			host.innerHTML = html;
+		}
+	}).catch((error) => {
+		delete _stwLoading[key];
+		throw error;
+	});
+	return _stwLoading[key];
+}
+
+async function _stwLoadMessages(url) {
+	const res = await fetch(url, { credentials: "same-origin" });
+	if (!res.ok) throw new Error(`Failed to load messages: ${url} (${res.status})`);
+	const data = await res.json();
+	if (data && typeof data === "object" && !Array.isArray(data)) {
+		for (const [k, v] of Object.entries(data)) {
+			if (typeof v === "string") stwMessages[k] = v;
+		}
+	}
+}
+
+async function _stwLoadPageResources(resources) {
+	for (const href of resources.styles || []) await _stwLoadStyle(href);
+	for (const url of resources.templates || []) await _stwLoadTemplates(url);
+	for (const url of resources.messages || []) await _stwLoadMessages(url);
+	for (const src of resources.scripts || []) await _stwLoadScript(src);
 }
 
 window.stwLoadQuill = async function stwLoadQuill() {

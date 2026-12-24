@@ -148,6 +148,13 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 	const clear = node => {
 		while (node.firstChild) node.removeChild(node.firstChild);
 	};
+	const languagesFor = element => {
+		for (let current = element; current; current = current.parent) {
+			if (Array.isArray(current.langs) && current.langs.length)
+				return [...current.langs];
+		}
+		return portal.langs?.length ? [...portal.langs] : ["en"];
+	};
 	const attribute = (node, name, value) => {
 		if (value === undefined || value === null || value === "") node.removeAttribute(name);
 		else node.setAttribute(name, String(value));
@@ -214,7 +221,8 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 		const slugChanged = !root && changed(current, previous, "slug");
 		if (nameChanged || slugChanged) {
 			const container = child(node, "name");
-			const old = new Map(elements(container, "text").map(text => [text.getAttribute("xml:lang") || portal.langs[0] || "en", text]));
+			const defaultLanguage = element.getLocalizationDefaultLanguage() || portal.langs?.[0] || "en";
+			const old = new Map(elements(container, "text").map(text => [text.getAttribute("xml:lang") || defaultLanguage, text]));
 			const languages = root
 				? new Set(Object.keys(current.name || {}))
 				: new Set([...Object.keys(current.name || {}), ...Object.keys(current.slug || {})]);
@@ -332,15 +340,14 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 		while (area.firstChild) root.appendChild(area.firstChild);
 		root.removeAttribute("origin");
 		root.setAttribute("xmlns", namespace);
-		root.setAttribute("langs", (linkedRoot(selected)?.element === selected
-			? linkedRoot(selected).definition.langs : portal.langs).join(" "));
+		root.setAttribute("langs", languagesFor(selected).join(" "));
 		root.setAttribute("version", selected.version || "1.0");
 	} else {
 		const id = newId("a");
 		root = document.createElementNS(namespace, "webbaselet");
 		root.setAttribute("xmlns", namespace);
 		root.setAttribute("uuid", id);
-		root.setAttribute("langs", portal.langs.join(" "));
+		root.setAttribute("langs", languagesFor(selected).join(" "));
 		root.setAttribute("version", "1.0");
 		const names = child(root, "name");
 		for (const [language, name] of selected.name) {

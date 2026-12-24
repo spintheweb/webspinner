@@ -17,7 +17,7 @@ import { DOMParser } from "@xmldom/xmldom";
 
 const WBOL_SOURCE = Symbol("wbolSource");
 
-function WBOL(source, defaultLanguage) {
+function WBOL(source) {
 	if (!source.trimStart().startsWith("<")) source = readFileSync(source, "utf8");
 
 	const document = new DOMParser({
@@ -41,8 +41,8 @@ function WBOL(source, defaultLanguage) {
 	switch (localName(root)) {
 		case "webbase":
 		case "webbaselet":
-			result = WBOLFragment(root, defaultLanguage || (localName(root) === "webbase"
-				? root.getAttribute("langs")?.trim().split(/\s+/)[0] : undefined) || "en");
+			result = WBOLFragment(root,
+				root.getAttribute("langs")?.trim().split(/\s+/).filter(Boolean)[0] || "en");
 			Object.defineProperty(result, WBOL_SOURCE, { value: root });
 			return result;
 		default:
@@ -64,10 +64,12 @@ function WBOLFragment(element, defaultLanguage) {
 		const attr = attribute.name;
 		if (attr.startsWith("xml:") || attr === "xmlns") continue;
 		if (attr === "langs")
-			obj.langs = attribute.value.split(" ");
+			obj.langs = attribute.value.trim().split(/\s+/).filter(Boolean);
 		else
 			obj[attr] = attribute.value;
 	}
+	if (["webbase", "webbaselet"].includes(name) && !obj.langs?.length)
+		obj.langs = [defaultLanguage || "en"];
 
 	if (name === "content") {
 		obj.subtype = obj.type.charAt(0).toUpperCase() + obj.type.slice(1);

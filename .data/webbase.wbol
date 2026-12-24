@@ -33,11 +33,12 @@
 			<options><option ref="c71FTIWQJ1oO1U7tbtJi1Gj"/><option/><option><text xml:lang="en">&lt;i class="fa-light fa-user" title="Log on" aria-label="Log on"&gt;&lt;/i&gt;</text><visibility><role id="guest" visibility="true"/><role id="user" visibility="false"/></visibility><options><option ref="c5NFNrQaPOxr4yZ4Po3oMwV"/></options></option><option ref="c3E8j7GKWTKU1z92E74cWfk"/></options>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-18T14:19:33.524Z"
-}</text></metadata></content><content uuid="c6XRraFKxfaL3MTwIKwuw1O" origin="w4xSP56cYx8n53DB5oxNXXH" section="header" sequence="2" verified="false" type="text"><name><text xml:lang="en" slug="hero">Hero</text></name><metadata><text xml:lang="en">{
+}</text></metadata></content><content uuid="c6XRraFKxfaL3MTwIKwuw1O" origin="w4xSP56cYx8n53DB5oxNXXH" section="header" sequence="2" verified="false" type="form"><name><text xml:lang="en" slug="hero">Hero</text></name><metadata><text xml:lang="en">{
 	"created": "2026-12-18T14:20:00.357Z",
 	"author": "john.h",
-	"modified": "2026-12-18T14:20:51.654Z"
-}</text></metadata><visibility><role id="developer" visibility="true"/></visibility><query/><layout><text xml:lang="en"/></layout></content><content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="3" verified="false">
+	"modified": "2026-12-23T20:15:24.732Z"
+}</text></metadata><visibility><role id="developer" visibility="true"/></visibility><query/><layout><text xml:lang="en">\s('style="background-color:var(--bg)"')
+\A('style="justify-content:flex-end"')i('/media/Logo_256x256.png')\a('style="height:50px"')</text></layout></content><content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="3" verified="false">
 			<name>
 				<text xml:lang="en" slug="menus"><![CDATA[Menus]]></text>
 			</name>
@@ -51,7 +52,20 @@
 			<options><option ref="/home"/><option><text xml:lang="en">Data</text><options><option ref="/sales"/><option ref="p6v9TviSz2iiLu9StaJrhVk"><text xml:lang="en"/></option><option ref="/contents"/></options></option><option ref="/quality"><text xml:lang="en">Quality</text></option><option ref="p62eCggnWTgLCY38i1hS3Mo"/><option ref="p1hQ1ew1IUeWeAtyBFsgkjb"/><option ref="p2QRzp9e4jh4XK8EEMPXEMH"/><option/><option ref="c5hu0R0BOZqvwaeyvZ9Q0Mh"/></options>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-18T17:56:22.861Z"
-}</text></metadata></content><content uuid="c3lA1gupRRNqK7HuXGuCdTY" ref="c5frCCWxZlrOqrWFI3Mb0wd" origin="w4xSP56cYx8n53DB5oxNXXH" type="shortcut" section="header" sequence="4" verified="false">
+}</text></metadata></content><content uuid="c5frCCWxZlrOqrWFI3Mb0wd" origin="a5HkpiOOQZesbwiQfOyF7hB" type="breadcrumbs">
+					<name>
+						<text xml:lang="en" slug="breadcrumbs"><![CDATA[Breadcrumbs]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"/>
+					</layout>
+					<metadata>
+						<text xml:lang="en"><![CDATA[{
+	"purpose": "Hierarchical breadcrumb trail widget reflecting the current location in the portal.",
+	"domain": "navigation"
+}]]></text>
+					</metadata>
+				</content><content uuid="c3lA1gupRRNqK7HuXGuCdTY" origin="w4xSP56cYx8n53DB5oxNXXH" type="breadcrumbs" section="header" sequence="4" verified="false">
 			<name>
 				<text xml:lang="en" slug="breadcrumbs"><![CDATA[Breadcrumbs]]></text>
 			</name>
@@ -60,7 +74,7 @@
 				<role id="user" visibility="true"/>
 			</visibility>
 		<metadata><text xml:lang="en">{
-	"modified": "2026-12-18T17:25:50.228Z"
+	"modified": "2026-12-23T15:13:54.379Z"
 }</text></metadata><layout><text xml:lang="en"/></layout></content><area uuid="a0BjSdqsQcOeixEnhQoYFXI" origin="w4xSP56cYx8n53DB5oxNXXH" inheritContents="true" mainpage="p6v9TviSz2iiLu9StaJrhVk" verified="false"><name><text xml:lang="en" slug="registry">Registry</text><text xml:lang="it" slug="registry">Registry</text></name><metadata><text xml:lang="en">{
 	"created": "2026-12-10T19:01:24.380Z",
 	"author": "john.h",
@@ -503,9 +517,9 @@ o('/contents/tree')</text></layout>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="Chart" mode="line"')x('0;Day')y('0;Visits')]]></text>
 					</layout>
-				</content><content uuid="c2LVhI2vQ8Qjvo6VdDbYvtx" origin="w4xSP56cYx8n53DB5oxNXXH" type="clientside">
+				</content><content uuid="c2LVhI2vQ8Qjvo6VdDbYvtx" origin="w4xSP56cYx8n53DB5oxNXXH" type="resource">
 					<name>
-						<text xml:lang="en" slug="clientside"><![CDATA[Clientside]]></text>
+						<text xml:lang="en" slug="clientside.js"><![CDATA[Resource (JS)]]></text>
 					</name>
 					<layout>
 						<text xml:lang="en"><![CDATA[console.info("Contents showcase: clientside content loaded.");]]></text>
@@ -599,9 +613,9 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 					<layout><text xml:lang="en">\s('caption="Pivot" header="This renderer is not implemented yet."')</text><text xml:lang="it">\s('caption="Pivot" ')</text></layout>
 				<metadata><text xml:lang="en">{
 	"modified": "2026-12-11T02:25:28.013Z"
-}</text></metadata></content><content uuid="c5mdRWORInKVlOu9J1AMf5o" origin="w4xSP56cYx8n53DB5oxNXXH" type="clientside">
+}</text></metadata></content><content uuid="c5mdRWORInKVlOu9J1AMf5o" origin="w4xSP56cYx8n53DB5oxNXXH" type="resource">
 					<name>
-						<text xml:lang="en" slug="script"><![CDATA[Script]]></text>
+						<text xml:lang="en" slug="script.js"><![CDATA[Script]]></text>
 					</name>
 					<layout>
 						<text xml:lang="en"><![CDATA[console.info("Contents showcase: script content loaded.");]]></text>
@@ -610,9 +624,9 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 					<name>
 						<text xml:lang="en" slug="shortcut"><![CDATA[Shortcut]]></text>
 					</name>
-				</content><content uuid="c1gCOBxpYR3sJl6t3vtp3d8" origin="w4xSP56cYx8n53DB5oxNXXH" type="style">
+				</content><content uuid="c1gCOBxpYR3sJl6t3vtp3d8" origin="w4xSP56cYx8n53DB5oxNXXH" type="resource">
 					<name>
-						<text xml:lang="en" slug="style"><![CDATA[Style]]></text>
+						<text xml:lang="en" slug="style.css"><![CDATA[Style]]></text>
 					</name>
 					<layout>
 						<text xml:lang="en"><![CDATA[.stwContentsSample { font-style: italic; }]]></text>
@@ -729,18 +743,15 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('mode="line" caption="Line Chart"')x('0.0000;Time;sec')y('0.00;Distance;km')y('0.00;Speed;km/h')z('0.0;Power;HP')]]></text>
 					</layout>
-				</content><content uuid="c4hAEQ3NyDQ3uKTQER5coDQ" origin="w4xSP56cYx8n53DB5oxNXXH" type="text" section="main" sequence="9">
-					<name>
-						<text xml:lang="en" slug="explain"><![CDATA[Explain]]></text>
-					</name>
-					<layout>
-						<text xml:lang="en"><![CDATA[<h2>Welcome to the Spin the Web Labs</h2><h3>What is WBOL (Webbase Ontology Language)?</h3><spn>While <strong>HTML (HyperText Markup Language)</strong> describes the structure and content of a single web page and is interpreted and rendered by <i>client-side browsers</i>, <strong>WBOL (Webbase Ontology Language)</strong> describes the architecture, composition and function of an entire web portal and is interpreted and rendered by <i>server-side webspinners</i>.</span>]]></text>
-						<text xml:lang="it"><![CDATA[<h2>Benvenuti nei Laboratori di Spin the Web</h2><h3>Che cos'è WBOL (Webbase Ontology Language)?</h3><spn>Mentre <strong>HTML (HyperText Markup Language)</strong> descrive la struttura e il contenuto di una singola pagina web ed è interpretato e visualizzato dai <i>browser lato client</i>, <strong>WBOL (Webbase Ontology Language)</strong> descrive l'architettura, la composizione e la funzione di un intero portale web ed è interpretato e visualizzato dai <i>webspinner lato server</i>.</span>]]></text>
-					</layout>
+				</content><content uuid="c4hAEQ3NyDQ3uKTQER5coDQ" origin="w4xSP56cYx8n53DB5oxNXXH" type="text" section="main" sequence="9" verified="false">
+					<name><text xml:lang="en" slug="spiega">Spiega</text></name>
+					<layout><text xml:lang="en">&lt;h2&gt;Benvenuti nei Laboratori di Spin the Web&lt;/h2&gt;&lt;h3&gt;Che cos'è WBOL (Webbase Ontology Language)?&lt;/h3&gt;&lt;spn&gt;Mentre &lt;strong&gt;HTML (HyperText Markup Language)&lt;/strong&gt; descrive la struttura e il contenuto di una singola pagina web ed è interpretato e visualizzato dai &lt;i&gt;browser lato client&lt;/i&gt;, &lt;strong&gt;WBOL (Webbase Ontology Language)&lt;/strong&gt; descrive l'architettura, la composizione e la funzione di un intero portale web ed è interpretato e visualizzato dai &lt;i&gt;webspinner lato server&lt;/i&gt;.&lt;/span&gt;</text><text xml:lang="it">&lt;h2&gt;Benvenuti nei Laboratori di Spin the Web&lt;/h2&gt;&lt;h3&gt;Che cos'è WBOL (Webbase Ontology Language)?&lt;/h3&gt;&lt;spn&gt;Mentre &lt;strong&gt;HTML (HyperText Markup Language)&lt;/strong&gt; descrive la struttura e il contenuto di una singola pagina web ed è interpretato e visualizzato dai &lt;i&gt;browser lato client&lt;/i&gt;, &lt;strong&gt;WBOL (Webbase Ontology Language)&lt;/strong&gt; descrive l'architettura, la composizione e la funzione di un intero portale web ed è interpretato e visualizzato dai &lt;i&gt;webspinner lato server&lt;/i&gt;.&lt;/span&gt;</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
-				</content><content uuid="c4cD4V7unAZJo9aUXtrZRoH" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" sequence="1" verified="false">
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-24T02:46:25.103Z"
+}</text></metadata></content><content uuid="c4cD4V7unAZJo9aUXtrZRoH" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" sequence="1" verified="false">
 					<name>
 						<text xml:lang="en" slug="files"><![CDATA[Files]]></text>
 					</name>
@@ -932,5 +943,5 @@ l('Title;3')f</text></layout>
 				</content></children>
 		</page></children>
 <metadata><text xml:lang="en">{
-	"modified": "2026-12-18T17:42:50.926Z"
+	"modified": "2026-12-23T15:12:53.004Z"
 }</text></metadata><connectors><connector id="stw_tickets" queryLanguage="sql" connection-string="data"/><connector id="a7abUaSrglesSVp50Mc1N0q" queryLanguage="sql" connection-string="postgres"/><connector id="a7pjCXSDaGn2LyFrP7HCktI" queryLanguage="sql" connection-string="postgres"/></connectors></webbase>

@@ -33,7 +33,10 @@ function localizedReviewSnapshot(element) {
 }
 
 function invalidateLanguageReview(element, portal, previous) {
-	const defaultLanguage = canonicalLocale(portal?.langs?.[0]);
+	const portalDefault = portal?.langs?.[0] || "en";
+	const defaultLanguage = canonicalLocale(element.getLocalizationDefaultLanguage?.({
+		placeholders: new Map([["@@stwdefaultlanguage", portalDefault]])
+	}) || portalDefault);
 	if (!defaultLanguage) return false;
 	const before = JSON.parse(previous);
 	const after = JSON.parse(localizedReviewSnapshot(element));
@@ -50,7 +53,7 @@ function invalidateLanguageReview(element, portal, previous) {
 			}
 			return localizedEntry(candidates, {
 				placeholders: new Map([["@@stwlanguage", target], ["@@stwdefaultlanguage", defaultLanguage]])
-			});
+			}, defaultLanguage);
 		};
 		for (const [locale, value] of oldMap) {
 			const normalized = canonicalLocale(locale);

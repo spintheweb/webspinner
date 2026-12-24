@@ -37,6 +37,7 @@ class STWMenus extends STWContent {
 
 	async render(request, session, _records, _placeholders, ref) {
 		const layout = this.getLayout(session);
+		const defaultLanguage = this.getLocalizationDefaultLanguage(session);
 		const placeholders = new Map(session.placeholders);
 		placeholders.set("@@stworigin", this.uuid);
 		const firstRender = await layout.render([], placeholders, session, "", this.uuid, `stwFA${this.uuid}`);
@@ -91,7 +92,8 @@ class STWMenus extends STWContent {
 				href += `${href.includes("?") ? "&" : "?"}${parameters.replace(/^[?&]/, "")}`;
 			}
 
-			const name = WBPL(localizedValue(option?.name, session) || element?.localize(session, "name") || href || "-", placeholders);
+			const name = WBPL(localizedValue(option?.name, session, defaultLanguage) ||
+				element?.localize(session, "name") || href || "-", placeholders);
 
 			if (name === "-" && (vertical || isModal))
 				return { html: "<li><hr></li>", actionable: false, separator: true };

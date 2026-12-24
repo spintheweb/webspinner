@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<webbaselet xmlns="https://spintheweb.org/schemas/wbol.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd ../public/schemas/wbol.xsd          https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd" uuid="a5HkpiOOQZesbwiQfOyF7hB" version="1.0" langs="en it">
+<webbaselet xmlns="https://spintheweb.org/schemas/wbol.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd ../public/schemas/wbol.xsdhttps://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd" uuid="a5HkpiOOQZesbwiQfOyF7hB" version="1.0" langs="en">
 	<name>
 		<text xml:lang="en" slug="stwc"><![CDATA[STW Commons]]></text>
-		<text xml:lang="it" slug="stwc"><![CDATA[STW Commons]]></text>
 	</name>
 	<metadata>
 		<text xml:lang="en"><![CDATA[{
@@ -11,14 +10,23 @@
 }]]></text>
 	</metadata>
 	<children>
-		
-		
-		
-		
+	<content uuid="cDlgLabels0stwCommon00" origin="a5HkpiOOQZesbwiQfOyF7hB" type="resource">
+			<name>
+				<text xml:lang="en" slug="messages.json"><![CDATA[Common messages]]></text>
+			</name>
+			<layout>
+				<text xml:lang="en"><![CDATA[{"dialog.expand":"Expand dialog","dialog.restore":"Restore dialog","dialog.close":"Close dialog"}]]></text>
+			</layout>
+			<metadata>
+				<text xml:lang="en"><![CDATA[{
+	"purpose": "Localized UI messages for STW Commons and platform controls (such as dialog heading icons). Conventional messages.json bundle; add one text per language.",
+	"domain": "platform"
+}]]></text>
+			</metadata>
+		</content>
 	<area uuid="a6SMTQ35QBVyK9CxI4tK6sd" origin="a5HkpiOOQZesbwiQfOyF7hB">
 			<name>
 				<text xml:lang="en" slug="account"><![CDATA[Account]]></text>
-				<text xml:lang="it" slug="account"><![CDATA[Account]]></text>
 			</name>
 			<metadata>
 				<text xml:lang="en"><![CDATA[{
@@ -27,12 +35,8 @@
 }]]></text>
 			</metadata>
 			<children>
-				
-				
-				
-				
 			<content uuid="c5NFNrQaPOxr4yZ4Po3oMwV" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" sequence="0">
-					<name><text xml:lang="en" slug="logon">Log on</text><text xml:lang="it" slug="logon">Accedi</text></name>
+					<name><text xml:lang="en" slug="logon">Log on</text></name>
 					<query connector="wbol" parameters="/session"><![CDATA[(
 	$enabled := $stwplaceholder("\@\@stwoidc_enabled") = "true";
 	$custom := $stwplaceholder("\@\@stwoidc_label");
@@ -44,7 +48,7 @@
 		"sso_default": ($enabled and $safe = "") ? " " : ""
 	}
 )]]></query>
-					<layout><text xml:lang="en"><![CDATA[\s('caption="Log on"')e(';usr')\a('placeholder="username" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Logon')t(' ')v(';;"{<a class='stwSsoLink' href='/stw/auth/oidc/login'>@@sso_custom</a>}{<a class='stwSsoLink' href='/stw/auth/oidc/login'>Sign in with SSO</a>@@sso_default}"')\rt('Forgot password? ')a('c3FBW4GyPw2N8DhxtFncwNT')t('click here')]]></text><text xml:lang="it"><![CDATA[\s('caption="Accedi"')e(';usr')\a('placeholder="nome utente" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Accedi')t(' ')v(';;"{<a class='stwSsoLink' href='/stw/auth/oidc/login'>@@sso_custom</a>}{<a class='stwSsoLink' href='/stw/auth/oidc/login'>Accedi con SSO</a>@@sso_default}"')\rt('Password dimenticata? ')a('c3FBW4GyPw2N8DhxtFncwNT')t('clicca qui')]]></text></layout>
+					<layout><text xml:lang="en"><![CDATA[\s('caption="Log on"')e(';usr')\a('placeholder="username" onfocus="event.currentTarget.select()"')t(' ')w('pwd')\a('placeholder="password"')t(' ')b(';stwlogon;@@usr;@@pwd')t('Logon')t(' ')v(';;"{<a class='stwSsoLink' href='/stw/auth/oidc/login'>@@sso_custom</a>}{<a class='stwSsoLink' href='/stw/auth/oidc/login'>Sign in with SSO</a>@@sso_default}"')\rt('Forgot password? ')a('c3FBW4GyPw2N8DhxtFncwNT')t('click here')]]></text></layout>
 					<metadata><text xml:lang="en">{
 	"purpose": "Guest login form authenticating against Spin the Web native session logon, with a link to password recovery.",
 	"domain": "identity",
@@ -56,12 +60,12 @@
 						<role id="root" visibility="false"/>
 					</visibility>
 				</content><content uuid="c3E8j7GKWTKU1z92E74cWfk" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" class="stwForm stwHorizontal" sequence="0">
-					<name><text xml:lang="en" slug="log-off">Log off</text><text xml:lang="it" slug="log-off">Esci</text></name>
+					<name><text xml:lang="en" slug="log-off">Log off</text></name>
 					<query connector="wbol" parameters="/session"><![CDATA[{
 	"is_developer": "developer" in roles ? " " : "",
 	"is_user_only": "developer" in roles ? "" : " "
 }]]></query>
-					<layout><text xml:lang="en"><![CDATA[v(';;"{<i class='fa-light fa-helmet-safety' role='button' tabindex='0' title='Toggle Studio (Alt+F12)' aria-label='Toggle Studio' onclick='window.dispatchEvent(new KeyboardEvent(&quot;keydown&quot;, Object.fromEntries([[&quot;key&quot;,&quot;F12&quot;],[&quot;altKey&quot;,true],[&quot;cancelable&quot;,true]])))' onkeydown='(event.key===&quot;Enter&quot;||event.key===&quot; &quot;)&amp;&amp;(event.preventDefault(),this.click())'></i>@@is_developer}{<i class='fa-light fa-user' aria-hidden='true'></i>@@is_user_only}"')t(' ')a('p6Pi26Pas1d6yjlGSUVUi3s')v(';;@@stwloginname')b(';stwlogoff')t('<i class="fa-light fa-right-from-bracket"></i>')]]></text><text xml:lang="it"><![CDATA[v(';;"{<i class='fa-light fa-helmet-safety' role='button' tabindex='0' title='Apri/chiudi Studio (Alt+F12)' aria-label='Apri/chiudi Studio' onclick='window.dispatchEvent(new KeyboardEvent(&quot;keydown&quot;, Object.fromEntries([[&quot;key&quot;,&quot;F12&quot;],[&quot;altKey&quot;,true],[&quot;cancelable&quot;,true]])))' onkeydown='(event.key===&quot;Enter&quot;||event.key===&quot; &quot;)&amp;&amp;(event.preventDefault(),this.click())'></i>@@is_developer}{<i class='fa-light fa-user' aria-hidden='true'></i>@@is_user_only}"')t(' ')a('p6Pi26Pas1d6yjlGSUVUi3s')v(';;@@stwloginname')b(';stwlogoff')t('<i class="fa-light fa-right-from-bracket"></i>')]]></text></layout>
+					<layout><text xml:lang="en"><![CDATA[v(';;"{<i class='fa-light fa-helmet-safety' role='button' tabindex='0' title='Toggle Studio (Alt+F12)' aria-label='Toggle Studio' onclick='window.dispatchEvent(new KeyboardEvent(&quot;keydown&quot;, Object.fromEntries([[&quot;key&quot;,&quot;F12&quot;],[&quot;altKey&quot;,true],[&quot;cancelable&quot;,true]])))' onkeydown='(event.key===&quot;Enter&quot;||event.key===&quot; &quot;)&amp;&amp;(event.preventDefault(),this.click())'></i>@@is_developer}{<i class='fa-light fa-user' aria-hidden='true'></i>@@is_user_only}"')t(' ')a('p6Pi26Pas1d6yjlGSUVUi3s')v(';;@@stwloginname')b(';stwlogoff')t('<i class="fa-light fa-right-from-bracket"></i>')]]></text></layout>
 					<metadata><text xml:lang="en">{
 	"purpose": "Compact signed-in user bar displaying the active username (linked to Profile), Studio toggle for developers, and log-off button.",
 	"domain": "identity",
@@ -74,11 +78,9 @@
 				</content><content uuid="c3FBW4GyPw2N8DhxtFncwNT" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
 					<name>
 						<text xml:lang="en" slug="password-recovery"><![CDATA[Password Recovery]]></text>
-						<text xml:lang="it" slug="password-recovery"><![CDATA[Recupero password]]></text>
 					</name>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="Password Recovery"')l('Email')e(';email')\rb(';stwpwdreset')t('Send Reset Link')]]></text>
-						<text xml:lang="it"><![CDATA[\s('caption="Recupero password"')l('Email')e(';email')\rb(';stwpwdreset')t('Invia link di ripristino')]]></text>
 					</layout>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -92,7 +94,6 @@
 				</content><page uuid="p6Pi26Pas1d6yjlGSUVUi3s" origin="a5HkpiOOQZesbwiQfOyF7hB">
 					<name>
 						<text xml:lang="en" slug="profile"><![CDATA[Profile]]></text>
-						<text xml:lang="it" slug="profile"><![CDATA[Profilo]]></text>
 					</name>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -105,10 +106,9 @@
 						<role id="user" visibility="true"/>
 					</visibility>
 					<children>
-						
 					<content uuid="c7vfs2nNIc8Vf5mA0E1GJNx" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main" sequence="0">
-							<name><text xml:lang="en" slug="password">Change password</text><text xml:lang="it" slug="password">Cambia password</text></name>
-							<layout><text xml:lang="en">\s('caption="Change password"')l('Current password')w('old')\a('required autocomplete="current-password"')\rl('New password')w('new1')\a('required autocomplete="new-password"')\rl('Confirm new password')w('new2')\a('required autocomplete="new-password"')\rb('p6Pi26Pas1d6yjlGSUVUi3s;stwpwdreset')t('Change password')</text><text xml:lang="it">\s('caption="Cambia password"')l('Password attuale')w('old')\a('required autocomplete="current-password"')\rl('Nuova password')w('new1')\a('required autocomplete="new-password"')\rl('Conferma nuova password')w('new2')\a('required autocomplete="new-password"')\rb('p6Pi26Pas1d6yjlGSUVUi3s;stwpwdreset')t('Cambia password')</text></layout>
+							<name><text xml:lang="en" slug="password">Change password</text></name>
+							<layout><text xml:lang="en">\s('caption="Change password"')l('Current password')w('old')\a('required autocomplete="current-password"')\rl('New password')w('new1')\a('required autocomplete="new-password"')\rl('Confirm new password')w('new2')\a('required autocomplete="new-password"')\rb('p6Pi26Pas1d6yjlGSUVUi3s;stwpwdreset')t('Change password')</text></layout>
 							<metadata><text xml:lang="en">{
 	"purpose": "Form allowing the signed-in user to change their current password.",
 	"domain": "identity",
@@ -119,7 +119,6 @@
 		</area><area uuid="a4weACv7m8E5eeXgA7iymI0" origin="a5HkpiOOQZesbwiQfOyF7hB">
 			<name>
 				<text xml:lang="en" slug="widgets"><![CDATA[Widgets]]></text>
-				<text xml:lang="it" slug="widgets"><![CDATA[Widget]]></text>
 			</name>
 			<metadata>
 				<text xml:lang="en"><![CDATA[{
@@ -132,15 +131,9 @@
 				<role id="user" visibility="true"/>
 			</visibility>
 			<children>
-				
-				
-				
-				
-				
 			<content uuid="c71FTIWQJ1oO1U7tbtJi1Gj" origin="a5HkpiOOQZesbwiQfOyF7hB" type="languages">
 					<name>
 						<text xml:lang="en" slug="languages"><![CDATA[Languages]]></text>
-						<text xml:lang="it" slug="languages"><![CDATA[Lingue]]></text>
 					</name>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -149,29 +142,99 @@
 }]]></text>
 					</metadata>
 				</content><content uuid="c5hu0R0BOZqvwaeyvZ9Q0Mh" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" class="stwForm stwHorizontal" sequence="0">
-					<name><text xml:lang="en" slug="search">Search</text><text xml:lang="it" slug="search">Cerca</text></name>
-					<layout><text xml:lang="en">e('search;txt;@txt')\a('placeholder="Search" aria-label="Search"')b(';stwfilter')t('&lt;i class="fa-light fa-fw fa-magnifying-glass"&gt;&lt;/i&gt;')\a('title="Search" aria-label="Search"')</text><text xml:lang="it">e('search;txt;@txt')\a('placeholder="Cerca" aria-label="Cerca"')b(';stwfilter')t('&lt;i class="fa-light fa-fw fa-magnifying-glass"&gt;&lt;/i&gt;')\a('title="Cerca" aria-label="Cerca"')</text></layout>
+					<name><text xml:lang="en" slug="search">Search</text></name>
+					<layout><text xml:lang="en">t('&amp;emsp;')e('search;txt;@txt')\a('placeholder="Search" aria-label="Search"')b(';stwfilter')t('&lt;i class="fa-light fa-fw fa-magnifying-glass"&gt;&lt;/i&gt;')\a('title="Search" aria-label="Search"')</text></layout>
 					<metadata><text xml:lang="en">{
 	"purpose": "Compact search widget that filters the current page via the standard stwfilter action using the txt query parameter.",
 	"domain": "navigation",
-	"modified": "2026-12-12T09:21:23.697Z"
+	"modified": "2026-12-23T13:50:03.831Z"
 }</text></metadata>
-				</content><content uuid="c5frCCWxZlrOqrWFI3Mb0wd" origin="a5HkpiOOQZesbwiQfOyF7hB" type="breadcrumbs">
-					<name>
-						<text xml:lang="en" slug="breadcrumbs"><![CDATA[Breadcrumbs]]></text>
-						<text xml:lang="it" slug="breadcrumbs"><![CDATA[Percorso]]></text>
-					</name>
-					<layout>
-						<text xml:lang="en"/>
-					</layout>
-					<metadata>
-						<text xml:lang="en"><![CDATA[{
-	"purpose": "Hierarchical breadcrumb trail widget reflecting the current location in the portal.",
-	"domain": "navigation"
-}]]></text>
-					</metadata>
+				</content><content uuid="c7l3gqALNq91WR27SuDuPp7" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal" class="stwForm stwCompact">
+					<name><text xml:lang="en" slug="picker">Select an item</text></name>
+					<query connector="wbol" parameters="/session"><![CDATA[(
+	$source := $stwplaceholder("\@pickercontent");
+	$token := $stwplaceholder("\@pickertoken");
+	{
+		"pickercontent": $source != "c7l3gqALNq91WR27SuDuPp7" and $match($source, /^c[0-9A-Za-z]{21,22}$/) ? $source : "",
+		"pickertoken": $match($token, /^[0-9a-fA-F-]{36}$/) ? $token : ""
+	}
+)]]></query>
+					<layout><text xml:lang="en"><![CDATA[\s('caption="Select an item"')
+v(';;@@pickertoken')\a('hidden data-stw-picker-token="@@pickertoken" data-stw-picker-content="@@pickercontent"')
+o('@@pickercontent')q('@@query_string')
+j('{
+	const article = [...document.querySelectorAll("dialog[open] > article#c7l3gqALNq91WR27SuDuPp7")]
+		.find(item => !item.dataset.stwPickerReady);
+	if (!article) throw new Error("Picker dialog was not found.");
+	article.dataset.stwPickerReady = "true";
+	const dialog = article.closest("dialog");
+	const context = article.querySelector("[data-stw-picker-token]");
+	const token = context?.dataset.stwPickerToken;
+	const origin = token && [...document.querySelectorAll("[data-stw-picker-origin]")]
+		.find(item => item.dataset.stwPickerOrigin === token);
+	const fail = message => {
+		console.error(message);
+		stwMessage("Could not complete the selection.", "error");
+	};
+	if (!origin || !context.dataset.stwPickerContent) {
+		fail("Picker origin or result content is missing.");
+		dialog.close();
+	} else {
+		dialog.addEventListener("close", () => {
+			if (origin.dataset.stwPickerOrigin === token) delete origin.dataset.stwPickerOrigin;
+		}, { once: true });
+		const select = event => {
+			const choice = event.target.closest("[data-stw-picker-select]");
+			if (!choice || !article.contains(choice)) return;
+			event.preventDefault();
+			const form = origin.form || origin.closest("form");
+			const names = (origin.dataset.stwPickerDest || "").trim().split(/\s+/).filter(Boolean);
+			if (!origin.isConnected || !form || !names.length) {
+				fail("Picker destination form or fields are missing.");
+				return;
+			}
+			const row = origin.closest("tr");
+			const fields = names.map(name => {
+				const candidates = [...form.elements].filter(field => field.name === name);
+				const inRow = row ? candidates.filter(field => row.contains(field)) : [];
+				const matches = inRow.length ? inRow : candidates;
+				return matches.length === 1 ? matches[0] : null;
+			});
+			const encoded = names.map((name, index) => choice.getAttribute("data-stw-picker-value-" + index));
+			if (fields.some(field => !field || !("value" in field)) || encoded.some(value => value === null)) {
+				fail("Picker values or destination fields are missing or ambiguous.");
+				return;
+			}
+			let values;
+			try {
+				values = encoded.map(value => decodeURIComponent(value));
+			} catch (error) {
+				if (!(error instanceof URIError)) throw error;
+				fail("Picker values must be URL-encoded.");
+				return;
+			}
+			fields.forEach((field, index) => {
+				field.value = values[index];
+				field.dispatchEvent(new Event("input", { bubbles: true }));
+			});
+			dialog.close();
+			if (origin.dispatchEvent(new CustomEvent("stw-picker-select", {
+				bubbles: true, cancelable: true, detail: { values, fields }
+			}))) form.dispatchEvent(new Event("change", { bubbles: true }));
+		};
+		dialog.addEventListener("click", select);
+		dialog.addEventListener("keydown", event => {
+			if (event.key === "Enter" || event.key === " ") select(event);
+		});
+	}
+}')]]></text></layout>
+					<metadata><text xml:lang="en"><![CDATA[{
+	"purpose": "Reusable modal for selecting values from a portal-provided content.",
+	"domain": "navigation",
+	"usage": "The caller assigns a crypto.randomUUID() token to the initiating form control's data-stw-picker-origin and names its destination fields in data-stw-picker-dest. Open this content with PATCH, passing pickercontent (the result content UUID), pickertoken (the token), and any result query parameters. The result content renders selectable elements with data-stw-picker-select and URL-component-encoded data-stw-picker-value-0, data-stw-picker-value-1, etc., in destination order. Selection decodes the values and emits input events and a cancelable stw-picker-select event on the initiating control before the default form change event. The result content supplies its own WBLL search and presentation."
+}]]></text></metadata>
 				</content><content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="message" sequence="0">
-					<name><text xml:lang="en" slug="message">Message</text><text xml:lang="it" slug="message">Messaggio</text></name>
+					<name><text xml:lang="en" slug="message">Message</text></name>
 					<query connector="wbol" parameters="/session"><![CDATA[(
 	$s := $lowercase($stwplaceholder("\@severity"));
 	$msg := $replace($replace($replace($stwplaceholder("\@message"), "&", "&amp;"), "<", "&lt;"), ">", "&gt;");
@@ -186,9 +249,6 @@
 					<layout><text xml:lang="en"><![CDATA[\s('caption="Message"')
 \A('style="margin:1rem 0" ')
 v(';;"<i class='fa-light fa-2x @@icon_class' aria-hidden='true'></i>"')\t>f\n
-b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></text><text xml:lang="it"><![CDATA[\s('caption="Messaggio"')
-v(';;"<i class='fa-light fa-2x @@icon_class' aria-hidden='true'></i>"')\t>f
-\n
 b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></text></layout>
 					<metadata><text xml:lang="en">{
 	"purpose": "Reusable modal dialog displaying a severity icon (info, success, warning, error) and message text.",
@@ -207,7 +267,6 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 		</area><area uuid="a1xjSaZ6mUqECG98ifCAerK" origin="a5HkpiOOQZesbwiQfOyF7hB">
 			<name>
 				<text xml:lang="en" slug="admin"><![CDATA[Admin]]></text>
-				<text xml:lang="it" slug="admin"><![CDATA[Amministrazione]]></text>
 			</name>
 			<metadata><text xml:lang="en">{
 	"purpose": "Administrative pages for managing portal users, email communication, and runtime configuration.",
@@ -215,13 +274,9 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 	"modified": "2026-12-20T02:17:23.357Z"
 }</text></metadata>
 			<children>
-				
-				
-				
 			<page uuid="p62eCggnWTgLCY38i1hS3Mo" origin="a5HkpiOOQZesbwiQfOyF7hB">
 					<name>
 						<text xml:lang="en" slug="users"><![CDATA[Users]]></text>
-						<text xml:lang="it" slug="users"><![CDATA[Utenti]]></text>
 					</name>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -233,15 +288,9 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 						<role id="administrator" visibility="true"/>
 					</visibility>
 					<children>
-						
-						
-						
-						
-						
 					<content uuid="c4kGaf3MFGyDasFe6MMYyWy" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main" sequence="0">
 							<name>
 								<text xml:lang="en" slug="user-list"><![CDATA[Users]]></text>
-								<text xml:lang="it" slug="user-list"><![CDATA[Utenti]]></text>
 							</name>
 							<query connector="wbol" parameters="/users">(
 	$users := $;
@@ -256,44 +305,36 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 )</query>
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('caption='<i class="fas fa-fw fa-user"></i> Users' nodata="No users found"')l('User')a('c1L3CXKTx45bJDPLfnqcfEU')p('manageduser;@@encodeduser')fl('Full Name')fl('Email')fl('Roles')f]]></text>
-								<text xml:lang="it"><![CDATA[\s('caption='<i class="fas fa-fw fa-user"></i> Utenti' nodata="Nessun utente trovato"')l('Utente')a('c1L3CXKTx45bJDPLfnqcfEU')p('manageduser;@@encodeduser')fl('Nome completo')fl('Email')fl('Ruoli')f]]></text>
 							</layout>
 						<metadata><text xml:lang="en">{
 	"modified": "2026-12-20T02:17:11.625Z"
 }</text></metadata></content><content uuid="c1L3CXKTx45bJDPLfnqcfEU" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
 							<name>
 								<text xml:lang="en" slug="edit"><![CDATA[Edit User]]></text>
-								<text xml:lang="it" slug="edit"><![CDATA[Modifica utente]]></text>
 							</name>
 							<query connector="wbol" parameters="/users"><![CDATA[($selected := "@manageduser"; $filter($, function($item) { $encodeUrlComponent($item.user) = $selected }).{"linkuser": $encodeUrlComponent(user)})]]></query>
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('caption="Edit User"')o('c3AAQyTPxPz4YRtGYlS8Hnv')p('manageduser;@@linkuser')o('c5iciwhGWcBV46Ib9UaTBMW')p('manageduser;@@linkuser')o('c3mFHBX2v8swPhs2Vkrbd4D')p('manageduser;@@linkuser')]]></text>
-								<text xml:lang="it"><![CDATA[\s('caption="Modifica utente"')o('c3AAQyTPxPz4YRtGYlS8Hnv')p('manageduser;@@linkuser')o('c5iciwhGWcBV46Ib9UaTBMW')p('manageduser;@@linkuser')o('c3mFHBX2v8swPhs2Vkrbd4D')p('manageduser;@@linkuser')]]></text>
 							</layout>
 						</content><content uuid="c3AAQyTPxPz4YRtGYlS8Hnv" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
 							<name>
 								<text xml:lang="en" slug="user-details"><![CDATA[User Details]]></text>
-								<text xml:lang="it" slug="user-details"><![CDATA[Dettagli utente]]></text>
 							</name>
 							<query connector="wbol" parameters="/users"><![CDATA[($selected := "@manageduser"; $filter($, function($item) { $encodeUrlComponent($item.user) = $selected }).{"user": user, "name": name, "email": email, "externalId": externalId ? externalId : "", "roles": roles, "encodeduser": $encodeUrlComponent(user)})]]></query>
 							<layout>
 								<text xml:lang="en"><![CDATA[l('User')e(';user;@@user')\a('disabled')\rl('Name')e(';name;@@name')\rl('Email')e('email;email;@@email')\rl('External ID')e(';externalId;@@externalid')\a('placeholder="Optional SSO identity (iss|sub or sub)"')\rb('p62eCggnWTgLCY38i1hS3Mo;stwupdate;wbol;/users/@manageduser')p('manageduser;@@encodeduser')t('Save')]]></text>
-								<text xml:lang="it"><![CDATA[l('Utente')e(';user;@@user')\a('disabled')\rl('Nome')e(';name;@@name')\rl('Email')e('email;email;@@email')\rl('ID esterno')e(';externalId;@@externalid')\a('placeholder="Identità SSO opzionale (iss|sub o sub)"')\rb('p62eCggnWTgLCY38i1hS3Mo;stwupdate;wbol;/users/@manageduser')p('manageduser;@@encodeduser')t('Salva')]]></text>
 							</layout>
 						</content><content uuid="c5iciwhGWcBV46Ib9UaTBMW" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
 							<name>
 								<text xml:lang="en" slug="user-password"><![CDATA[Password]]></text>
-								<text xml:lang="it" slug="user-password"><![CDATA[Password]]></text>
 							</name>
 							<query connector="wbol" parameters="/users"><![CDATA[($selected := "@manageduser"; $filter($, function($item) { $encodeUrlComponent($item.user) = $selected }).{"encodeduser": $encodeUrlComponent(user)})]]></query>
 							<layout>
 								<text xml:lang="en"><![CDATA[l('New password')w('password')\a('required autocomplete="new-password"')t(' ')b('p62eCggnWTgLCY38i1hS3Mo;stwupdate;wbol;/users/@manageduser')p('manageduser;@@encodeduser')t('Change password')]]></text>
-								<text xml:lang="it"><![CDATA[l('Nuova password')w('password')\a('required autocomplete="new-password"')t(' ')b('p62eCggnWTgLCY38i1hS3Mo;stwupdate;wbol;/users/@manageduser')p('manageduser;@@encodeduser')t('Cambia password')]]></text>
 							</layout>
 						</content><content uuid="c3mFHBX2v8swPhs2Vkrbd4D" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table">
 							<name>
 								<text xml:lang="en" slug="user-roles"><![CDATA[Roles]]></text>
-								<text xml:lang="it" slug="user-roles"><![CDATA[Ruoli]]></text>
 							</name>
 							<query connector="wbol" parameters="/users"><![CDATA[($selected := "@manageduser"; $filter($, function($item) { $encodeUrlComponent($item.user) = $selected }).{"roles": roles, "displayroles": $replace($replace($replace(roles, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "encodeduser": $encodeUrlComponent(user)})]]></query>
 							<layout>
@@ -339,54 +380,11 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 			button.disabled = false;
 		}
 	};')]]></text>
-								<text xml:lang="it"><![CDATA[l('Ruoli (separati da virgola)')e(';roles;@@roles')fb(';stwupdate')\a('type="button" data-user="@@encodeduser" onclick="stwUpdateManagedRoles(this)"')t('Salva')j('{
-	const usersUrl = new URL(window.location.href);
-	if (usersUrl.searchParams.has("manageduser")) {
-		usersUrl.searchParams.delete("manageduser");
-		history.replaceState(history.state, "", usersUrl);
-	}
-
-	const rolesTable = document.getElementById("c3mFHBX2v8swPhs2Vkrbd4D");
-	if (rolesTable && rolesTable.dataset.stwRoleEditorReady !== "true") {
-		rolesTable.dataset.stwRoleEditorReady = "true";
-		rolesTable.addEventListener("click", event => {
-			const edit = event.target?.closest?.(".stwTableEditRow");
-			edit?.closest("tr")?.querySelector(".stwTableRowActions button[hidden]")?.removeAttribute("hidden");
-		});
-	}
-
-	window.stwUpdateManagedRoles = async function(button) {
-		const roles = button.closest("tr").querySelector("[name=roles]").value
-			.split(",").map(role => role.trim()).filter(Boolean);
-		button.disabled = true;
-		try {
-			const response = await fetch("/wbol/users/" + button.dataset.user, {
-				method: "PATCH",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ roles })
-			});
-			if (response.status === 403) {
-				console.warn("Role update was denied.");
-				button.disabled = false;
-				return;
-			}
-			if (!response.ok) {
-				const result = await response.json();
-				throw new Error(result.error || "Impossibile aggiornare i ruoli.");
-			}
-			window.location.reload();
-		} catch (error) {
-			if (typeof stwMessage === "function") stwMessage(error, "error");
-			else window.alert(error instanceof Error ? error.message : String(error));
-			button.disabled = false;
-		}
-	};')]]></text>
 							</layout>
 						</content></children>
 				</page><page uuid="p1hQ1ew1IUeWeAtyBFsgkjb" origin="a5HkpiOOQZesbwiQfOyF7hB">
 					<name>
 						<text xml:lang="en" slug="mail"><![CDATA[Mail]]></text>
-						<text xml:lang="it" slug="mail"><![CDATA[Posta]]></text>
 					</name>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -399,44 +397,34 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 						<role id="leaddeveloper" visibility="true"/>
 					</visibility>
 					<children>
-						
-						
-						
 					<content uuid="c3rRZ8w4DOdxgtxUaPfTiv4" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main" sequence="1">
 							<name>
 								<text xml:lang="en" slug="inbox"><![CDATA[Inbox]]></text>
-								<text xml:lang="it" slug="inbox"><![CDATA[Posta in arrivo]]></text>
 							</name>
 							<query connector="imapApi"><![CDATA[{"action":"list","mailbox":"INBOX","limit":25}]]></query>
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('caption="Inbox" nodata="No messages"')l('From')l('Subject')l('Date')a('c210zzGYz7QPDJTYYUMExGb')p('uid;@@uid')t('Open')]]></text>
-								<text xml:lang="it"><![CDATA[\s('caption="Posta in arrivo" nodata="Nessun messaggio"')l('Da')l('Oggetto')l('Data')a('c210zzGYz7QPDJTYYUMExGb')p('uid;@@uid')t('Apri')]]></text>
 							</layout>
 						</content><content uuid="c210zzGYz7QPDJTYYUMExGb" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
 							<name>
 								<text xml:lang="en" slug="message"><![CDATA[Message]]></text>
-								<text xml:lang="it" slug="message"><![CDATA[Messaggio]]></text>
 							</name>
 							<query connector="imapApi"><![CDATA[{"action":"get","mailbox":"INBOX","uid":"@uid"}]]></query>
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('caption="@@subject"')l('From')f\rl('To')f\rl('Date')f\rl('Message')f]]></text>
-								<text xml:lang="it"><![CDATA[\s('caption="@@subject"')l('Da')f\rl('A')f\rl('Data')f\rl('Messaggio')f]]></text>
 							</layout>
 						</content><content uuid="c0PmyD8JT3rVKlB7OdrphTv" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main">
 							<name>
 								<text xml:lang="en" slug="compose"><![CDATA[Compose]]></text>
-								<text xml:lang="it" slug="compose"><![CDATA[Scrivi]]></text>
 							</name>
 							<query connector="json"><![CDATA[{"to":"","subject":"","text":""}]]></query>
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('caption="Compose"')l('To')e(';to;@@to')\a('type="email" required')\rl('Subject')e(';subject;@@subject')\a('required maxlength="200"')\rl('Message')m(';text;@@text')\a('required rows="8" maxlength="65536"')\rb('p1hQ1ew1IUeWeAtyBFsgkjb;stwsubmit;smtpApi;send')t('Send')]]></text>
-								<text xml:lang="it"><![CDATA[\s('caption="Scrivi"')l('A')e(';to;@@to')\a('type="email" required')\rl('Oggetto')e(';subject;@@subject')\a('required maxlength="200"')\rl('Messaggio')m(';text;@@text')\a('required rows="8" maxlength="65536"')\rb('p1hQ1ew1IUeWeAtyBFsgkjb;stwsubmit;smtpApi;send')t('Invia')]]></text>
 							</layout>
 						</content></children>
 				</page><page uuid="p2QRzp9e4jh4XK8EEMPXEMH" origin="a5HkpiOOQZesbwiQfOyF7hB">
 					<name>
 						<text xml:lang="en" slug="configuration"><![CDATA[Configuration]]></text>
-						<text xml:lang="it" slug="configuration"><![CDATA[Configurazione]]></text>
 					</name>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -449,34 +437,30 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 					</visibility>
 					<children>
 						<content uuid="c6CfgTab3N8mQ5wS2kV9pR4" origin="a5HkpiOOQZesbwiQfOyF7hB" type="tabs" section="main" sequence="0">
-							<name><text xml:lang="en" slug="configuration-tabs">Configuration</text><text xml:lang="it" slug="configuration-tabs">Configurazione</text></name>
+							<name><text xml:lang="en" slug="configuration-tabs">Configuration</text></name>
 							<layout><text xml:lang="en"/></layout>
 							<options>
 								<option ref="c2mKzHtKJ9CAWaGfqxW60PS">
 									<text xml:lang="en"><![CDATA[Settings]]></text>
-									<text xml:lang="it"><![CDATA[Impostazioni]]></text>
 								</option>
 								<option ref="c1FZgoPu6iNiYDD3wvf8OOX">
 									<text xml:lang="en"><![CDATA[AI Assistant]]></text>
-									<text xml:lang="it"><![CDATA[AI Assistant]]></text>
 								</option>
 								<option ref="c8AuthCfg2M9kP4vR7nX1qT">
 									<text xml:lang="en"><![CDATA[Authentication]]></text>
-									<text xml:lang="it"><![CDATA[Autenticazione]]></text>
 								</option>
 							</options>
-						</content><content uuid="c2mKzHtKJ9CAWaGfqxW60PS" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
+						</content><content uuid="c2mKzHtKJ9CAWaGfqxW60PS" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" sequence="0" verified="false">
 							<name>
 								<text xml:lang="en" slug="settings"><![CDATA[Settings]]></text>
-								<text xml:lang="it" slug="settings"><![CDATA[Impostazioni]]></text>
 							</name>
 							<query connector="wbol" parameters="/configuration?fields=HOST,ALLOW_DEV"><![CDATA[$]]></query>
-							<layout>
-								<text xml:lang="en"><![CDATA[l('HOST=')\te(';HOST;@@host')\a('required placeholder="e.g. www.spintheweb.org"')\nl('ALLOW_DEV=')\tD('ALLOW_DEV;@@allow_dev;1;false;true')\nb(';stwupdate;wbol;/configuration')t('Save')]]></text>
-								<text xml:lang="it"><![CDATA[l('HOST=')\te(';HOST;@@host')\a('required placeholder="es. www.spintheweb.org"')\nl('ALLOW_DEV=')\tD('ALLOW_DEV;@@allow_dev;1;false;true')\nb(';stwupdate;wbol;/configuration')t('Salva')]]></text>
-							</layout>
-						</content><content uuid="c1FZgoPu6iNiYDD3wvf8OOX" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
-							<name><text xml:lang="en" slug="ai-assistant">AI Assistant</text><text xml:lang="it" slug="ai-assistant">AI Assistant</text></name>
+							<layout><text xml:lang="en">l('HOST')e(';HOST;@@host')\a('required placeholder="e.g. www.spintheweb.org"')l('ALLOW_DEV')D('ALLOW_DEV;@@allow_dev;1;false;true')\n
+b(';stwupdate;wbol;/configuration')t('Save')</text></layout>
+						<metadata><text xml:lang="en">{
+	"modified": "2026-12-21T12:50:28.888Z"
+}</text></metadata></content><content uuid="c1FZgoPu6iNiYDD3wvf8OOX" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
+							<name><text xml:lang="en" slug="ai-assistant">AI Assistant</text></name>
 							<query connector="wbol" parameters="/assistant/admin"><![CDATA[{
 	"is_unauthorized": ($not(running) and status = "unauthorized") ? " " : "",
 	"is_stopped": ($not(running) and status != "unauthorized") ? " " : "",
@@ -530,28 +514,10 @@ L('Ollama Host (optional)')e('text;OLLAMA_HOST;@@ollama_host')\a('placeholder="B
 \nc('clearApiKey;;2;true;Clear stored Gemini API key')
 v(';;"{Token: configured@@has_token}{Token: auto-generated on save/start@@no_token}"')\a('')
 b('.;stwsubmit;wbol;/assistant/admin?action=regenerate-token')t('Regenerate Token')
-b('.;stwupdate;wbol;/assistant/admin')t('Save AI Settings')]]></text><text xml:lang="it"><![CDATA[\nv(';;"{<i class='fa-light fa-circle-check' aria-hidden='true'></i> In esecuzione (gestito, PID @@scope_managed)}{<i class='fa-light fa-circle-check' aria-hidden='true'></i> In esecuzione (esterno)@@scope_external}{<i class='fa-light fa-circle-check' aria-hidden='true'></i> In esecuzione (remoto)@@scope_remote}{<i class='fa-light fa-triangle-exclamation' aria-hidden='true'></i> Token non corrispondente@@is_unauthorized}{<i class='fa-light fa-circle-stop' aria-hidden='true'></i> Fermo@@is_stopped}"')\a('data-stw-ai-status')v(';;"{· @@endpoint}{ · @@live_provider_model}{ · @@live_provider_default: predefinito}{ · assistant/server.js locale non trovato@@script_missing}{ · avvio automatico al primo prompt@@can_autostart}{ · Conoscenza: @@knowledge_loaded schede verificate)}{ · Conoscenza: nessuna caricata@@knowledge_none}"')\a('data-stw-ai-meta')
-b('.;stwsubmit;wbol;/assistant/admin?action=start')\a('@@disable_start')t('Avvia')
-b('.;stwsubmit;wbol;/assistant/admin?action=restart')\a('@@disable_restart')t('Riavvia')
-b('.;stwsubmit;wbol;/assistant/admin?action=stop')\a('@@disable_stop')t('Ferma')
-b('.;stwsubmit;wbol;/assistant/admin?action=test')t('Test')
-\nL('ALLOW_AI')D('ALLOW_AI;@@allow_ai;1;false;true')
-L('Provider')D('STW_ASSISTANT_PROVIDER;@@provider;1;gemini;ollama')
-L('Modello')e('text;STW_ASSISTANT_MODEL;@@model;1;gemini-4-hydrogen;gemini-4-argon;gemini-4-neon;gemini-4-carbon;qwen2.5-coder:7b;qwen2.5-coder:1.5b')\a('placeholder="es. gemini-4-hydrogen"')
-\nL('Chiave API Gemini')w('GEMINI_API_KEY')\a('autocomplete="new-password" placeholder="{Configurata@@has_api_key(lascia vuoto per mantenere)}{Incolla chiave API Gemini@@no_api_key}"')
-L('Consenti AI cloud')D('STW_ASSISTANT_CLOUD_OK;@@cloud_ok;1;true;false')
-L('Privacy cloud max (0-5)')e('text;STW_ASSISTANT_MAX_CLOUD_PRIVACY;@@max_cloud_privacy')\a('placeholder="0-5 (vuoto = nessun limite)"')
-\nL('Avvio automatico al prompt')D('STW_ASSISTANT_AUTOSTART;@@autostart;1;true;false')
-L('Porta locale')e('number;STW_ASSISTANT_PORT;@@port')\a('min="1" max="65535"')
-L('URL Assistente (opzionale)')e('url;STW_ASSISTANT_URL;@@url')\a('placeholder="Vuoto = locale 127.0.0.1:port"')
-L('Host Ollama (opzionale)')e('text;OLLAMA_HOST;@@ollama_host')\a('placeholder="Vuoto = 127.0.0.1:11434"')
-\nc('clearApiKey;;2;true;Cancella chiave API Gemini memorizzata')
-v(';;"{Token: configurato@@has_token}{Token: generato automaticamente al salvataggio/avvio@@no_token}"')\a('')
-b('.;stwsubmit;wbol;/assistant/admin?action=regenerate-token')t('Rigenera Token')
-b('.;stwupdate;wbol;/assistant/admin')t('Salva Impostazioni AI')]]></text></layout>
-						</content><content uuid="c8AuthCfg2M9kP4vR7nX1qT" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
-							<name><text xml:lang="en" slug="authentication">Authentication</text><text xml:lang="it" slug="authentication">Autenticazione</text></name>
-							<query connector="wbol" parameters="/authentication"><![CDATA[{
+b('.;stwupdate;wbol;/assistant/admin')t('Save AI Settings')]]></text></layout>
+						</content><content uuid="c8AuthCfg2M9kP4vR7nX1qT" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" sequence="0" verified="false">
+							<name><text xml:lang="en" slug="authentication">Authentication</text></name>
+							<query connector="wbol" parameters="/authentication">{
 	"sso_only": (configured and config.AUTH_LOCAL = "false") ? " " : "",
 	"sso_and_local": (configured and config.AUTH_LOCAL != "false") ? " " : "",
 	"local_only": configured ? "" : " ",
@@ -568,12 +534,13 @@ b('.;stwupdate;wbol;/assistant/admin')t('Salva Impostazioni AI')]]></text></layo
 	"oidc_scopes": config.OIDC_SCOPES,
 	"oidc_subject_claim": config.OIDC_SUBJECT_CLAIM,
 	"oidc_link_by_email": config.OIDC_LINK_BY_EMAIL
-}]]></query>
+}</query>
 							<metadata><text xml:lang="en">{
 	"purpose": "Root control panel for configuring local authentication and Enterprise OIDC / CIE-SPID broker SSO.",
-	"domain": "administration"
+	"domain": "administration",
+	"modified": "2026-12-21T12:50:08.726Z"
 }</text></metadata>
-							<layout><text xml:lang="en"><![CDATA[\nv(';;"{<i class='fa-light fa-shield-check' aria-hidden='true'></i> Enterprise SSO configured (SSO only)@@sso_only}{<i class='fa-light fa-shield-check' aria-hidden='true'></i> Enterprise SSO configured (SSO + Local)@@sso_and_local}{<i class='fa-light fa-key' aria-hidden='true'></i> Local password authentication only@@local_only}"')\a('')v(';;"{· @@has_issuer · claim: @@issuer_claim}{· Configure OIDC_ISSUER and OIDC_CLIENT_ID to enable SSO@@no_issuer}"')\a('')
+							<layout><text xml:lang="en">\nv(';;"{&lt;i class='fa-light fa-shield-check' aria-hidden='true'&gt;&lt;/i&gt; Enterprise SSO configured (SSO only)@@sso_only}{&lt;i class='fa-light fa-shield-check' aria-hidden='true'&gt;&lt;/i&gt; Enterprise SSO configured (SSO + Local)@@sso_and_local}{&lt;i class='fa-light fa-key' aria-hidden='true'&gt;&lt;/i&gt; Local password authentication only@@local_only}"')\a('')v(';;"{· @@has_issuer · claim: @@issuer_claim}{· Configure OIDC_ISSUER and OIDC_CLIENT_ID to enable SSO@@no_issuer}"')\a('')
 b('.;stwsubmit;wbol;/authentication?action=test')t('Test Discovery')
 \nL('Local Password Login (AUTH_LOCAL)')D('AUTH_LOCAL;@@auth_local;1;true;false')
 L('OIDC Issuer URL')e('url;OIDC_ISSUER;@@oidc_issuer')\a('placeholder="https://idp.example.com/..."')
@@ -585,24 +552,11 @@ L('SSO Button Label')e('text;OIDC_LABEL;@@oidc_label;1;Sign in with SSO;Entra co
 L('Subject Claim')e('text;OIDC_SUBJECT_CLAIM;@@oidc_subject_claim;1;sub;fiscal_number;https://attributes.eid.gov.it/fiscal_number')\a('placeholder="sub"')
 L('Link by Verified Email')D('OIDC_LINK_BY_EMAIL;@@oidc_link_by_email;1;true;false')
 \nc('clearClientSecret;;2;true;Clear stored client secret')
-b('.;stwupdate;wbol;/authentication')t('Save Authentication Settings')]]></text><text xml:lang="it"><![CDATA[\nv(';;"{<i class='fa-light fa-shield-check' aria-hidden='true'></i> SSO aziendale configurato (Solo SSO)@@sso_only}{<i class='fa-light fa-shield-check' aria-hidden='true'></i> SSO aziendale configurato (SSO + Locale)@@sso_and_local}{<i class='fa-light fa-key' aria-hidden='true'></i> Solo autenticazione con password locale@@local_only}"')\a('')v(';;"{· @@has_issuer · claim: @@issuer_claim}{· Configura OIDC_ISSUER e OIDC_CLIENT_ID per abilitare SSO@@no_issuer}"')\a('')
-b('.;stwsubmit;wbol;/authentication?action=test')t('Testa rilevamento')
-\nL('Accesso con password locale (AUTH_LOCAL)')D('AUTH_LOCAL;@@auth_local;1;true;false')
-L('URL Issuer OIDC')e('url;OIDC_ISSUER;@@oidc_issuer')\a('placeholder="https://idp.example.com/..."')
-L('ID Client OIDC')e('text;OIDC_CLIENT_ID;@@oidc_client_id')\a('placeholder="spintheweb-portal"')
-\nL('Client Secret OIDC')w('OIDC_CLIENT_SECRET')\a('autocomplete="new-password" placeholder="{Configurato@@has_client_secret(lascia vuoto per mantenere)}{Client secret opzionale@@no_client_secret}"')
-L('URI di reindirizzamento (opzionale)')e('url;OIDC_REDIRECT_URI;@@oidc_redirect_uri')\a('placeholder="Vuoto = automatico /stw/auth/oidc/callback"')
-L('Etichetta pulsante SSO')e('text;OIDC_LABEL;@@oidc_label;1;Accedi con SSO;Entra con CIE / SPID;Accedi con Microsoft')\a('placeholder="Accedi con SSO"')
-\nL('Scope')e('text;OIDC_SCOPES;@@oidc_scopes')\a('placeholder="openid profile email"')
-L('Claim soggetto')e('text;OIDC_SUBJECT_CLAIM;@@oidc_subject_claim;1;sub;fiscal_number;https://attributes.eid.gov.it/fiscal_number')\a('placeholder="sub"')
-L('Collega tramite email verificata')D('OIDC_LINK_BY_EMAIL;@@oidc_link_by_email;1;true;false')
-\nc('clearClientSecret;;2;true;Cancella client secret memorizzato')
-b('.;stwupdate;wbol;/authentication')t('Salva impostazioni autenticazione')]]></text></layout>
+b('.;stwupdate;wbol;/authentication')t('Save Authentication Settings')</text></layout>
 						</content></children>
 				</page><page uuid="pr1TjXGiVOsRzdFXEo2pZYs" origin="a5HkpiOOQZesbwiQfOyF7hB">
 					<name>
 						<text xml:lang="en" slug="appearance"><![CDATA[Appearance]]></text>
-						<text xml:lang="it" slug="appearance"><![CDATA[Aspetto]]></text>
 					</name>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -616,16 +570,12 @@ b('.;stwupdate;wbol;/authentication')t('Salva impostazioni autenticazione')]]></
 						<role id="root" visibility="true"/>
 					</visibility>
 					<children>
-						
-						
 					<content uuid="cqEZ90ECPWqgXljkbi6PkUu" origin="a5HkpiOOQZesbwiQfOyF7hB" type="text" section="main" sequence="0">
 							<name>
 								<text xml:lang="en" slug="appearance-intro"><![CDATA[Appearance]]></text>
-								<text xml:lang="it" slug="appearance-intro"><![CDATA[Aspetto]]></text>
 							</name>
 							<layout>
 								<text xml:lang="en"><![CDATA[Choose an editable Style resource to customize fonts, colors, borders, spacing, backgrounds, and animation with CSS. This editor changes stylesheet content only; portal sections and contents stay unchanged.]]></text>
-								<text xml:lang="it"><![CDATA[Scegli un foglio di stile modificabile per personalizzare caratteri, colori, bordi, spaziature, sfondi e animazioni con CSS. Questo editor modifica solo il foglio di stile; sezioni e contenuti del portale restano invariati.]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{
@@ -636,16 +586,15 @@ b('.;stwupdate;wbol;/authentication')t('Salva impostazioni autenticazione')]]></
 						</content><content uuid="c8Sj4ZClNW4yu1kMk7YLQSF" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main" sequence="1">
 							<name>
 								<text xml:lang="en" slug="style-resources"><![CDATA[Style resources]]></text>
-								<text xml:lang="it" slug="style-resources"><![CDATA[Fogli di stile]]></text>
 							</name>
 							<query connector="wbol" parameters="/">(
 	$locale := $stwplaceholder("\@\@stwlanguage");
 	$filter(**, function($node) {
-		$node.subtype = "Style" and $node.readonly = false
+		$node.subtype = "Resource" and $node.readonly = false and $contains($lowercase($type($node.slug) = "string" ? $node.slug : ($lookup($node.slug, $locale) ?: $spread($node.slug).*[0] ?: "")), ".css")
 	}).{"uuid": uuid, "name": $lookup(name, $locale) ?: uuid}
 )</query>
 							<layout><text xml:lang="en">\s('caption="Editable stylesheets" nodata="No editable Style resources found in this portal"')
-l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title="Edit stylesheet CSS"')</text><text xml:lang="it">\s('caption="Fogli di stile modificabili" nodata="Nessun foglio di stile modificabile trovato nel portale"')l('Foglio di stile')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title="Modifica il CSS"')</text></layout>
+l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title="Edit stylesheet CSS"')</text></layout>
 							<metadata><text xml:lang="en">{
 	"purpose": "Lists editable Style resources in the current portal and opens the CSS editor for a selected resource.",
 	"domain": "design",
@@ -655,7 +604,6 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 				</page><page uuid="pe35gHhXFAhx1cPO8nQKp8E" origin="a5HkpiOOQZesbwiQfOyF7hB">
 					<name>
 						<text xml:lang="en" slug="edit"><![CDATA[Edit stylesheet]]></text>
-						<text xml:lang="it" slug="edit"><![CDATA[Modifica foglio di stile]]></text>
 					</name>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -669,19 +617,16 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 						<role id="root" visibility="true"/>
 					</visibility>
 					<children>
-						
 					<content uuid="c1KVW5IOzEd67zhIwTThQ7t" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main" sequence="0">
 							<name>
 								<text xml:lang="en" slug="stylesheet-css"><![CDATA[Stylesheet CSS]]></text>
-								<text xml:lang="it" slug="stylesheet-css"><![CDATA[CSS del foglio di stile]]></text>
 							</name>
 							<query connector="wbol" parameters="/@style"><![CDATA[(
 	$style := $;
-	$style.subtype = "Style" and $not($exists($style.readonly) and $style.readonly) ? $style : []
+	$style.subtype = "Resource" and $not($exists($style.readonly) and $style.readonly) and $contains($lowercase($type($style.slug) = "string" ? $style.slug : ($spread($style.slug).*[0] ?: "")), ".css") ? $style : []
 )]]></query>
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('caption="Edit stylesheet CSS" header="Changes are saved to this Style content for the current language."')L('Stylesheet')v(';;@@name')\nL('CSS')m(';layout;@@layout')\a('rows="28" spellcheck="false" autocapitalize="off"')\nb('.;stwupdate;wbol;/@style')t('Save CSS')t(' ')a('pr1TjXGiVOsRzdFXEo2pZYs')t('Back to Appearance')]]></text>
-								<text xml:lang="it"><![CDATA[\s('caption="Modifica il CSS" header="Le modifiche vengono salvate in questo contenuto Style per la lingua corrente."')L('Foglio di stile')v(';;@@name')\nL('CSS')m(';layout;@@layout')\a('rows="28" spellcheck="false" autocapitalize="off"')\nb('.;stwupdate;wbol;/@style')t('Salva CSS')t(' ')a('pr1TjXGiVOsRzdFXEo2pZYs')t('Torna ad Aspetto')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{
@@ -694,7 +639,6 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 		</area><area uuid="a2fh5wQ6whAJHSwLEXLuMoI" origin="a5HkpiOOQZesbwiQfOyF7hB" mainpage="p4VkNh6Lu04fsSumWdBZdSd">
 			<name>
 				<text xml:lang="en" slug="tickets"><![CDATA[Tickets]]></text>
-				<text xml:lang="it" slug="tickets"><![CDATA[Ticket]]></text>
 			</name>
 			<metadata><text xml:lang="en">{
 	"purpose": "Portal issue, request, and feedback ticketing area backed by a portal-bound relational database connector.",
@@ -717,14 +661,9 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 				<role id="user" visibility="true"/>
 			</visibility>
 			<children>
-				
-				
-				
-				
 			<content uuid="c2Jdyhm0TKYpg2aeqbRMAjY" origin="a5HkpiOOQZesbwiQfOyF7hB" type="menus" section="leftPanel" sequence="1">
 					<name>
 						<text xml:lang="en" slug="tickets-menu"><![CDATA[Tickets Menu]]></text>
-						<text xml:lang="it" slug="tickets-menu"><![CDATA[Menu Ticket]]></text>
 					</name>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('mode="vertical"')]]></text>
@@ -738,22 +677,18 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 					<options>
 						<option ref="p4VkNh6Lu04fsSumWdBZdSd">
 							<text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-bars"></i> Tickets]]></text>
-							<text xml:lang="it"><![CDATA[<i class="fa-light fa-fw fa-bars"></i> Ticket]]></text>
 						</option>
 						<option ref="c367hIF1KhlO2SzOG4lcqdq">
 							<text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-plus"></i> Ticket]]></text>
-							<text xml:lang="it"><![CDATA[<i class="fa-light fa-fw fa-plus"></i> Ticket]]></text>
 						</option>
 					</options>
 				</content><content uuid="c367hIF1KhlO2SzOG4lcqdq" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
 					<name>
 						<text xml:lang="en" slug="new"><![CDATA[New Ticket]]></text>
-						<text xml:lang="it" slug="new"><![CDATA[Nuovo ticket]]></text>
 					</name>
 					<query connector="json"><![CDATA[{"type":"other","status":"open","subject":"","message":""}]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> New Ticket' header="Report a page malfunction, request a feature, or leave a suggestion for this portal."')L('User')v(';;@@stwloginname')\a('')L('Type')D('type;@@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')L('Subject')e(';subject;@@subject')\a('required maxlength="200" placeholder="Short summary of the issue or request"')L('Description')m(';message;@@message')\a('required rows="8" placeholder="Describe what happened or what you need"')L('URL')e(';url;@url')\a('placeholder="/page/path"')h('status;open')h('created_by;@@stwlogin')h('created_by_name;@@stwloginname')h('read_by;@@stwlogin')\nb('p4VkNh6Lu04fsSumWdBZdSd;stwinsert;stw_tickets;SELECT id, type, status, subject, message, url, created_by, created_by_name, read_by FROM stw_tickets')t('Submit')]]></text>
-						<text xml:lang="it"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> Nuovo ticket' header="Segnala un malfunzionamento della pagina, richiedi una funzionalità o lascia un suggerimento per questo portale."')L('Utente')v(';;@@stwloginname')\a('')L('Tipo')D('type;@@type;2;suggestion;Suggerimento;request;Richiesta;malfunction;Malfunzionamento;other;Altro;faq;FAQ;development;Sviluppo')L('Oggetto')e(';subject;@@subject')\a('required maxlength="200" placeholder="Breve riepilogo del problema o della richiesta"')L('Descrizione')m(';message;@@message')\a('required rows="8" placeholder="Descrivi cosa è successo o di cosa hai bisogno"')L('URL')e(';url;@url')\a('placeholder="/percorso/pagina"')h('status;open')h('created_by;@@stwlogin')h('created_by_name;@@stwloginname')h('read_by;@@stwlogin')\nb('p4VkNh6Lu04fsSumWdBZdSd;stwinsert;stw_tickets;SELECT id, type, status, subject, message, url, created_by, created_by_name, read_by FROM stw_tickets')t('Invia')]]></text>
 					</layout>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -764,7 +699,6 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 				</content><page uuid="p4VkNh6Lu04fsSumWdBZdSd" origin="a5HkpiOOQZesbwiQfOyF7hB">
 					<name>
 						<text xml:lang="en" slug="list"><![CDATA[Tickets]]></text>
-						<text xml:lang="it" slug="list"><![CDATA[Ticket]]></text>
 					</name>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -773,13 +707,9 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 }]]></text>
 					</metadata>
 					<children>
-						
-						
-						
 					<content uuid="c67SAxVjXLCXa39jZeEIii9" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main" sequence="0">
 							<name>
 								<text xml:lang="en" slug="setup"><![CDATA[Connector Setup]]></text>
-								<text xml:lang="it" slug="setup"><![CDATA[Configurazione connettore]]></text>
 							</name>
 							<query connector="wbol" parameters="/a2fh5wQ6whAJHSwLEXLuMoI/requirements?slot=stw_tickets&amp;connector=@connector"><![CDATA[(
 	allReady = true ? [] : (
@@ -822,15 +752,6 @@ b(';stwfilter')\a('class="stwHide"')t('Preview')
 b('.;stwsubmit;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/bind-connector')\a('class="@@controlsclass"')t('Bind Connector')
 \nv(';;"{<p>Tickets storage is not configured yet. Ask a portal administrator or lead developer to bind a relational database connector.</p>@@no_configure}{<p>No PostgreSQL connectors are configured yet. Create one in <strong>STW Studio → Connectors</strong>, then reload this page to bind it and create the <code>stw_tickets</code> table.</p>@@no_sql}{<p class='stwSpecial'>Connection error: @@conn_error</p>}{<p>Missing tables on <code>@@missing_chosen</code>: <strong>@@missing_tables</strong>. Click below to execute the @@missing_dialect DDL and bind this connector.</p>}{<p>Table <strong>@@existing_tables</strong> already exists on <code>@@existing_chosen</code>. Click below to bind this connector.</p>}"')\a('')
 \nv(';;"{<details><summary>Preview @@ddl_dialect DDL</summary><pre>@@ddl_code</pre></details>}"')\a('')]]></text>
-								<text xml:lang="it"><![CDATA[\s('caption='<i class="fa-light fa-fw fa-database"></i> Configurazione archivio Ticket'')
-v(';;"{Seleziona quale connettore database SQL deve archiviare i dati dei Ticket (stw_tickets):@@show_intro}"')\a('')
-h('slot;stw_tickets')h('executeDdl;@@executeddl')
-\n
-L('Connettore')\a('class="@@controlsclass"')D('connector;@@target;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/requirements?format=options')\a('onchange="const b=this.form.querySelector(`[value=stwfilter]`);if(b)this.form.requestSubmit(b)"')
-b(';stwfilter')\a('class="stwHide"')t('Anteprima')
-b('.;stwsubmit;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/bind-connector')\a('class="@@controlsclass"')t('Collega connettore')
-\nv(';;"{<p>L'archivio dei Ticket non è ancora configurato. Chiedi a un amministratore del portale o a un lead developer di collegare un connettore database relazionale.</p>@@no_configure}{<p>Nessun connettore PostgreSQL configurato. Creane uno in <strong>STW Studio → Connettori</strong>, poi ricarica questa pagina per collegarlo e creare la tabella <code>stw_tickets</code>.</p>@@no_sql}{<p class='stwSpecial'>Errore di connessione: @@conn_error</p>}{<p>Tabelle mancanti su <code>@@missing_chosen</code>: <strong>@@missing_tables</strong>. Clicca qui sotto per eseguire il DDL @@missing_dialect e collegare questo connettore.</p>}{<p>La tabella <strong>@@existing_tables</strong> esiste già su <code>@@existing_chosen</code>. Clicca qui sotto per collegare questo connettore.</p>}"')\a('')
-\nv(';;"{<details><summary>Anteprima DDL @@ddl_dialect</summary><pre>@@ddl_code</pre></details>}"')\a('')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{
@@ -841,11 +762,9 @@ b('.;stwsubmit;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/bind-connector')\a('class="@@contro
 						</content><content uuid="c4TLRbYcVwV2X2XBfv4rdWq" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="leftPanel" sequence="2">
 							<name>
 								<text xml:lang="en" slug="filters"><![CDATA[Filters]]></text>
-								<text xml:lang="it" slug="filters"><![CDATA[Filtri]]></text>
 							</name>
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('caption="Filters"')l('Type')\rc('type;@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')\rl('Status')\rc('status;@status;2;open;Open;in_progress;In progress;suspended;Suspended;closed;Closed')\rb(';stwfilter')t('Apply')t(' ')a('p4VkNh6Lu04fsSumWdBZdSd')t('Reset')]]></text>
-								<text xml:lang="it"><![CDATA[\s('caption="Filtri"')l('Tipo')\rc('type;@type;2;suggestion;Suggerimento;request;Richiesta;malfunction;Malfunzionamento;other;Altro;faq;FAQ;development;Sviluppo')\rl('Stato')\rc('status;@status;2;open;Aperto;in_progress;In corso;suspended;Sospeso;closed;Chiuso')\rb(';stwfilter')t('Applica')t(' ')a('p4VkNh6Lu04fsSumWdBZdSd')t('Ripristina')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{
@@ -856,7 +775,6 @@ b('.;stwsubmit;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/bind-connector')\a('class="@@contro
 						</content><content uuid="c0K8pBVdIWkgUvgDwMUSfx5" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main" sequence="1">
 							<name>
 								<text xml:lang="en" slug="ticket-list"><![CDATA[Tickets]]></text>
-								<text xml:lang="it" slug="ticket-list"><![CDATA[Ticket]]></text>
 							</name>
 							<query connector="stw_tickets"><![CDATA[SELECT
 	id,
@@ -883,7 +801,6 @@ ORDER BY
 	id DESC]]></query>
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('caption='<i class="fa-light fa-fw fa-ticket"></i> Tickets' nodata="No tickets found"')l('Code')a('p4e8c3RdyF4ZkysLwFrouyA')p('id;@@id')f('000000')l('Subject')fl(' ')a('@@url')t('<i class="fa-light fa-fw fa-link" title="@@url"></i>')l('User')fl('Created')fl('Type')n('2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')l('Status')n('2;open;Open;in_progress;In progress;suspended;Suspended;closed;Closed')]]></text>
-								<text xml:lang="it"><![CDATA[\s('caption='<i class="fa-light fa-fw fa-ticket"></i> Ticket' nodata="Nessun ticket trovato"')l('Codice')a('p4e8c3RdyF4ZkysLwFrouyA')p('id;@@id')f('000000')l('Oggetto')fl(' ')a('@@url')t('<i class="fa-light fa-fw fa-link" title="@@url"></i>')l('Utente')fl('Creato')fl('Tipo')n('2;suggestion;Suggerimento;request;Richiesta;malfunction;Malfunzionamento;other;Altro;faq;FAQ;development;Sviluppo')l('Stato')n('2;open;Aperto;in_progress;In corso;suspended;Sospeso;closed;Chiuso')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{
@@ -895,7 +812,6 @@ ORDER BY
 				</page><page uuid="p4e8c3RdyF4ZkysLwFrouyA" origin="a5HkpiOOQZesbwiQfOyF7hB">
 					<name>
 						<text xml:lang="en" slug="detail"><![CDATA[Ticket]]></text>
-						<text xml:lang="it" slug="detail"><![CDATA[Ticket]]></text>
 					</name>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -904,11 +820,9 @@ ORDER BY
 }]]></text>
 					</metadata>
 					<children>
-						
 					<content uuid="c25ko6eQzvnCI5Z3GB4wQbl" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main" sequence="1">
 							<name>
 								<text xml:lang="en" slug="ticket-form"><![CDATA[Ticket]]></text>
-								<text xml:lang="it" slug="ticket-form"><![CDATA[Ticket]]></text>
 							</name>
 							<query connector="stw_tickets"><![CDATA[SELECT
 	id,
@@ -923,7 +837,6 @@ FROM stw_tickets
 WHERE CONCAT('', id) = '@id']]></query>
 							<layout>
 								<text xml:lang="en"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> Ticket'')l('Code')h('id;@@id')v('000000;;@@id')\rl('Type')D('type;@@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')\rl('Status')D('status;@@status;2;open;Open;in_progress;In progress;suspended;Suspended;closed;Closed')\rl('Subject')e(';subject;@@subject')\a('required maxlength="200"')\rl('Description')m(';message;@@message')\a('required rows="12"')\rl('URL')a('@@url')v(';;@@url')\rt('<i>Created by ')v(';;@@created_by_name')t(' on ')v(';;@@created_at')t('</i>')h('modified_by;@@stwlogin')h('read_by;@@stwlogin')\rb('p4e8c3RdyF4ZkysLwFrouyA;stwupdate;stw_tickets;SELECT id, type, status, subject, message, modified_by, read_by FROM stw_tickets')p('id;@@id')t('Save')t(' ')b('p4VkNh6Lu04fsSumWdBZdSd;stwdelete;stw_tickets;SELECT id FROM stw_tickets')t('Delete')]]></text>
-								<text xml:lang="it"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> Ticket'')l('Codice')h('id;@@id')v('000000;;@@id')\rl('Tipo')D('type;@@type;2;suggestion;Suggerimento;request;Richiesta;malfunction;Malfunzionamento;other;Altro;faq;FAQ;development;Sviluppo')\rl('Stato')D('status;@@status;2;open;Aperto;in_progress;In corso;suspended;Sospeso;closed;Chiuso')\rl('Oggetto')e(';subject;@@subject')\a('required maxlength="200"')\rl('Descrizione')m(';message;@@message')\a('required rows="12"')\rl('URL')a('@@url')v(';;@@url')\rt('<i>Creato da ')v(';;@@created_by_name')t(' il ')v(';;@@created_at')t('</i>')h('modified_by;@@stwlogin')h('read_by;@@stwlogin')\rb('p4e8c3RdyF4ZkysLwFrouyA;stwupdate;stw_tickets;SELECT id, type, status, subject, message, modified_by, read_by FROM stw_tickets')p('id;@@id')t('Salva')t(' ')b('p4VkNh6Lu04fsSumWdBZdSd;stwdelete;stw_tickets;SELECT id FROM stw_tickets')t('Elimina')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{
@@ -933,20 +846,8 @@ WHERE CONCAT('', id) = '@id']]></query>
 							</metadata>
 						</content></children>
 				</page><content uuid="c08VQMIVYSR5qpxyYZklWH4" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" class="stwForm stwHorizontal" sequence="0">
-					<name><text xml:lang="en" slug="tickets-bar">Tickets Bar</text><text xml:lang="it" slug="tickets-bar">Barra Ticket</text></name>
+					<name><text xml:lang="en" slug="tickets-bar">Tickets Bar</text></name>
 					<layout><text xml:lang="en">a('c367hIF1KhlO2SzOG4lcqdq')t('&lt;i class="fa-light fa-fw fa-comment"&gt;&lt;/i&gt;')\a('class="stwTicketsNew" title="New ticket" aria-label="New ticket"')t(' ')a('p4VkNh6Lu04fsSumWdBZdSd')t('&lt;i class="fa-light fa-fw fa-comments"&gt;&lt;/i&gt;')\a('title="Tickets" aria-label="Tickets"')j('{
-	const link = document.querySelector(".stwTicketsNew");
-	if (link &amp;&amp; link.dataset.stwTicketsBound !== "true") {
-		link.dataset.stwTicketsBound = "true";
-		const base = new URL(link.getAttribute("href"), window.location.origin).pathname;
-		const stamp = () =&gt; {
-			const current = window.location.pathname + window.location.search;
-			link.setAttribute("href", base + "?url=" + encodeURIComponent(current));
-		};
-		link.addEventListener("pointerdown", stamp);
-		link.addEventListener("focus", stamp);
-	}
-}')</text><text xml:lang="it">a('c367hIF1KhlO2SzOG4lcqdq')t('&lt;i class="fa-light fa-fw fa-comment"&gt;&lt;/i&gt;')\a('class="stwTicketsNew" title="Nuovo ticket" aria-label="Nuovo ticket"')t(' ')a('p4VkNh6Lu04fsSumWdBZdSd')t('&lt;i class="fa-light fa-fw fa-comments"&gt;&lt;/i&gt;')\a('title="Ticket" aria-label="Ticket"')j('{
 	const link = document.querySelector(".stwTicketsNew");
 	if (link &amp;&amp; link.dataset.stwTicketsBound !== "true") {
 		link.dataset.stwTicketsBound = "true";

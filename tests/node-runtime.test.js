@@ -29,7 +29,7 @@ import { newId } from "../stwComponents/stwIds.js";
 import { getCookies, runCommand, serveFile, setCookie, toRequest } from "../stwComponents/stwNode.js";
 import { WBOL } from "../stwComponents/stwWBOL.js";
 import { STWContent } from "../stwElements/stwContent.js";
-import { STWElement } from "../stwElements/stwElement.js";
+import { decodeSlugSegment, normalizeSlug, STWElement } from "../stwElements/stwElement.js";
 import { STWPortal } from "../stwElements/stwPortal.js";
 import { STWArea } from "../stwElements/stwArea.js";
 import { STWPage } from "../stwElements/stwPage.js";
@@ -51,7 +51,7 @@ import { STWBPMN } from "../stwContents/stwBPMN.js";
 import { STWPivot } from "../stwContents/stwPivot.js";
 import { STWShortcut } from "../stwContents/stwShortcut.js";
 import { STWAPI } from "../stwContents/stwAPI.js";
-import { STWScript, STWStyle } from "../stwContents/stwScript.js";
+import { STWResource } from "../stwContents/stwResource.js";
 import { STWText } from "../stwContents/stwText.js";
 import { STWTree } from "../stwContents/stwTree.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
@@ -189,8 +189,8 @@ test("client resource contents serve localized source only to visible sessions",
 	const session = new STWSession("resource-test", {}, portal);
 	session.setLanguage("en");
 	session.roles = ["developer"];
-	const script = new STWScript({ uuid: "resource-script", subtype: "Clientside", layout: { en: "window.ready = true;" } });
-	const style = new STWStyle({ uuid: "resource-style", subtype: "Style", layout: { en: ".example { color: red; }" } });
+	const script = new STWResource({ uuid: "resource-script", subtype: "Resource", slug: { en: "app.js" }, layout: { en: "window.ready = true;" } });
+	const style = new STWResource({ uuid: "resource-style", subtype: "Resource", slug: { en: "app.css" }, layout: { en: ".example { color: red; }" } });
 	for (const content of [script, style]) {
 		content.isVisible = current => current.roles.includes("developer") ? 1 : 0;
 		content.pathname = () => `/resources/${content.uuid}`;
@@ -2600,14 +2600,14 @@ test("dialog headings drag within the viewport without intercepting controls", a
 });
 
 test("captioned modal dialogs render expand/close icons in stwContent.js and toggle without losing dragged position", async () => {
-	const makeContent = (section, caption = true) => new STWForm({
-		uuid: `c-${section}-${caption}`,
+	const makeContent = (section, caption = true, expandable = false) => new STWForm({
+		uuid: `c-${section}-${caption}-${expandable}`,
 		subtype: "Form",
 		section,
-		layout: { en: caption ? `\\s('caption="Details"')t('Body')` : `t('Body')` }
+		layout: { en: caption ? `\\s('caption="Details"${expandable ? " expandable" : ""}')t('Body')` : `t('Body')` }
 	});
 	const sess = { placeholders: new Map([["@@stwlanguage", "en"]]), roles: ["guest"], isVisible: () => 1 };
-	const modalEl = makeContent("modal", true); modalEl.isVisible = () => 1; modalEl.pathname = () => "/m";
+	const modalEl = makeContent("modal", true, true); const plainModalEl = makeContent("modal", true); plainModalEl.isVisible = () => 1; plainModalEl.pathname = () => "/pm"; modalEl.isVisible = () => 1; modalEl.pathname = () => "/m";
 	const modelessEl = makeContent("modeless", true); modelessEl.isVisible = () => 1; modelessEl.pathname = () => "/ml";
 	const uncaptionedModal = makeContent("modal", false); uncaptionedModal.isVisible = () => 1; uncaptionedModal.pathname = () => "/mu";
 	const mainEl = makeContent("main", true); mainEl.isVisible = () => 1; mainEl.pathname = () => "/mn";
@@ -2615,6 +2615,9 @@ test("captioned modal dialogs render expand/close icons in stwContent.js and tog
 	const modalBody = (await (await modalEl.serve(null, sess)).json()).body;
 	assert.match(modalBody, /<h1>Details <i class="fa-light fa-expand stwDialogExpand"[^>]*><\/i> <i class="fa-light fa-xmark"[^>]*><\/i><\/h1>/);
 	const modelessBody = (await (await modelessEl.serve(null, sess)).json()).body;
+	const plainModalBody = (await (await plainModalEl.serve(null, sess)).json()).body;
+	assert.doesNotMatch(plainModalBody, /stwDialogExpand/, "expandable defaults to false");
+	assert.match(plainModalBody, /<h1>Details <i class="fa-light fa-xmark"/);
 	assert.doesNotMatch(modelessBody, /stwDialogExpand/);
 	assert.match(modelessBody, /<h1>Details <i class="fa-light fa-xmark"[^>]*><\/i><\/h1>/);
 	const uncaptionedBody = (await (await uncaptionedModal.serve(null, sess)).json()).body;
@@ -2634,6 +2637,7 @@ test("captioned modal dialogs render expand/close icons in stwContent.js and tog
 	});
 	const expandIcon = {
 		classList: classList(iconClasses),
+		dataset: { stwLabelExpand: "Expand dialog", stwLabelRestore: "Restore dialog" },
 		setAttribute(name, value) { this[name] = value; }
 	};
 	const dialog = {
@@ -3188,6 +3192,44 @@ test("assistant applies combined creates, reparenting moves (including parentRef
 		// Cycle prevention and non-content section move rejection.
 		assert.throws(() => validateMoves(portal, "en", [{ uuid: "a-registry", parentUuid: "a-sub" }]), /cycle/i);
 		assert.throws(() => validateMoves(portal, "en", [{ uuid: "p-customers", parentUuid: "a-registry", section: "main" }]), /Only content elements/);
+
+		const sub = STWIndex.get("a-sub");
+		const create = { refId: "new-area", parentUuid: "a-sub", type: "Area", name: "New area", slug: "new-area" };
+		const move = { uuid: "p-customers", parentUuid: "a-sub" };
+		const postProposal = async (proposal) => handleAssistantApi(
+			new Request("http://localhost/wbol/assistant/chat", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ consent: "yes", uuid: "a-registry", message: "Update the portal" })
+			}),
+			session,
+			{ fetchImpl: async () => Response.json({ answer: "Proposed changes", changes: {}, ...proposal }) }
+		);
+		sub.visibility.set("developer", false);
+		for (const proposal of [
+			{ creates: [create] },
+			{ moves: [move] },
+			{ creates: [create, { parentRefId: "new-area", type: "Page", name: "Nested", slug: "nested" }] },
+			{ creates: [create], moves: [{ uuid: "p-customers", parentRefId: "new-area" }] }
+		]) {
+			const response = await postProposal(proposal);
+			assert.equal(response.status, 409);
+			assert.match((await response.json()).error, /Element is unavailable/);
+		}
+		sub.visibility.delete("developer");
+		for (const proposal of [{ creates: [create] }, { moves: [move] }]) {
+			assert.equal((await postProposal(proposal)).status, 200);
+			sub.visibility.set("developer", false);
+			const denied = await handleAssistantApi(
+				new Request("http://localhost/wbol/assistant/apply", { method: "POST", body: "{}" }),
+				session,
+				{ fetchImpl: mockFetch }
+			);
+			assert.equal(denied.status, 409);
+			assert.match((await denied.json()).error, /Element is unavailable/);
+			assert.equal(await readFile(webbaseFile, "utf8"), webbaseSource);
+			sub.visibility.delete("developer");
+		}
 
 		const chatRes = await handleAssistantApi(
 			new Request("http://localhost/wbol/assistant/chat", {
@@ -4254,14 +4296,46 @@ test("localized source selection respects regional sources and authored override
 	assert.equal(translate("Indirizzo", "it", "ja-JP"), "Indirizzo");
 });
 
-test("untagged WBOL text uses the webbase or including webbase default", () => {
+test("untagged WBOL text uses each root's own default language", () => {
 	const portal = WBOL('<webbase langs="it en"><name><text>Portale</text></name><children><page><name><text slug="pagina">Pagina</text></name><children><content><layout><text>testo</text></layout><options><option><text>Opzione</text></option></options></content></children></page></children></webbase>');
 	assert.equal(portal.name.it, "Portale");
 	assert.equal(portal.children[0].name.it, "Pagina");
 	assert.equal(portal.children[0].children[0].layout.it, "testo");
 	assert.equal(portal.children[0].children[0].options[0].name.it, "Opzione");
-	const linked = WBOL('<webbaselet langs="en"><name><text>Testo</text></name></webbaselet>', "it");
-	assert.equal(linked.name.it, "Testo");
+	const linked = WBOL('<webbaselet langs="en"><name><text>Testo</text></name></webbaselet>');
+	assert.equal(linked.name.en, "Testo");
+	const implicitPortalDefault = WBOL('<webbase><name><text>Portal</text></name></webbase>');
+	assert.deepEqual(implicitPortalDefault.langs, ["en"]);
+	assert.equal(implicitPortalDefault.name.en, "Portal");
+	const implicitDefault = WBOL('<webbaselet><name><text>Default</text></name></webbaselet>');
+	assert.deepEqual(implicitDefault.langs, ["en"]);
+	assert.equal(implicitDefault.name.en, "Default");
+});
+
+test("webbaselet localized values use its own default for BCP 47 source selection", () => {
+	const portal = { langs: ["de"] };
+	const webbaselet = new STWArea({
+		type: "Area",
+		langs: ["en"],
+		name: { en: "Module" },
+		children: []
+	});
+	webbaselet.parent = portal;
+	const content = new STWText({
+		uuid: "webbaselet-locale-source",
+		type: "Content",
+		subtype: "Text",
+		name: { en: "Message" },
+		layout: {
+			en: "<p>English</p>",
+			"en-JP": "<p>English for Japan</p>",
+			"de-JP": "<p>Deutsch für Japan</p>"
+		}
+	});
+	content.parent = webbaselet;
+	const session = new STWSession("webbaselet-locale-source", {}, portal);
+	session.setLanguage("ja-JP");
+	assert.equal(content.getLayout(session), "<p>English for Japan</p>");
 });
 
 test("changing the default language rejects untagged WBOL source", () => {
@@ -4290,6 +4364,17 @@ test("language review is invalidated only when an authored override loses its so
 	before = localizedReviewSnapshot(sourceOnly);
 	sourceOnly.name.set("it", "Dopo");
 	assert.equal(invalidateLanguageReview(sourceOnly, portal, before), false);
+
+	const webbaselet = new STWArea({ type: "Area", langs: ["en"], children: [] });
+	webbaselet.parent = portal;
+	const localElement = new STWElement({
+		type: "Page",
+		name: { en: "Address", "en-JP": "Address for Japan", "ja-JP": "住所" }
+	});
+	localElement.parent = webbaselet;
+	before = localizedReviewSnapshot(localElement);
+	localElement.name.set("en-JP", "Updated address for Japan");
+	assert.equal(invalidateLanguageReview(localElement, portal, before), true);
 });
 
 test("language route switches the session and reloads the referring page", async () => {
@@ -4308,15 +4393,24 @@ test("language route switches the session and reloads the referring page", async
 		assert.equal(response.headers.get("Location"), "http://localhost/articles/current");
 		assert.equal(session.placeholders.get("@@stwlanguage"), "it");
 
-		const unsupported = await handleHttp(
+		const customLocale = await handleHttp(
 			new Request("http://localhost/stw/language/de", {
 				headers: { referer: "http://localhost/articles/current", cookie: "sessionId=language-route" }
 			}),
 			session,
 			"language-route"
 		);
-		assert.equal(unsupported.status, 303);
-		assert.equal(unsupported.headers.get("Location"), "http://localhost/articles/current");
+		assert.equal(customLocale.status, 303);
+		assert.equal(customLocale.headers.get("Location"), "http://localhost/articles/current");
+		assert.equal(session.placeholders.get("@@stwlanguage"), "de");
+
+		await handleHttp(
+			new Request("http://localhost/stw/language/en_US", {
+				headers: { referer: "http://localhost/articles/current", cookie: "sessionId=language-route" }
+			}),
+			session,
+			"language-route"
+		);
 		assert.equal(session.placeholders.get("@@stwlanguage"), "en");
 		portal.find = (_session, path) => path === "/english" ? {
 			type: "Page",
@@ -6576,7 +6670,7 @@ test("WBOL search endpoint searches accessible elements in memory with case, wor
 		// Empty query returns [], guest is forbidden, invalid locale is rejected.
 		assert.deepEqual(await (await search({ q: "", locale: "en" })).json(), []);
 		assert.equal((await search({ q: "Widget", locale: "en" }, guestSession)).status, 403);
-		assert.equal((await search({ q: "Widget", locale: "xx" })).status, 400);
+		assert.equal((await search({ q: "Widget", locale: "en_US" })).status, 400);
 	} finally {
 		STWIndex.delete(devItem.uuid);
 		STWIndex.delete(hiddenItem.uuid);
@@ -7617,7 +7711,8 @@ test("LeadDeveloper and root can edit the portal without changing its visibility
 		langs: ["en"],
 		name: { en: "Original" },
 		slug: { en: "original" },
-		mainpage: "original-home"
+		mainpage: "original-home",
+		children: [{ type: "Page", uuid: "original-home", name: { en: "Original home" } }, { type: "Page", uuid: "new-home", name: { en: "New home" } }]
 	});
 	const request = (roles, method, body) => handleWbolApi(
 		new Request(`http://localhost/wbol/${portal.uuid}`, {
@@ -7646,7 +7741,10 @@ test("LeadDeveloper and root can edit the portal without changing its visibility
 		const lead = ["developer", "leaddeveloper"];
 		assert.equal((await request(lead, "PATCH", { langs: "en it,  fr en" })).status, 200);
 		assert.deepEqual(portal.langs, ["en", "it", "fr"]);
-		for (const langs of ["", "en x!", ["en", 5]]) {
+		assert.equal((await request(lead, "PATCH", { langs: "" })).status, 200);
+		assert.deepEqual(portal.langs, ["en"]);
+		assert.equal((await request(lead, "PATCH", { langs: "en it fr" })).status, 200);
+		for (const langs of ["en x!", ["en", 5]]) {
 			assert.equal((await request(lead, "PATCH", { name: "Rejected", langs })).status, 400);
 		}
 		assert.deepEqual(portal.langs, ["en", "it", "fr"]);
@@ -7809,15 +7907,17 @@ test("WBOL developer and LeadDeveloper routes enforce their RBV permissions", as
 		updatedElement = await response.json();
 		assert.equal(updatedElement.name, "Einstellungen");
 		assert.deepEqual(Object.fromEntries(tabs.name), { en: "Settings", fr: "Parametres generaux", de: "Einstellungen" });
-		response = await call(`${tabsId}?locale=it`, "PATCH", { name: "Impostazioni" });
-		assert.equal(response.status, 400);
+		response = await call(`${tabsId}?locale=it-IT`, "PATCH", { name: "Impostazioni" });
+		assert.equal(response.status, 200);
+		assert.equal((await response.json()).name, "Impostazioni");
 		response = await call(tabsId, "PATCH", { name: "Default locale update" });
 		updatedElement = await response.json();
 		assert.equal(updatedElement.name, "Default locale update");
 		assert.deepEqual(Object.fromEntries(tabs.name), {
 			en: "Default locale update",
 			fr: "Parametres generaux",
-			de: "Einstellungen"
+			de: "Einstellungen",
+			"it-IT": "Impostazioni"
 		});
 
 		response = await call(`${tabsId}?locale=fr`);
@@ -8153,6 +8253,7 @@ test("breadcrumbs leave the last visible mounted entry unlinked", async () => {
 	const entry = (slug, name, visible = 1) => ({
 		node: {
 			localize: (_session, field) => field === "slug" ? slug : name,
+			pathSegment: () => slug,
 			isVisible: () => visible
 		},
 		target: { isVisible: () => visible }
@@ -8418,10 +8519,10 @@ test("shared client waits for Studio resources before dispatching Studio events"
 	await socket.onmessage({ data: JSON.stringify({ method: "STW_DELETED", ids: ["early", "child"] }) });
 	const auth = socket.onmessage({ data: JSON.stringify({ method: "AUTH", canStudio: true }) });
 	const block = socket.onmessage({ data: JSON.stringify({ method: "STW_BLOCK", id: "page" }) });
-	assert.deepEqual(calls, ["/stws/studio-style"]);
+	assert.deepEqual(calls, ["/stws/style.css"]);
 	finishStyle();
 	await started;
-	assert.deepEqual(calls, ["/stws/studio-style", "/stws/studio-script"]);
+	assert.deepEqual(calls, ["/stws/style.css", "/stws/script.js"]);
 	context._stwStudioBlockChanged = data => calls.push(data.id);
 	context._stwStudioElementsDeleted = ids => calls.push(`deleted:${ids.join(",")}`);
 	context._stwStudioTreeChanged = () => calls.push("tree-changed");
@@ -8429,7 +8530,7 @@ test("shared client waits for Studio resources before dispatching Studio events"
 	await Promise.all([auth, block]);
 	await socket.onmessage({ data: JSON.stringify({ method: "STW_DELETED", ids: ["later"] }) });
 	await socket.onmessage({ data: JSON.stringify({ method: "STW_TREE_CHANGED" }) });
-	assert.deepEqual(calls, ["/stws/studio-style", "/stws/studio-script", "deleted:early,child", "page", "deleted:later", "tree-changed"]);
+	assert.deepEqual(calls, ["/stws/style.css", "/stws/script.js", "deleted:early,child", "page", "deleted:later", "tree-changed"]);
 });
 
 test("shared client buffers early Studio tree changes", async () => {
@@ -9896,13 +9997,13 @@ test("developers edit metadata as validated JSON stamped with created, modified 
 		assert.equal((await call(pageId, "PATCH", { metadata: "[1]" })).status, 400);
 		assert.equal((await call(pageId, "PATCH", { metadata: "{bad" })).status, 400);
 		assert.equal(JSON.parse(page.metadata.get("en")).purpose, "Old");
-		const response = await call(pageId, "PATCH", { metadata: "{\"purpose\":\"Landing\"}" });
+		const response = await call(`${pageId}?locale=en`, "PATCH", { metadata: "{\"purpose\":\"Landing\"}" });
 		assert.equal(response.status, 200);
 		const english = JSON.parse((await response.json()).metadata);
 		assert.equal(english.purpose, "Landing");
 		assert.match(english.modified, /^\d{4}-\d\d-\d\dT/);
 		assert.equal(JSON.parse(page.metadata.get("it")).modified, english.modified);
-		assert.equal((await call(pageId, "PATCH", { metadata: "" })).status, 200);
+		assert.equal((await call(`${pageId}?locale=en`, "PATCH", { metadata: "" })).status, 200);
 		assert.deepEqual(Object.keys(JSON.parse(page.metadata.get("it"))), ["modified"]);
 		assert.equal(page.metadata.has("en"), false);
 
@@ -12265,7 +12366,8 @@ test("Graph renders Markov process SVG with nodes, curved opposing edges, self-l
 	);
 	const modalPayload = await modalRes.json();
 	assert.equal(modalPayload.section, "modal");
-	assert.match(modalPayload.body, /<h1>Details <i class="fa-light fa-expand stwDialogExpand"[^>]*><\/i> <i class="fa-light fa-xmark"[^>]*onclick="this\.closest\('dialog'\)\.close\(\)"/);
+	assert.doesNotMatch(modalPayload.body, /stwDialogExpand/);
+	assert.match(modalPayload.body, /<h1>Details <i class="fa-light fa-xmark"[^>]*onclick="this\.closest\('dialog'\)\.close\(\)"/);
 
 	// Editable graph: presence of b(';stwupdate') and b(';stwinsert') enables editing; disabled turns it off.
 	const editableGraph = new STWGraph({
@@ -14704,10 +14806,10 @@ test("WBLL \\a(...) chains onto \\t/\\n/\\A and works standalone after \\s or at
 	assert.match(r5.HTML, /<span style="padding-top:5em"><\/span><div class="stwLine"/);
 });
 
-test("STW Common and STW Studio provide complete Italian (it) localization while preserving slugs and English output", async () => {
+test("STW Common and STW Studio declare English as their only source language", async () => {
 	const commonXml = await readFile("./webbaselets/stwCommon.wbol", "utf8");
 	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
-	assert.doesNotMatch(commonXml, /\/stwc\//);
+	assert.equal(commonXml.includes("/stwc/"), false);
 
 	for (const [label, xml] of [["stwCommon", commonXml], ["stwStudio", studioXml]]) {
 		const parseErrors = [];
@@ -14717,189 +14819,10 @@ test("STW Common and STW Studio provide complete Italian (it) localization while
 				fatalError: (msg) => parseErrors.push(msg)
 			}
 		}).parseFromString(xml, "application/xml");
-		assert.equal(parseErrors.length, 0, `${label} XML should parse without errors`);
-		assert.equal(doc.getElementsByTagName("parsererror").length, 0, `${label} XML should have no parsererror`);
-
-		const def = WBOL(xml);
-		assert.ok(def.langs.includes("en") && def.langs.includes("it"), `${label} should declare en and it in langs`);
-
-		const walkDef = (node) => {
-			assert.notEqual(node.verified, false, `${label} element ${node.uuid} should not have verified=false`);
-			assert.notEqual(node.verified, "false", `${label} element ${node.uuid} should not have verified="false"`);
-			assert.ok(typeof node.name?.it === "string" && node.name.it.trim().length > 0, `${label} element ${node.uuid} must have non-empty name.it`);
-			if (node.slug?.en !== undefined) {
-				assert.equal(node.slug.it, node.slug.en, `${label} element ${node.uuid} must preserve slug across en/it`);
-			}
-			const walkOptions = (opts) => {
-				for (const opt of opts || []) {
-					if (opt.name && Object.hasOwn(opt.name, "en")) {
-						assert.ok(Object.hasOwn(opt.name, "it"), `${label} option in ${node.uuid} must have it text`);
-					}
-					walkOptions(opt.options);
-				}
-			};
-			walkOptions(node.options);
-			for (const child of node.children || []) walkDef(child);
-		};
-		walkDef(def);
-	}
-
-	const portal = STWPortal.instance;
-	await portal.readyWebbaselets();
-	const findNode = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findNode(ch, id), null);
-	const commonDef = WBOL(commonXml);
-	const studioDef = WBOL(studioXml);
-
-	const makeSession = (id, lang, roles = ["user", "developer", "leaddeveloper", "root"]) => {
-		const s = new STWSession(id, {}, portal);
-		s.setLanguage(lang);
-		s.roles = roles;
-		s.placeholders.set("@@stwlanguage", lang);
-		s.placeholders.set("@@stwdefaultlanguage", "en");
-		s.placeholders.set("@@stwlogin", "root");
-		s.placeholders.set("@@stwloginname", "Root");
-		s.placeholders.set("@@stwallow_ai", "true");
-		return s;
-	};
-
-	const serveContent = async (def, uuid, Ctor, lang, extraPlaceholders = {}) => {
-		const nodeDef = findNode(def, uuid);
-		const instance = new Ctor(nodeDef);
-		instance.visibility.set("guest", true);
-		instance.visibility.set("user", true);
-		instance.visibility.set("developer", true);
-		instance.visibility.set("leaddeveloper", true);
-		instance.visibility.set("root", true);
-		const session = makeSession(`i18n-${uuid}-${lang}`, lang);
-		for (const [k, v] of Object.entries(extraPlaceholders)) session.placeholders.set(k, v);
-		const prev = STWIndex.get(instance.uuid);
-		STWIndex.set(instance.uuid, instance);
-		try {
-			const res = await instance.serve(new Request("http://localhost/"), session);
-			assert.equal(res.status, 200, `${uuid} (${lang}) should serve 200`);
-			return await res.json();
-		} finally {
-			if (prev) STWIndex.set(instance.uuid, prev);
-			else STWIndex.delete(instance.uuid);
-		}
-	};
-
-	// STW Common representative checks (it vs en)
-	const logonIt = await serveContent(commonDef, "c5NFNrQaPOxr4yZ4Po3oMwV", STWForm, "it");
-	const logonEn = await serveContent(commonDef, "c5NFNrQaPOxr4yZ4Po3oMwV", STWForm, "en");
-	assert.match(logonIt.body, /Accedi/);
-	assert.match(logonIt.body, /Password dimenticata\?/);
-	assert.match(logonEn.body, /Log on/);
-	assert.match(logonEn.body, /Forgot password\?/);
-
-	const logoffIt = await serveContent(commonDef, "c3E8j7GKWTKU1z92E74cWfk", STWForm, "it");
-	const logoffEn = await serveContent(commonDef, "c3E8j7GKWTKU1z92E74cWfk", STWForm, "en");
-	assert.match(logoffIt.body, /Apri\/chiudi Studio \(Alt\+F12\)/);
-	assert.match(logoffEn.body, /Toggle Studio \(Alt\+F12\)/);
-
-	const msgIt = await serveContent(commonDef, "c8HsLk3VqP0aWm2NyR6DfZ", STWForm, "it", { "@severity": "info", "@message": "Fatto" });
-	const msgEn = await serveContent(commonDef, "c8HsLk3VqP0aWm2NyR6DfZ", STWForm, "en", { "@severity": "info", "@message": "Done" });
-	assert.match(msgIt.body, /Messaggio/);
-	assert.doesNotMatch(msgIt.body, /justify-content:\s*flex-end/);
-	assert.match(msgIt.body, /value="stw"[^>]*>OK<\/button>/);
-	assert.match(msgEn.body, /Message/);
-
-	const aiAdminIt = await serveContent(commonDef, "c1FZgoPu6iNiYDD3wvf8OOX", STWForm, "it");
-	const aiAdminEn = await serveContent(commonDef, "c1FZgoPu6iNiYDD3wvf8OOX", STWForm, "en");
-	assert.match(aiAdminIt.body, /Salva Impostazioni AI/);
-	assert.match(aiAdminIt.body, /Token:/);
-	assert.match(aiAdminEn.body, /Save AI Settings/);
-
-	const authIt = await serveContent(commonDef, "c8AuthCfg2M9kP4vR7nX1qT", STWForm, "it");
-	const authEn = await serveContent(commonDef, "c8AuthCfg2M9kP4vR7nX1qT", STWForm, "en");
-	assert.match(authIt.body, /Salva impostazioni autenticazione/);
-	assert.match(authEn.body, /Save Authentication Settings/);
-
-	const newTicketIt = await serveContent(commonDef, "c367hIF1KhlO2SzOG4lcqdq", STWForm, "it");
-	const newTicketEn = await serveContent(commonDef, "c367hIF1KhlO2SzOG4lcqdq", STWForm, "en");
-	assert.match(newTicketIt.body, /Nuovo ticket/);
-	assert.match(newTicketIt.body, /value="malfunction"[^>]*>Malfunzionamento|Malfunzionamento/);
-	assert.match(newTicketEn.body, /New Ticket/);
-
-	// STW Studio representative checks (it vs en)
-	const treeIt = await serveContent(studioDef, "c4dbQEFRScZngYaMWKoW8em", STWTree, "it");
-	const treeEn = await serveContent(studioDef, "c4dbQEFRScZngYaMWKoW8em", STWTree, "en");
-	assert.match(treeIt.body, /Azioni elemento/);
-	assert.match(treeEn.body, /Element actions/);
-
-	const searchIt = await serveContent(studioDef, "c64HscPpcM9pByUEWIVTocq", STWForm, "it");
-	const searchEn = await serveContent(studioDef, "c64HscPpcM9pByUEWIVTocq", STWForm, "en");
-	assert.match(searchIt.body, /Maiuscole\/minuscole/);
-	assert.match(searchIt.body, /placeholder="Sostituisci"/);
-	assert.match(searchEn.body, /Match case/);
-	assert.match(searchEn.body, /placeholder="Replace"/);
-
-	const editorTabsIt = await serveContent(studioDef, "c2wTDvvpusYceXR3MtZdGZQ", STWTabs, "it", { "@uuid": portal.uuid });
-	const editorTabsEn = await serveContent(studioDef, "c2wTDvvpusYceXR3MtZdGZQ", STWTabs, "en", { "@uuid": portal.uuid });
-	assert.match(editorTabsIt.body, /Generale/);
-	assert.match(editorTabsIt.body, /Associazioni connettori/);
-	assert.match(editorTabsEn.body, /General/);
-	assert.match(editorTabsEn.body, /Connector bindings/);
-
-	const treeMenuIt = await serveContent(studioDef, "c1h3f8WvEtz7e1RaMga8egc", STWMenus, "it");
-	const treeMenuEn = await serveContent(studioDef, "c1h3f8WvEtz7e1RaMga8egc", STWMenus, "en");
-	assert.match(treeMenuIt.body, /Apri nel Portale/);
-	assert.match(treeMenuIt.body, /Conferma revisione lingue/);
-	assert.match(treeMenuEn.body, /Open in Portal/);
-
-	const metaIt = await serveContent(studioDef, "c3K5qDV2B2M7YXc4kUzTwll", STWForm, "it", { "@uuid": portal.uuid });
-	const metaEn = await serveContent(studioDef, "c3K5qDV2B2M7YXc4kUzTwll", STWForm, "en", { "@uuid": portal.uuid });
-	assert.match(metaIt.body, /Scopo/);
-	assert.match(metaIt.body, /Annulla/);
-	assert.match(metaEn.body, /Purpose/);
-	assert.match(metaEn.body, /Cancel/);
-
-	const pickerIt = await serveContent(studioDef, "c6ElemPick3N8mQ5wS2kV9p", STWForm, "it");
-	const pickerEn = await serveContent(studioDef, "c6ElemPick3N8mQ5wS2kV9p", STWForm, "en");
-	assert.match(pickerIt.body, /Seleziona elemento/);
-	assert.match(pickerIt.body, /Pulisci/);
-	assert.match(pickerEn.body, /Select element/);
-	assert.match(pickerEn.body, /Clear/);
-
-	const qbIt = await serveContent(studioDef, "c1HtWsQlMPhwi4Z9GjxVJLl", STWForm, "it");
-	const qbEn = await serveContent(studioDef, "c1HtWsQlMPhwi4Z9GjxVJLl", STWForm, "en");
-	assert.match(qbIt.body, /Esegui/);
-	assert.match(qbIt.body, /Annulla/);
-	assert.match(qbEn.body, /Run/);
-	assert.match(qbEn.body, /Cancel/);
-
-	const aiIt = await serveContent(studioDef, "c2qbIP9n0eN3sladhfm26yB", STWForm, "it");
-	const aiEn = await serveContent(studioDef, "c2qbIP9n0eN3sladhfm26yB", STWForm, "en");
-	assert.match(aiIt.body, /Nuova conversazione/);
-	assert.match(aiEn.body, /New conversation/);
-
-	// Verify connector general & OAuth forms serve cleanly in it & en
-	const prevConnectors = process.env.CONNECTORS;
-	const connDir = await mkdtemp(join(tmpdir(), "webspinner-i18n-conn-"));
-	const connFile = join(connDir, "connectors.json");
-	await writeFile(connFile, JSON.stringify([{
-		id: "sample_api",
-		name: "Sample API",
-		language: "json",
-		connection: "https://api.example.test",
-		oauth: { tokenUrl: "https://auth.example.test/token", clientId: "cid", clientSecretEnv: "SECRET_ENV", clientAuthMethod: "client_secret_post" }
-	}]), "utf8");
-	process.env.CONNECTORS = connFile;
-	try {
-		const connGenIt = await serveContent(studioDef, "c5ConnGen3M7kP2wR8vN4xQ", STWForm, "it", { "@connector": "sample_api" });
-		const connGenEn = await serveContent(studioDef, "c5ConnGen3M7kP2wR8vN4xQ", STWForm, "en", { "@connector": "sample_api" });
-		assert.match(connGenIt.body, /Descrizione/);
-		assert.match(connGenIt.body, /Elimina/);
-		assert.match(connGenEn.body, /Description/);
-
-		const connOauthIt = await serveContent(studioDef, "c6ConnOau9H4tL7zB3mY5pK", STWForm, "it", { "@connector": "sample_api" });
-		const connOauthEn = await serveContent(studioDef, "c6ConnOau9H4tL7zB3mY5pK", STWForm, "en", { "@connector": "sample_api" });
-		assert.match(connOauthIt.body, /Autenticazione client/);
-		assert.match(connOauthEn.body, /Client authentication/);
-	} finally {
-		if (prevConnectors === undefined) delete process.env.CONNECTORS;
-		else process.env.CONNECTORS = prevConnectors;
-		await rm(connDir, { recursive: true, force: true });
+		assert.equal(parseErrors.length, 0, label + " XML should parse without errors");
+		assert.equal(doc.getElementsByTagName("parsererror").length, 0, label + " XML should have no parsererror");
+		assert.deepEqual(WBOL(xml).langs, ["en"], label + " should declare English as its only language");
+		assert.doesNotMatch(xml, /xml:lang="it"/, label + " should not contain Italian text variants");
 	}
 });
 
@@ -14953,6 +14876,55 @@ test("STW Studio Query Builder renders placeholders container, spans, and uses s
 	assert.equal(findNode(studioDef, "c0IxXghoLfc509b8Xf7F69G")?.class, "stwTable");
 	for (const removedClass of ["stwStudioQBSidebar", "stwStudioQBSchema", "stwStudioQBPlaceholders", "stwStudioQBResults"]) {
 		assert.doesNotMatch(studioXml, new RegExp(`\\b${removedClass}\\b`));
+	}
+});
+
+test("localized route segments preserve Unicode and reserve sibling suffixes", async () => {
+	const previousIndex = new Map(STWIndex);
+	try {
+		const portal = new STWPortal({
+			type: "Portal", uuid: "wSlugRoutes", langs: ["en"],
+			children: [
+				{ type: "Page", uuid: "pSlugA", name: { en: "A" }, slug: { en: "CAFÉ", ja: "日本語" } },
+				{ type: "Page", uuid: "pSlugB", name: { en: "B" }, slug: { en: "cafe\u0301", ja: "日本語" }, visibility: { ai_agent: true } },
+				{ type: "Page", uuid: "pSlugC", name: { en: "C" }, slug: { en: "café_1", ja: "別" } },
+				{ type: "Area", uuid: "aSlugTarget", name: { en: "Target" }, slug: { en: "target" }, children: [
+					{ type: "Page", uuid: "pSlugMountA", name: { en: "A" }, slug: { en: "résumé" } },
+					{ type: "Page", uuid: "pSlugMountB", name: { en: "B" }, slug: { en: "résumé" } }
+				] },
+				{ type: "Area", uuid: "aSlugMount", name: { en: "Mount" }, slug: { en: "mount" }, ref: "aSlugTarget" }
+			]
+		});
+		const session = { portal, roles: ["root"], placeholders: new Map([["@@stwlanguage", "en"]]) };
+		const [first, second, reserved] = portal.children;
+		assert.equal(normalizeSlug(" CAFÉ /東京! "), "café東京");
+		assert.throws(() => normalizeSlug(".."), /dot path segment/);
+		assert.equal(first.pathname(session), "/café");
+		assert.equal(second.pathname(session), "/café_2");
+		assert.equal(reserved.pathname(session), "/café_1");
+		assert.equal(portal.resolve(session, "/caf%C3%A9_2").element, second);
+		assert.equal(portal.resolve(session, "/cafe%CC%81").element, first);
+		assert.equal(portal.resolve(session, "/caf%C3%A9%2F_2"), null);
+		assert.equal(portal.resolve(session, "/%E0%A4%A"), null);
+		assert.equal(decodeSlugSegment("%2e%2e"), undefined);
+		assert.equal(second.slug.get("en"), "cafe\u0301");
+		const mounted = portal.resolve(session, "/mount/r%C3%A9sum%C3%A9_1");
+		assert.equal(mounted.element.uuid, "pSlugMountB");
+		assert.equal(mounted.pathname(session), "/mount/résumé_1");
+		assert.equal(portal.pathnameFor(session, mounted.element, mounted.trail), "/mount/résumé_1");
+		session.placeholders.set("@@stwlanguage", "ja");
+		assert.equal(first.pathname(session), "/日本語");
+		assert.equal(second.pathname(session), "/日本語_1");
+		assert.equal(portal.resolve(session, "/%E6%97%A5%E6%9C%AC%E8%AA%9E_1").element, second);
+		const agentSession = { ...session, roles: ["ai_agent"] };
+		const agentResponse = await handleHttp(new Request("http://localhost/%E6%97%A5%E6%9C%AC%E8%AA%9E_1"), agentSession);
+		assert.equal(agentResponse.status, 200);
+		assert.equal((await agentResponse.json()).element.uuid, second.uuid);
+		const hiddenResponse = await handleHttp(new Request("http://localhost/%E6%97%A5%E6%9C%AC%E8%AA%9E"), agentSession);
+		assert.equal(hiddenResponse.status, 404);
+	} finally {
+		STWIndex.clear();
+		for (const [key, value] of previousIndex) STWIndex.set(key, value);
 	}
 });
 
@@ -15029,7 +15001,8 @@ test("humanizeLayoutUuids and normalizeLayoutSlugPaths round-trip WBLL destinati
 			`a('/@dynamic/page')t('Dyn')`,
 			`b('.;stwupdate;wbol;/@@uuid')`,
 			`b(';stwlogoff')`,
-			`a('pDup1LayoutRefs0000001')t('Dup')`
+			`a('pDup1LayoutRefs0000001')t('Dup')`,
+			`a('pDup2LayoutRefs0000001')t('Dup 2')`
 		].join("\n");
 
 		const humanizedEn = humanizeLayoutUuids(rawWbll, portal, sessionEn);
@@ -15047,8 +15020,8 @@ test("humanizeLayoutUuids and normalizeLayoutSlugPaths round-trip WBLL destinati
 		assert.match(humanizedEn, /^a\('\/@dynamic\/page'\)t\('Dyn'\)/m);
 		assert.match(humanizedEn, /^b\('\.;stwupdate;wbol;\/@@uuid'\)/m);
 		assert.match(humanizedEn, /^b\(';stwlogoff'\)/m);
-		// Ambiguous sibling slug keeps UUID on open
-		assert.match(humanizedEn, /^a\('pDup1LayoutRefs0000001'\)t\('Dup'\)/m);
+		assert.match(humanizedEn, /^a\('\/dup\/item'\)t\('Dup'\)/m);
+		assert.match(humanizedEn, /^a\('\/dup\/item_1'\)t\('Dup 2'\)/m);
 
 		const roundTripped = normalizeLayoutSlugPaths(humanizedEn, portal, sessionEn);
 		assert.deepEqual(roundTripped.warnings, []);
@@ -15060,16 +15033,19 @@ test("humanizeLayoutUuids and normalizeLayoutSlugPaths round-trip WBLL destinati
 		const normalizedIt = normalizeLayoutSlugPaths(humanizedIt, portal, sessionIt);
 		assert.deepEqual(normalizedIt.warnings, []);
 		assert.equal(normalizedIt.layout, `a('pHomeLayoutRefs0000001')o('cShortcutLayoutRef0001')`);
+		const duplicatesIt = humanizeLayoutUuids(`a('pDup1LayoutRefs0000001')a('pDup2LayoutRefs0000001')`, portal, sessionIt);
+		assert.equal(duplicatesIt, `a('/dup/elemento')a('/dup/elemento_1')`);
+		assert.equal(normalizeLayoutSlugPaths(duplicatesIt, portal, sessionIt).layout, `a('pDup1LayoutRefs0000001')a('pDup2LayoutRefs0000001')`);
 
 		// Path traversing through an Area shortcut mount is preserved without warning or collapsing
 		const mountedChild = normalizeLayoutSlugPaths(`a('/mounted/orders')`, portal, sessionEn);
 		assert.deepEqual(mountedChild.warnings, []);
 		assert.equal(mountedChild.layout, `a('/mounted/orders')`);
 
-		// Unresolved and ambiguous paths warn and are preserved as-is
-		const withWarnings = normalizeLayoutSlugPaths(`a('/does/not/exist')a('/dup/item')`, portal, sessionEn);
-		assert.equal(withWarnings.layout, `a('/does/not/exist')a('/dup/item')`);
-		assert.equal(withWarnings.warnings.length, 2);
+		// Unresolved paths warn and are preserved as-is
+		const withWarnings = normalizeLayoutSlugPaths(`a('/does/not/exist')`, portal, sessionEn);
+		assert.equal(withWarnings.layout, `a('/does/not/exist')`);
+		assert.equal(withWarnings.warnings.length, 1);
 	} finally {
 		STWIndex.clear();
 		for (const [k, v] of prevIndex) STWIndex.set(k, v);
@@ -16112,9 +16088,9 @@ test("Studio tree uses single stacked section+visibility badge for Content, eye 
 	assert.match(treeHtmlEn, /data-stw-visibility data-stw-vis-icon='fa-globe' class='fa-stack stwStudioSectionStack' title='Visible' aria-label='Visible'><i class='fa-light fa-globe fa-stack-1x' aria-hidden='true'><\/i><i class='fa-light fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
 	assert.match(treeHtmlEn, /data-stw-visibility data-stw-vis-icon='fa-folder' class='fa-stack stwStudioSectionStack' title='Hidden' aria-label='Hidden'><i class='fa-light fa-folder fa-stack-1x' aria-hidden='true'><\/i><i class='fa-light fa-slash fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
 	assert.match(treeHtmlEn, /data-stw-visibility data-stw-vis-icon='fa-file-lines' class='fa-stack stwStudioSectionStack' title='Hidden by inheritance' aria-label='Hidden by inheritance'><i class='fa-thin fa-file-lines fa-stack-1x' aria-hidden='true'><\/i><i class='fa-thin fa-slash fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
-	assert.match(treeHtmlIt, /data-stw-visibility data-stw-vis-icon='fa-globe' class='fa-stack stwStudioSectionStack' title='Visibile' aria-label='Visibile'><i class='fa-light fa-globe fa-stack-1x' aria-hidden='true'><\/i><i class='fa-light fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
-	assert.match(treeHtmlIt, /data-stw-visibility data-stw-vis-icon='fa-folder' class='fa-stack stwStudioSectionStack' title='Nascosto' aria-label='Nascosto'><i class='fa-light fa-folder fa-stack-1x' aria-hidden='true'><\/i><i class='fa-light fa-slash fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
-	assert.match(treeHtmlIt, /data-stw-visibility data-stw-vis-icon='fa-file-lines' class='fa-stack stwStudioSectionStack' title='Nascosto per ereditarietà' aria-label='Nascosto per ereditarietà'><i class='fa-thin fa-file-lines fa-stack-1x' aria-hidden='true'><\/i><i class='fa-thin fa-slash fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
+	assert.match(treeHtmlIt, /data-stw-visibility data-stw-vis-icon='fa-globe' class='fa-stack stwStudioSectionStack' title='Visible' aria-label='Visible'><i class='fa-light fa-globe fa-stack-1x' aria-hidden='true'><\/i><i class='fa-light fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
+	assert.match(treeHtmlIt, /data-stw-visibility data-stw-vis-icon='fa-folder' class='fa-stack stwStudioSectionStack' title='Hidden' aria-label='Hidden'><i class='fa-light fa-folder fa-stack-1x' aria-hidden='true'><\/i><i class='fa-light fa-slash fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
+	assert.match(treeHtmlIt, /data-stw-visibility data-stw-vis-icon='fa-file-lines' class='fa-stack stwStudioSectionStack' title='Hidden by inheritance' aria-label='Hidden by inheritance'><i class='fa-thin fa-file-lines fa-stack-1x' aria-hidden='true'><\/i><i class='fa-thin fa-slash fa-stack-1x' aria-hidden='true'><\/i><\/span>/);
 	// Every Content node renders exactly one [data-stw-visibility] stacked section badge (no separate section badge) and one normal icon (no shortcut overlay).
 	assert.equal((treeHtmlEn.match(/stwStudioShortcutIcon/g) || []).length, 1, "Only the shortcut Page should render stwStudioShortcutIcon");
 	assert.match(treeHtmlEn, /<li data-stw-key="[^"]*pShortcut0000000000001"><div>[\s\S]*?<span class='stwStudioShortcutIcon' title='Shortcut' aria-label='Shortcut'><span class='fa-light fa-fw fa-file-lines'><\/span><span class='fa-solid fa-arrow-up-right stwStudioShortcutArrow' aria-hidden='true'><\/span><\/span> <a/);
@@ -16207,7 +16183,7 @@ test("Studio tree uses single stacked section+visibility badge for Content, eye 
 	assert.ok(editorByLayout, "Content general editor must define section select");
 	const sessionEn = { sessionId: "sec-sel-en", roles: ["developer"], placeholders: new Map([["@@stwlanguage", "en"], ["@@section", "message"], ["@@metadatalocked", "false"]]), baseurl: "", tz: "UTC" };
 	const enHtml = (await new STWLayout(editorByLayout.layout.en).render([], sessionEn.placeholders, sessionEn, "")).HTML;
-	const itHtml = (await new STWLayout(editorByLayout.layout.it).render([], new Map([["@@stwlanguage", "it"], ["@@section", "leftPanel"], ["@@metadatalocked", "false"]]), { ...sessionEn, placeholders: new Map([["@@stwlanguage", "it"]]) }, "")).HTML;
+	const itHtml = (await new STWLayout(editorByLayout.layout.en).render([], new Map([["@@stwlanguage", "it"], ["@@section", "leftPanel"], ["@@metadatalocked", "false"]]), { ...sessionEn, placeholders: new Map([["@@stwlanguage", "it"]]) }, "")).HTML;
 	for (const html of [enHtml, itHtml]) {
 		const selectMatch = html.match(/<select\b[^>]*name="section"[^>]*>([\s\S]*?)<\/select>/);
 		assert.ok(selectMatch, "section must render as <select>");
@@ -16584,7 +16560,7 @@ test("stwCommon queries are data-only and layouts handle localization and markup
 	const logonEnDef = await serveWith("c5NFNrQaPOxr4yZ4Po3oMwV", "en", ["guest"], { "@@stwoidc_enabled": "true", "@@stwoidc_label": "" });
 	const logonItDef = await serveWith("c5NFNrQaPOxr4yZ4Po3oMwV", "it", ["guest"], { "@@stwoidc_enabled": "true", "@@stwoidc_label": "" });
 	assert.match(logonEnDef.body, /class='stwSsoLink'[^>]*>Sign in with SSO<\/a>/);
-	assert.match(logonItDef.body, /class='stwSsoLink'[^>]*>Accedi con SSO<\/a>/);
+	assert.match(logonItDef.body, /class='stwSsoLink'[^>]*>Sign in with SSO<\/a>/);
 	const logonCustom = await serveWith("c5NFNrQaPOxr4yZ4Po3oMwV", "en", ["guest"], { "@@stwoidc_enabled": "true", "@@stwoidc_label": "SSO & <Portal>" });
 	assert.match(logonCustom.body, /class='stwSsoLink'[^>]*>SSO &amp; &lt;Portal&gt;<\/a>/);
 	assert.doesNotMatch(logonCustom.body, /Sign in with SSO/);
@@ -16595,7 +16571,7 @@ test("stwCommon queries are data-only and layouts handle localization and markup
 	const logoffUser = await serveWith("c3E8j7GKWTKU1z92E74cWfk", "en", ["user"]);
 	assert.match(logoffDevEn.body, /<i class='fa-light fa-helmet-safety'[^>]*title='Toggle Studio \(Alt\+F12\)'[^>]*><\/i> <a /);
 	assert.doesNotMatch(logoffDevEn.body, /fa-user/);
-	assert.match(logoffDevIt.body, /<i class='fa-light fa-helmet-safety'[^>]*title='Apri\/chiudi Studio \(Alt\+F12\)'[^>]*><\/i> <a /);
+	assert.match(logoffDevIt.body, /<i class='fa-light fa-helmet-safety'[^>]*title='Toggle Studio \(Alt\+F12\)'[^>]*><\/i> <a /);
 	assert.match(logoffUser.body, /<i class='fa-light fa-user' aria-hidden='true'><\/i> <a /);
 	assert.doesNotMatch(logoffUser.body, /fa-helmet-safety/);
 
@@ -16632,8 +16608,8 @@ test("stwCommon queries are data-only and layouts handle localization and markup
 		allow_ai: "false", provider: "gemini", model: "", cloud_ok: "true", max_cloud_privacy: "",
 		autostart: "true", port: "3100", url: "", ollama_host: "", disable_start: "", disable_restart: "", disable_stop: "disabled"
 	}));
-	assert.match(aiStoppedIt.body, /fa-circle-stop[^>]*><\/i> Fermo/);
-	assert.match(aiStoppedIt.body, /avvio automatico al primo prompt/);
+	assert.match(aiStoppedIt.body, /fa-circle-stop[^>]*><\/i> Stopped/);
+	assert.match(aiStoppedIt.body, /auto-starts on first prompt/);
 
 	const aiUnauth = await serveWith("c1FZgoPu6iNiYDD3wvf8OOX", "en", ["root"], {}, mockJson({
 		is_unauthorized: " ", is_stopped: "", scope_managed: "", scope_external: "", scope_remote: "",
@@ -16657,8 +16633,8 @@ test("stwCommon queries are data-only and layouts handle localization and markup
 	const aiRunIt = await serveWith("c1FZgoPu6iNiYDD3wvf8OOX", "it", ["root"], {}, mockJson(aiRunRow));
 	assert.match(aiRunEn.body, /Running \(managed, PID 4321\)/);
 	assert.match(aiRunEn.body, /Knowledge: v1 \(5 verified cards\)/);
-	assert.match(aiRunIt.body, /In esecuzione \(gestito, PID 4321\)/);
-	assert.match(aiRunIt.body, /Conoscenza: v1 \(5 schede verificate\)/);
+	assert.match(aiRunIt.body, /Running \(managed, PID 4321\)/);
+	assert.match(aiRunIt.body, /Knowledge: v1 \(5 verified cards\)/);
 
 	// 6. Authentication: unconfigured and SSO-only states in en & it.
 	const authLocalRow = {
@@ -16670,8 +16646,8 @@ test("stwCommon queries are data-only and layouts handle localization and markup
 	const authLocalIt = await serveWith("c8AuthCfg2M9kP4vR7nX1qT", "it", ["root"], {}, mockJson(authLocalRow));
 	assert.match(authLocalEn.body, /Local password authentication only/);
 	assert.match(authLocalEn.body, /· Configure OIDC_ISSUER and OIDC_CLIENT_ID to enable SSO/);
-	assert.match(authLocalIt.body, /Solo autenticazione con password locale/);
-	assert.match(authLocalIt.body, /· Configura OIDC_ISSUER e OIDC_CLIENT_ID per abilitare SSO/);
+	assert.match(authLocalIt.body, /Local password authentication only/);
+	assert.match(authLocalIt.body, /· Configure OIDC_ISSUER and OIDC_CLIENT_ID to enable SSO/);
 
 	const authSsoRow = {
 		sso_only: " ", sso_and_local: "", local_only: "", has_issuer: "https://idp.example", issuer_claim: "fiscal_number", no_issuer: "",
@@ -16682,7 +16658,7 @@ test("stwCommon queries are data-only and layouts handle localization and markup
 	const authSsoIt = await serveWith("c8AuthCfg2M9kP4vR7nX1qT", "it", ["root"], {}, mockJson(authSsoRow));
 	assert.match(authSsoEn.body, /Enterprise SSO configured \(SSO only\)/);
 	assert.match(authSsoEn.body, /· https:\/\/idp\.example · claim: fiscal_number/);
-	assert.match(authSsoIt.body, /SSO aziendale configurato \(Solo SSO\)/);
+	assert.match(authSsoIt.body, /Enterprise SSO configured \(SSO only\)/);
 
 	// 7. Connector Setup: allReady, no_configure, no_sql, conn_error, missing+DDL, existing.
 	const setupEmpty = await serveWith("c67SAxVjXLCXa39jZeEIii9", "en", ["root"], {}, async () => ({ fields: [], rows: [] }));
@@ -16696,7 +16672,7 @@ test("stwCommon queries are data-only and layouts handle localization and markup
 	const setupNoCfg = await serveWith("c67SAxVjXLCXa39jZeEIii9", "en", ["user"], {}, mockJson({ ...baseSetup, no_configure: " " }));
 	assert.match(setupNoCfg.body, /Tickets storage is not configured yet/);
 	const setupNoSql = await serveWith("c67SAxVjXLCXa39jZeEIii9", "it", ["root"], {}, mockJson({ ...baseSetup, no_sql: " " }));
-	assert.match(setupNoSql.body, /Nessun connettore PostgreSQL configurato/);
+	assert.match(setupNoSql.body, /No PostgreSQL connectors are configured yet/);
 	const setupErr = await serveWith("c67SAxVjXLCXa39jZeEIii9", "en", ["root"], {}, mockJson({ ...baseSetup, show_intro: " ", controlsclass: "", conn_error: "ECONNREFUSED" }));
 	assert.match(setupErr.body, /Connection error: ECONNREFUSED/);
 	const setupMissing = await serveWith("c67SAxVjXLCXa39jZeEIii9", "en", ["root"], {}, mockJson({
@@ -16710,7 +16686,7 @@ test("stwCommon queries are data-only and layouts handle localization and markup
 		...baseSetup, show_intro: " ", controlsclass: "", target: "pg1",
 		existing_chosen: "pg1", existing_tables: "stw_tickets"
 	}));
-	assert.match(setupExistingIt.body, /La tabella <strong>stw_tickets<\/strong> esiste già su <code>pg1<\/code>/);
+	assert.match(setupExistingIt.body, /Table <strong>stw_tickets<\/strong> already exists on <code>pg1<\/code>/);
 });
 
 test("stwStudio queries are data-only and layouts handle localization and markup", async () => {
@@ -16776,30 +16752,30 @@ test("stwStudio queries are data-only and layouts handle localization and markup
 	const structLead = await serveWith("c0eBz1gqITmDJFQJBPWWqsk", STWAccordion, "it", ["developer", "leaddeveloper"], {}, mockRows([{ can_save: " " }]));
 	assert.match(structDev.body, /title='Hide sectionless contents'/);
 	assert.doesNotMatch(structDev.body, /fa-floppy-disk/);
-	assert.match(structLead.body, /title='Nascondi contenuti senza sezione'/);
-	assert.match(structLead.body, /title='Salva webbase'/);
+	assert.match(structLead.body, /title='Hide sectionless contents'/);
+	assert.match(structLead.body, /title='Save webbase'/);
 
 	const settingsEn = await serveWith("c54PFaiY9SbYGiO8RQXSiSt", STWAccordion, "en");
 	const settingsIt = await serveWith("c54PFaiY9SbYGiO8RQXSiSt", STWAccordion, "it");
 	assert.match(settingsEn.body, /title='New connector'/);
 	assert.match(settingsEn.body, /title='New role'/);
-	assert.match(settingsIt.body, /title='Nuovo connettore'/);
-	assert.match(settingsIt.body, /title='Nuovo ruolo'/);
+	assert.match(settingsIt.body, /title='New connector'/);
+	assert.match(settingsIt.body, /title='New role'/);
 
 	const searchEn = await serveWith("c64HscPpcM9pByUEWIVTocq", STWForm, "en");
 	const searchIt = await serveWith("c64HscPpcM9pByUEWIVTocq", STWForm, "it");
 	assert.match(searchEn.body, /title="Match case"/);
-	assert.match(searchIt.body, /title="Maiuscole\/minuscole"/);
+	assert.match(searchIt.body, /title="Match case"/);
 
 	const portalEn = await serveWith("c5LrmoXEnd3PMqGINzsj42E", STWForm, "en");
 	const portalIt = await serveWith("c5LrmoXEnd3PMqGINzsj42E", STWForm, "it");
 	assert.match(portalEn.body, /title="Reveal page in Webbase"/);
-	assert.match(portalIt.body, /title="Mostra pagina nel Webbase"/);
+	assert.match(portalIt.body, /title="Reveal page in Webbase"/);
 
 	const qbEn = await serveWith("c1HtWsQlMPhwi4Z9GjxVJLl", STWForm, "en");
 	const qbIt = await serveWith("c1HtWsQlMPhwi4Z9GjxVJLl", STWForm, "it");
 	assert.match(qbEn.body, /Execute query \(Ctrl\+Enter \/ F5\)/);
-	assert.match(qbIt.body, /Esegui query \(Ctrl\+Invio \/ F5\)/);
+	assert.match(qbIt.body, /Execute query \(Ctrl\+Enter \/ F5\)/);
 
 	// 3. Lists, tables, tabs & trees (en/it)
 	const visPrev = await serveWith("c3yHmo0bcieKXdrs7oi5WU1", STWList, "en", ["developer"], {}, mockRows([{ displayRole: "editor", role: "editor" }]));
@@ -16817,7 +16793,7 @@ test("stwStudio queries are data-only and layouts handle localization and markup
 	const optsTreeEn = await serveWith("c3PZDwmWucheVDadShqbZno", STWTree, "en");
 	const optsTreeIt = await serveWith("c3PZDwmWucheVDadShqbZno", STWTree, "it");
 	assert.match(optsTreeEn.body, />Options<\/a>/);
-	assert.match(optsTreeIt.body, />Opzioni<\/a>/);
+	assert.match(optsTreeIt.body, />Options<\/a>/);
 
 	const optVis = await serveWith("c4mcxQRh8MZKR4i5Sl6mUOP", STWTable, "it", ["developer"], {}, mockRows([{ displayRole: "guest", role: "guest" }]));
 	assert.match(optVis.body, /fa-user-tag[^>]*><\/i> guest/);
@@ -16825,7 +16801,7 @@ test("stwStudio queries are data-only and layouts handle localization and markup
 	const elemVisEn = await serveWith("c7kASxh0FT5MOR18eP6R0V2", STWTable, "en", ["developer"], {}, mockRows([{ displayRole: "guest", role: "guest" }]));
 	const elemVisIt = await serveWith("c7kASxh0FT5MOR18eP6R0V2", STWTable, "it", ["developer"], {}, mockRows([{ displayRole: "guest", role: "guest" }]));
 	assert.match(elemVisEn.body, />Cancel<\/button>/);
-	assert.match(elemVisIt.body, />Annulla<\/button>/);
+	assert.match(elemVisIt.body, />Cancel<\/button>/);
 
 	const connList = await serveWith("c3Gqrbh4m2zi4TLz40zUWSI", STWList, "en", ["leaddeveloper"], {}, mockRows([{ displayName: "Main DB", id: "db1" }]));
 	assert.match(connList.body, /fa-database[^>]*><\/i> <a href="\/stws\/edit\/connector\?connector=db1"/);
@@ -16862,8 +16838,8 @@ test("stwStudio queries are data-only and layouts handle localization and markup
 	const bindMissingIt = await serveWith("c7ConnBind8K2mP4qR6vT9x", STWForm, "it", ["leaddeveloper"], { "@uuid": "a1" }, mockRows([
 		{ ...baseBind, missing_bound: "pg1", missing_status: "t1", detail_missing: "t1", ddl_dialect: "PostgreSQL", ddl_code: "CREATE TABLE t1 (id INT);" }
 	]));
-	assert.match(bindMissingIt.body, /\(Collegato a pg1 — mancanti: t1\)/);
-	assert.match(bindMissingIt.body, /<details><summary>Anteprima DDL PostgreSQL<\/summary><pre>CREATE TABLE t1 \(id INT\);<\/pre><\/details>/);
+	assert.match(bindMissingIt.body, /\(Bound to pg1 — missing: t1\)/);
+	assert.match(bindMissingIt.body, /<details><summary>Preview PostgreSQL DDL<\/summary><pre>CREATE TABLE t1 \(id INT\);<\/pre><\/details>/);
 
 	const bindUnbound = await serveWith("c7ConnBind8K2mP4qR6vT9x", STWForm, "en", ["leaddeveloper"], { "@uuid": "a1" }, mockRows([
 		{ ...baseBind, is_unbound: ")", no_sql: " ", controlsclass: "stwHide" }
@@ -16881,7 +16857,7 @@ test("stwStudio queries are data-only and layouts handle localization and markup
 	const contentLockedIt = await serveWith("c2jRaNVKsjvqdp0ojbtcsUv", STWForm, "it", ["developer"], {}, mockRows([
 		{ uuid: "c1", name: "C", slug: "c", cssclass: "", type: "Text", section: "main", sequence: "1", ref: "", connector: "", params: "", query: "", layout: "", metadatalocked: true, footer_disabled: "disabled" }
 	]));
-	assert.match(contentLockedIt.body, /data-stw-editor-action='stwsave' disabled[^>]*>Salva<\/button>/);
+	assert.match(contentLockedIt.body, /data-stw-editor-action='stwsave' disabled[^>]*>Save<\/button>/);
 
 	const pickDefault = await serveWith("c6ElemPick3N8mQ5wS2kV9p", STWForm, "en", ["developer"], { "@title": "" });
 	const pickCustom = await serveWith("c6ElemPick3N8mQ5wS2kV9p", STWForm, "it", ["developer"], { "@title": "Custom" });
@@ -16898,13 +16874,13 @@ test("stwStudio queries are data-only and layouts handle localization and markup
 	const editRoleEn = await serveWith("c49pTqCkWHltosOtawL5XDz", STWForm, "en", ["leaddeveloper"], { "@role": "sales" }, mockRows([{ original: "sales", role: "sales" }]));
 	const newRoleIt = await serveWith("c0c7hbU3tfFe3kpmVyFeRD7", STWForm, "it");
 	const linkWbIt = await serveWith("c6iNTo65Z8mDZrQOED3O4tf", STWForm, "it", ["leaddeveloper"], {}, mockRows([{ uuid: "w1" }]));
-	assert.match(newConnIt.body, />Annulla<\/button>/);
+	assert.match(newConnIt.body, />Cancel<\/button>/);
 	assert.match(editRoleEn.body, />Delete<\/button>/);
-	assert.match(newRoleIt.body, />Annulla<\/button>/);
-	assert.match(linkWbIt.body, />Collega<\/button>/);
+	assert.match(newRoleIt.body, />Cancel<\/button>/);
+	assert.match(linkWbIt.body, />Link<\/button>/);
 });
 
-test("Studio script has no JS localization and loads localized messages from WBOL studio-messages.json", async () => {
+test("Studio script has no JS localization and loads English-only messages from WBOL", async () => {
 	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
 	const parseErrors = [];
 	const doc = new DOMParser({
@@ -16922,8 +16898,8 @@ test("Studio script has no JS localization and loads localized messages from WBO
 	const msgDef = findNode(studioDef, "c6StwMsg9K2pN4vR8xL3qW1");
 	assert.ok(scriptDef, "Studio script must exist");
 	assert.ok(msgDef, "studio-messages.json content must exist");
-	assert.equal(msgDef.slug?.en, "studio-messages.json");
-	assert.equal(msgDef.slug?.it, "studio-messages.json");
+	assert.equal(msgDef.slug?.en, "messages.json");
+	assert.equal(msgDef.slug?.it, undefined);
 
 	// 1. Static guard: Studio script contains no language detection or bilingual helpers.
 	const scriptSource = scriptDef.layout.en;
@@ -16935,17 +16911,11 @@ test("Studio script has no JS localization and loads localized messages from WBO
 	assert.doesNotMatch(scriptSource, /navigator\.language/);
 
 	const enCatalog = JSON.parse(msgDef.layout.en);
-	const itCatalog = JSON.parse(msgDef.layout.it);
 	const enKeys = Object.keys(enCatalog).sort();
-	const itKeys = Object.keys(itCatalog).sort();
-	assert.deepEqual(itKeys, enKeys, "en and it catalogs must have identical keys");
 	for (const key of enKeys) {
 		assert.equal(typeof enCatalog[key], "string", `en["${key}"] must be a string`);
-		assert.equal(typeof itCatalog[key], "string", `it["${key}"] must be a string`);
 		assert.ok(enCatalog[key].trim().length > 0, `en["${key}"] must be non-empty`);
-		assert.ok(itCatalog[key].trim().length > 0, `it["${key}"] must be non-empty`);
 		assert.doesNotMatch(enCatalog[key], /@/, `en["${key}"] must not contain @ (WBPL safety)`);
-		assert.doesNotMatch(itCatalog[key], /@/, `it["${key}"] must not contain @ (WBPL safety)`);
 	}
 
 	// Extract all message keys referenced by _stwStudioMsg / _m in Studio script and confirm exact parity.
@@ -16966,7 +16936,7 @@ test("Studio script has no JS localization and loads localized messages from WBO
 	assert.doesNotMatch(activitiesDef.layout.en, /_stwStudioPrepareActivities\("@@stwallow_ai","@@stwlanguage"\)/);
 
 	// 2. Runtime STWText.serveResource() test for en, it, and guest (403).
-	const msgContent = new STWText(msgDef);
+	const msgContent = new STWResource(msgDef);
 	msgContent.visibility.set("developer", true);
 	msgContent.visibility.set("seo", true);
 	const makeSess = (id, lang, roles) => {
@@ -16976,26 +16946,26 @@ test("Studio script has no JS localization and loads localized messages from WBO
 		s.placeholders.set("@@stwlanguage", lang);
 		return s;
 	};
-	const enRes = await msgContent.serveResource(new Request("http://localhost/stws/studio-messages.json"), makeSess("msg-en", "en", ["developer"]));
+	const enRes = await msgContent.serveResource(new Request("http://localhost/stws/messages.json"), makeSess("msg-en", "en", ["developer"]));
 	assert.equal(enRes.status, 200);
-	assert.equal(enRes.headers.get("content-type"), "application/json;charset=utf-8");
+	assert.equal(enRes.headers.get("content-type"), "application/json; charset=utf-8");
 	assert.equal(enRes.headers.get("cache-control"), "private, no-store");
 	const enServed = await enRes.json();
 	assert.equal(enServed["section.header"], "Header");
 	assert.equal(enServed["vis.hiddenInherited"], "Hidden by inheritance");
 	assert.equal(enServed["ai.copy"], "Copy");
 
-	const itRes = await msgContent.serveResource(new Request("http://localhost/stws/studio-messages.json"), makeSess("msg-it", "it", ["developer"]));
+	const itRes = await msgContent.serveResource(new Request("http://localhost/stws/messages.json"), makeSess("msg-it", "it", ["developer"]));
 	assert.equal(itRes.status, 200);
-	assert.equal(itRes.headers.get("content-type"), "application/json;charset=utf-8");
+	assert.equal(itRes.headers.get("content-type"), "application/json; charset=utf-8");
 	assert.equal(itRes.headers.get("cache-control"), "private, no-store");
 	const itServed = await itRes.json();
-	assert.equal(itServed["section.header"], "Intestazione");
-	assert.equal(itServed["vis.hiddenInherited"], "Nascosto per ereditarietà");
-	assert.equal(itServed["ai.copy"], "Copia");
+	assert.equal(itServed["section.header"], "Header");
+	assert.equal(itServed["vis.hiddenInherited"], "Hidden by inheritance");
+	assert.equal(itServed["ai.copy"], "Copy");
 	assert.deepEqual(Object.keys(itServed).sort(), Object.keys(enServed).sort());
 
-	const guestRes = await msgContent.serveResource(new Request("http://localhost/stws/studio-messages.json"), makeSess("msg-guest", "en", ["guest"]));
+	const guestRes = await msgContent.serveResource(new Request("http://localhost/stws/messages.json"), makeSess("msg-guest", "en", ["guest"]));
 	assert.equal(guestRes.status, 403);
 
 	// 3. Runtime _stwStudioLoadMessages / _stwStudioMsg + stwClient.js AUTH ordering.
@@ -17012,10 +16982,10 @@ test("Studio script has no JS localization and loads localized messages from WBO
 	};
 	runInNewContext(scriptSource.slice(helperStart, helperEnd), helperCtx);
 	await helperCtx._stwStudioLoadMessages();
-	assert.deepEqual(fetchedUrls, ["/stws/studio-messages.json"]);
-	assert.equal(helperCtx._stwStudioMsg("option.unresolvedRef", { ref: "missing-slug" }), "Riferimento non risolto: missing-slug");
-	assert.equal(helperCtx._stwStudioMsg("query.valueFor", { name: "@@id" }), "Valore per @@id");
-	assert.equal(helperCtx._stwStudioMsg("ai.scopeSummary", { count: 12, locale: "it" }), "12 elementi in {file} (it)");
+	assert.deepEqual(fetchedUrls, ["/stws/messages.json"]);
+	assert.equal(helperCtx._stwStudioMsg("option.unresolvedRef", { ref: "missing-slug" }), "Unresolved reference: missing-slug");
+	assert.equal(helperCtx._stwStudioMsg("query.valueFor", { name: "@@id" }), "Value for @@id");
+	assert.equal(helperCtx._stwStudioMsg("ai.scopeSummary", { count: 12, locale: "it" }), "12 elements in {file} (it)");
 	assert.equal(helperCtx._stwStudioMsg("unknown.key"), "unknown.key");
 
 	const clientSource = await readFile("./public/scripts/stwClient.js", "utf8");
@@ -17052,13 +17022,13 @@ test("Studio script has no JS localization and loads localized messages from WBO
 	await socket.onmessage({ data: JSON.stringify({ method: "STW_BLOCK", id: "pending" }) });
 	const authPromise = socket.onmessage({ data: JSON.stringify({ method: "AUTH", canStudio: true }) });
 	await new Promise((resolve) => setTimeout(resolve, 10));
-	assert.deepEqual(order, ["style:/stws/studio-style", "script:/stws/studio-script", "messages:start"]);
+	assert.deepEqual(order, ["style:/stws/style.css", "script:/stws/script.js", "messages:start"]);
 	finishMessages();
 	await authPromise;
-	assert.deepEqual(order, ["style:/stws/studio-style", "script:/stws/studio-script", "messages:start", "messages:done", "block:pending"]);
+	assert.deepEqual(order, ["style:/stws/style.css", "script:/stws/script.js", "messages:start", "messages:done", "block:pending"]);
 });
 
-test("Studio script has zero imperative DOM/HTML injection and all templates exist in en and it", async () => {
+test("Studio script has zero imperative DOM/HTML injection and English-only templates", async () => {
 	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
 	const commonXml = await readFile("./webbaselets/stwCommon.wbol", "utf8");
 	const studioDef = WBOL(studioXml);
@@ -17074,24 +17044,24 @@ test("Studio script has zero imperative DOM/HTML injection and all templates exi
 		assert.doesNotMatch(commonXml, re, `stwCommon.wbol must not contain ${re}`);
 	}
 
-	// 2. Every template ID referenced in Studio script must exist in both en and it layouts.
+	// 2. Every template ID referenced in Studio script must exist in the English layout.
 	const tplIds = new Set();
 	for (const m of scriptSource.matchAll(/(?:_stwStudioCloneTemplate|cloneTpl)\(\s*"([^"]+)"/g)) tplIds.add(m[1]);
 	for (const m of scriptSource.matchAll(/getElementById\(\s*"(stwTpl[^"]+)"\s*\)/g)) tplIds.add(m[1]);
 	assert.ok(tplIds.size >= 30, `Expected at least 30 template references, got ${tplIds.size}`);
 	const enLayouts = [...studioXml.matchAll(/<text xml:lang="en">([\s\S]*?)<\/text>/g)].map((m) => m[1]);
-	const itLayouts = [...studioXml.matchAll(/<text xml:lang="it">([\s\S]*?)<\/text>/g)].map((m) => m[1]);
+	assert.deepEqual(studioDef.langs, ["en"]);
+	assert.doesNotMatch(studioXml, /xml:lang="it"/);
 	for (const id of tplIds) {
 		assert.ok(enLayouts.some((txt) => txt.includes(`id="${id}"`) || txt.includes(`data-stw-tpl="${id}"`)), `Template "${id}" must exist in en layout`);
-		assert.ok(itLayouts.some((txt) => txt.includes(`id="${id}"`) || txt.includes(`data-stw-tpl="${id}"`)), `Template "${id}" must exist in it layout`);
 	}
 
 	// 3. Render Studio templates (c6StwTpl4N8mK2vR9xP5qL1) in en and it via STWText.render().
 	const tplDef = findNode(studioDef, "c6StwTpl4N8mK2vR9xP5qL1");
 	assert.ok(tplDef, "Studio templates content must exist");
-	assert.equal(tplDef.section, "leftPanel");
-	assert.equal(String(tplDef.sequence), "1");
-	const tplContent = new STWText(tplDef);
+	assert.equal(tplDef.section, undefined);
+	assert.equal(tplDef.slug?.en, "templates.html");
+	const tplContent = new STWResource(tplDef);
 	tplContent.visibility.set("developer", true);
 	const makeSess = (id, lang) => {
 		const s = new STWSession(id, {}, STWPortal.instance);
@@ -17101,18 +17071,18 @@ test("Studio script has zero imperative DOM/HTML injection and all templates exi
 		s.placeholders.set("@@stwallow_ai", "true");
 		return s;
 	};
-	const tplEn = await tplContent.render(new Request("http://localhost/stws"), makeSess("tpl-en", "en"));
-	const tplIt = await tplContent.render(new Request("http://localhost/stws"), makeSess("tpl-it", "it"));
-	assert.match(tplEn, /class="stwHide"/);
+	const tplEn = (await (await tplContent.serve(new Request("http://localhost/stws"), makeSess("tpl-en", "en"))).json()).body;
+	const tplIt = (await (await tplContent.serve(new Request("http://localhost/stws"), makeSess("tpl-it", "it"))).json()).body;
+	assert.equal(tplContent.resolveMime(makeSess("tpl-res", "en")).contentType, "text/html; charset=utf-8");
 	assert.match(tplEn, /<button type="button" data-stw-ace-cancel>Cancel<\/button>/);
 	assert.match(tplEn, /Clear selection/);
 	assert.match(tplEn, /\+ Add policy/);
 	assert.match(tplEn, /Show or hide AI Assistant/);
-	assert.match(tplIt, /class="stwHide"/);
-	assert.match(tplIt, /<button type="button" data-stw-ace-cancel>Annulla<\/button>/);
-	assert.match(tplIt, /Pulisci selezione/);
-	assert.match(tplIt, /\+ Aggiungi policy/);
-	assert.match(tplIt, /Mostra o nascondi AI Assistant/);
+	assert.equal(tplContent.resolveMime(makeSess("tpl-res-it", "it")).contentType, "text/html; charset=utf-8");
+	assert.match(tplIt, /<button type="button" data-stw-ace-cancel>Cancel<\/button>/);
+	assert.match(tplIt, /Clear selection/);
+	assert.match(tplIt, /\+ Add policy/);
+	assert.match(tplIt, /Show or hide AI Assistant/);
 
 	// 4. Render AI Assistant (c2qbIP9n0eN3sladhfm26yB) in en and it via STWForm.serve().
 	const aiDef = findNode(studioDef, "c2qbIP9n0eN3sladhfm26yB");
@@ -17131,7 +17101,7 @@ test("Studio script has zero imperative DOM/HTML injection and all templates exi
 		assert.match(body, /data-stw-tpl="ai-code-block"/);
 	}
 	assert.match(aiEn.body, /Webbase Assistant/);
-	assert.match(aiIt.body, /Assistente Webbase/);
+	assert.match(aiIt.body, /Webbase Assistant/);
 
 	// 5. Runtime _stwStudioNameFragment regression test (non-mutating document.importNode must not loop).
 	const nfStart = scriptSource.indexOf("const stwStudioNameRemovedTags");

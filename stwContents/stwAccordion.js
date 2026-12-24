@@ -54,7 +54,8 @@ class STWAccordion extends STWContent {
 			if (!optionIsVisible(option, session, true)) continue;
 			const element = session.portal.find(session, option.ref || "");
 			if (element instanceof STWContent && (element.isVisible(session) & 1)) {
-				const name = WBPL(localizedValue(option.name, session) || element.localize(session, "name") || option.ref, placeholders);
+				const name = WBPL(localizedValue(option.name, session, this.getLocalizationDefaultLanguage(session)) ||
+					element.localize(session, "name") || option.ref, placeholders);
 				const contentSearch = option.parameters ? `${search}${search ? "&" : "?"}${option.parameters.replace(/^[?&]/, "")}` : search;
 				let panelClosable = defaultClosable;
 				const childLayout = element.getLayout(session);

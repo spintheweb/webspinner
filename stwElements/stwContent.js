@@ -9,20 +9,22 @@
  * @version 1.0.0
  * @module stwContent
  * @requires ../stwComponents/stwConnectors.js
- * @requires ../stwComponents/stwSession.js
  * @requires ./stwElement.js
  * @requires ../stwComponents/stwWBLL.js
- * @requires ../stwComponents/stwWBPL.js
  * @requires ../stwComponents/stwResponse.js
+ * @requires ../stwComponents/stwConfig.js
+ * @requires ../stwComponents/stwLocalization.js
+ * @requires ../stwComponents/stwDialogLabels.js
  * @note Copilot-assisted
  * @license AGPL-3.0-or-later
  */
 import { STWConnectors } from "../stwComponents/stwConnectors.js";
-import { normalizeSlug, STWElement } from "./stwElement.js";
-import { STWLayout } from "../stwComponents/stwWBLL.js";
+import { STWElement } from "./stwElement.js";
+import { STWLayout, parseSettingBoolean } from "../stwComponents/stwWBLL.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
 import { debugLog } from "../stwComponents/stwConfig.js";
-import { localizedEntry, localizedValue } from "../stwComponents/stwLocalization.js";
+import { localizedEntry } from "../stwComponents/stwLocalization.js";
+import { dialogLabels, escapeAttribute } from "../stwComponents/stwDialogLabels.js";
 
 function loadOptions(options) {
 	return options.map(option => ({
@@ -43,7 +45,6 @@ function optionIsVisible(option, session, inherited) {
 
 class STWContent extends STWElement {
 	#layoutErrors = new Map();
-	type;
 	cssClass;
 	section;
 	sequence;
@@ -54,7 +55,7 @@ class STWContent extends STWElement {
 	stateful;
 	contentType;
 
-	constructor(content, _settings) {
+	constructor(content) {
 		super(content);
 		this.type = content.subtype;
 		this.cssClass = content.class || "";
@@ -66,7 +67,7 @@ class STWContent extends STWElement {
 		this.stateful = content.stateful || false;
 		this.contentType = content.contentType || "text/html; charset=utf-8";
 
-		if (!["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"].includes(this.type) && content.layout) {
+		if (!["Text", "Resource", "Shortcut"].includes(this.type) && content.layout) {
 			this.layout = new Map();
 			for (const [lang, wbll] of Object.entries(content.layout)) {
 				try {
@@ -91,27 +92,28 @@ class STWContent extends STWElement {
 			connector: this.connector,
 			command: this.query,
 			params: this.params,
-			layout: localizedValue(this.layout, session),
+			layout: this.localizeValue(this.layout, session),
 			contentType: this.contentType
 		};
 	}
 
+	/** Content elements always report true (see STWElement.isContent). */
+	get isContent() {
+		return true;
+	}
+
+	/** A missing localized content field is an empty string, not the text "undefined". */
+	get missingLocalization() {
+		return "";
+	}
+
 	getLayout(session, defaultLayout = "") {
-		const [language, selected] = localizedEntry(this.layout, session) || [];
+		const [language, selected] = localizedEntry(this.layout, session, this.getLocalizationDefaultLanguage(session)) || [];
 		const layoutError = this.#layoutErrors.get(language);
 		if (layoutError) throw layoutError;
 		if (!selected || selected.justSettings && defaultLayout)
 			return new STWLayout((selected?.wbll || "") + defaultLayout);
 		return selected;
-	}
-
-	localize(session, name, value = "") {
-		if (value) {
-			value = name === "slug" ? normalizeSlug(value) : value;
-			this[name].set(session.placeholders.get("@@stwlanguage"), value);
-			return value;
-		}
-		return localizedValue(this[name], session) ?? "";
 	}
 
 	async serve(request, session, ref) {
@@ -130,6 +132,7 @@ class STWContent extends STWElement {
 				`${(new Date()).toISOString()}: \u251C\u2500 ${this.pathname(session)}  ${this.type}@${this.section ? `${this.section}.${this.sequence}` : "embedded"} [${this.uuid}]`
 			);
 		}
+		const content = this;
 		let settings, HTML, records;
 		try {
 			const layout = this.getLayout(session);
@@ -151,13 +154,19 @@ class STWContent extends STWElement {
 			}
 			const effectiveSection = (ref || this).section;
 			const isPromotedModal = Boolean(ref) && ["modal", "modeless", "message"].includes(effectiveSection) && effectiveSection !== this.section && this.type !== "Menus";
+			// caption, header, footer and nodata may contain HTML by design and are emitted as authored.
+			// Only `style` is attribute-escaped.
 			const heading = settings.has("caption")
 				? settings.get("caption")
 				: isPromotedModal ? (this.localize(session, "name") || this.type) : "";
 			if (!HTML) {
 				HTML = settings.has("nodata") ? `<article id="${this.uuid}" data-sequence="${this.sequence}" class="stwNoData">${settings.get("nodata") || ""}</article>` : "";
 			} else {
-				HTML = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${(ref || this).cssClass || "stw" + this.type}">\n${heading ? `<h1${collapsible()}>${heading}${dialogControls(effectiveSection)}</h1>` : ""}\n${settings.has("header") ? `<header>${settings.get("header") || ""}</header>` : ""}\n<section>${HTML}</section>\n${settings.has("footer") ? `<footer>${settings.get("footer") || ""}</footer>` : ""}\n</article>`;
+				const style = settings.get("style");
+				const styleAttr = typeof style === "string" && style.trim()
+					? ` style="${escapeAttribute(style.trim())}"`
+					: "";
+				HTML = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${(ref || this).cssClass || "stw" + this.type}"${styleAttr}>\n${heading ? `<h1${collapsible()}>${heading}${dialogControls(effectiveSection)}</h1>` : ""}\n${settings.has("header") ? `<header>${settings.get("header") || ""}</header>` : ""}\n<section>${HTML}</section>\n${settings.has("footer") ? `<footer>${settings.get("footer") || ""}</footer>` : ""}\n</article>`;
 			}
 		} catch (error) {
 			return this.errorResponse(error, session, ref);
@@ -176,11 +185,14 @@ class STWContent extends STWElement {
 			return settings.has("collapsible") ? ` class="stwExpanded" onclick="stwToggleCollapse(event)"` : "";
 		}
 		function dialogControls(section) {
-			if (!["modal", "modeless", "message"].includes(section)) return "";
-			const expandIcon = section === "modal"
-				? ` <i class="fa-light fa-expand stwDialogExpand" role="button" tabindex="0" title="Expand dialog" aria-label="Expand dialog" onclick="stwToggleDialogExpand(event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();stwToggleDialogExpand(event)}"></i>`
+			if (["modal", "modeless", "message"].includes(section) === false) return "";
+			// Labels come from the localized STW Commons dialog labels, never from code (see stwDialogLabels.js).
+			const labels = dialogLabels(session, content);
+			const labelAttrs = (label, extra = "") => label ? ` title="${escapeAttribute(label)}" aria-label="${escapeAttribute(label)}"${extra}` : "";
+			const expandIcon = ["modal", "modeless"].includes(section) && settings.has("expandable") && parseSettingBoolean(settings.get("expandable"))
+				? ` <i class="fa-light fa-expand stwDialogExpand" role="button" tabindex="0"${labelAttrs(labels.expand, `${labels.expand ? ` data-stw-label-expand="${escapeAttribute(labels.expand)}"` : ""}${labels.restore ? ` data-stw-label-restore="${escapeAttribute(labels.restore)}"` : ""}`)} onclick="stwToggleDialogExpand(event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();stwToggleDialogExpand(event)}"></i>`
 				: "";
-			const closeIcon = ` <i class="fa-light fa-xmark" role="button" tabindex="0" title="Close dialog" aria-label="Close dialog" onclick="this.closest('dialog').close()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.closest('dialog').close()}"></i>`;
+			const closeIcon = ` <i class="fa-light fa-xmark" role="button" tabindex="0"${labelAttrs(labels.close)} onclick="this.closest('dialog').close()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.closest('dialog').close()}"></i>`;
 			return `${expandIcon}${closeIcon}`;
 		}
 	}
@@ -200,7 +212,7 @@ class STWContent extends STWElement {
 	}
 
 	update(session, data) {
-		const isRawLayout = ["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"].includes(this.type);
+		const isRawLayout = ["Text", "Resource", "Shortcut"].includes(this.type);
 		const layout = typeof data.layout === "string"
 			? isRawLayout ? data.layout : new STWLayout(data.layout)
 			: undefined;
@@ -214,7 +226,7 @@ class STWContent extends STWElement {
 		this.contentType = data.contentType ?? this.contentType;
 		if (layout !== undefined) {
 			const language = session.placeholders.get("@@stwlanguage");
-			const defaultLanguage = session.placeholders.get("@@stwdefaultlanguage");
+			const defaultLanguage = this.getLocalizationDefaultLanguage(session);
 			const emptyLayout = isRawLayout ? layout === "" : data.layout.trim() === "";
 			this.layout ??= new Map();
 			if (emptyLayout && defaultLanguage && language !== defaultLanguage)

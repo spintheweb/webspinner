@@ -187,6 +187,11 @@ fi
 
 # Check prerequisites
 
+if command -v apt-get &> /dev/null; then
+  echo "Installing Node.js runtime dependency libatomic1..."
+  apt-get install -y libatomic1
+fi
+
 if ! command -v node &> /dev/null || ! node -e 'const [major,minor]=process.versions.node.split(".").map(Number);process.exit(major>22 || (major===22 && minor>=18) ? 0 : 1)'; then
   echo "Installing Node.js 26..."
   case "$(uname -m)" in
@@ -219,6 +224,14 @@ if [ -x /usr/local/bin/node ] && /usr/local/bin/node -e 'const [major,minor]=pro
 else
   NODE_BIN="$(command -v node)"
 fi
+if ! "$NODE_BIN" -e 'const [major,minor]=process.versions.node.split(".").map(Number);process.exit(major>22 || (major===22 && minor>=18) ? 0 : 1)'; then
+  echo -e "${RED}Error: Node.js at $NODE_BIN cannot run or is older than 22.18.${NC}" >&2
+  exit 1
+fi
+if ! NODE_VERSION_OUTPUT=$("$NODE_BIN" -v); then
+  echo -e "${RED}Error: Unable to determine Node.js version at $NODE_BIN.${NC}" >&2
+  exit 1
+fi
 if [ -d /etc/profile.d ] && [ "$NODE_BIN" = "/usr/local/bin/node" ]; then
   cat > /etc/profile.d/webspinner-node.sh << 'EOF'
 case ":$PATH:" in
@@ -228,7 +241,7 @@ esac
 EOF
   chmod 644 /etc/profile.d/webspinner-node.sh
 fi
-echo "Using Node.js $( "$NODE_BIN" -v ) at $NODE_BIN"
+echo "Using Node.js $NODE_VERSION_OUTPUT at $NODE_BIN"
 
 # Auto-install nginx if missing
 if ! command -v nginx &> /dev/null; then
@@ -402,7 +415,7 @@ fetch_assistant_files() {
   local assistant_tmp
   assistant_tmp=$(mktemp -d)
   local assistant_tar="$assistant_tmp/assistant.tar.gz"
-  local assistant_url="https://github.com/spintheweb/assistant/archive/refs/heads/main.tar.gz"
+  local assistant_url="https://github.com/spintheweb/assistant/archive/refs/heads/master.tar.gz"
   if command -v curl &> /dev/null; then
     curl -fsSL "$assistant_url" -o "$assistant_tar"
   elif command -v wget &> /dev/null; then

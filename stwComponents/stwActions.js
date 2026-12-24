@@ -176,7 +176,8 @@ class STWActionRouter {
 			if (supportsCrud) {
 				key = content?.key;
 				if (!key) {
-					const wbll = localizedValue(content?.layout, ctx.session)?.wbll || "";
+					const wbll = localizedValue(content?.layout, ctx.session,
+						content?.getLocalizationDefaultLanguage?.(ctx.session))?.wbll || "";
 					const settings = /\\s\('([\s\S]*?)'\)/.exec(wbll)?.[1] || "";
 					key = readSettings(WBPL(settings, ctx.session.placeholders)).get("key");
 				}

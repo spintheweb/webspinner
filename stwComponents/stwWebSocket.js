@@ -146,10 +146,12 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 				}
 			} else if (data.method === "HEAD") {
 				const canStudio = session.roles.some((role) => ["leaddeveloper", "developer", "seo"].includes(role));
+				const pageResources = element instanceof STWPage ? element.resources(contentSession, mountTrail) : null;
 				socket.send(JSON.stringify({
 					method: "AUTH",
 					canStudio,
 					...(studioActivated ? { studioActivated, ...(studioPreviewUrl ? { studioPreviewUrl } : {}) } : {}),
+					...(pageResources ? { resources: pageResources } : {}),
 					...(element instanceof STWPage ? {
 						pageName: element.localize(requestSession, "name"),
 						portalName: STWPortal.instance.localize(requestSession, "name"),

@@ -8,10 +8,11 @@
  * @version 1.0.0
  * @module stwPage
  * @requires ../stwComponents/stwNode.js
- * @requires ../stwComponents/stwSession.js
  * @requires ../stwComponents/stwFactory.js
+ * @requires ../stwComponents/stwConfig.js
+ * @requires ../stwComponents/stwResponse.js
  * @requires ./stwElement.js
- * @requires ./stwContent.js
+ * @requires ./stwIndex.js
  * @note Copilot-assisted
  * @license AGPL-3.0-or-later
  */
@@ -23,6 +24,12 @@ import { STWElement } from "./stwElement.js";
 import { STWIndex } from "./stwIndex.js";
 
 const NON_PAGE_SECTIONS = new Set(["modal", "modeless", "message"]);
+const BUNDLE_RESOURCES = new Map([
+	["style.css", "styles"],
+	["templates.html", "templates"],
+	["messages.json", "messages"],
+	["script.js", "scripts"]
+]);
 
 function numericSequence(sequence) {
 	const value = Number(sequence);
@@ -33,7 +40,7 @@ function isContentVisible(content, session) {
 	if (!(content.isVisible(session) & 1)) return false;
 	if (content.type === "Shortcut") {
 		const target = STWIndex.get(content.ref);
-		return Boolean(target && target.type !== "Shortcut" && "contentType" in target && (target.isVisible(session) & 1));
+		return Boolean(target && target.type !== "Shortcut" && target.isContent && (target.isVisible(session) & 1));
 	}
 	return true;
 }
@@ -58,6 +65,37 @@ function selectSectionedContents(element, session) {
 		if (firstVisible) selected.push(firstVisible.content.uuid);
 	}
 	return selected;
+}
+
+function collectElementChain(page, trail) {
+	const chain = [page];
+	if (Array.isArray(trail) && trail.length) {
+		let stopped = false;
+		for (let i = trail.length - 2; i >= 0; i--) {
+			const { node, target } = trail[i];
+			if (node !== target) {
+				chain.push(target);
+				if (target.inheritContents === false) { stopped = true; break; }
+				chain.push(node);
+				if (node.inheritContents === false) { stopped = true; break; }
+			} else {
+				chain.push(node);
+				if (node.inheritContents === false) { stopped = true; break; }
+			}
+		}
+		if (!stopped) {
+			for (let ancestor = trail[0].node.parent; ancestor; ancestor = ancestor.parent) {
+				chain.push(ancestor);
+				if (ancestor.inheritContents === false) break;
+			}
+		}
+	} else {
+		for (let ancestor = page.parent; ancestor; ancestor = ancestor.parent) {
+			chain.push(ancestor);
+			if (ancestor.inheritContents === false) break;
+		}
+	}
+	return chain;
 }
 
 class STWPage extends STWElement {
@@ -138,6 +176,43 @@ class STWPage extends STWElement {
 	}
 
 	/**
+	 * Resolves conventional unsectioned bundle resources (`style.css`, `templates.html`,
+	 * `messages.json`, `script.js`) along the page's ancestor chain in deterministic
+	 * outermost-to-innermost order (Portal -> outer Areas -> inner Areas -> Page),
+	 * respecting RBV and `inheritContents=false`.
+	 *
+	 * @param session The current session
+	 * @param trail Optional shortcut resolution trail
+	 * @returns Object with `styles`, `templates`, `messages`, `scripts` URL arrays, or null if empty
+	 */
+	resources(session, trail = null) {
+		if (!(this.isVisible(session) & 1)) return null;
+		if (Array.isArray(trail) && trail.length) {
+			for (const entry of trail) {
+				if (entry.node !== entry.target && !(entry.node.isVisible(session) & 1)) return null;
+			}
+		}
+		const buckets = { styles: [], templates: [], messages: [], scripts: [] };
+		const seen = new Set();
+		const chain = collectElementChain(this, trail).reverse();
+		for (const container of chain) {
+			for (const child of container.children || []) {
+				if (child.section || !child.isContent) continue;
+				if (!isContentVisible(child, session)) continue;
+				const target = child.type === "Shortcut" ? STWIndex.get(child.ref) : child;
+				if (!target || target.type !== "Resource" || seen.has(target.uuid)) continue;
+				const slug = String(child.localize(session, "slug") || "").trim().toLowerCase();
+				const bucket = BUNDLE_RESOURCES.get(slug);
+				if (!bucket) continue;
+				seen.add(target.uuid);
+				buckets[bucket].push(encodeURI(child.pathname(session)));
+			}
+		}
+		const hasAny = buckets.styles.length || buckets.templates.length || buckets.messages.length || buckets.scripts.length;
+		return hasAny ? buckets : null;
+	}
+
+	/**
     * Resolve a {@linkcode Response} with the requested page
     * 
     * @param req The server request context
@@ -163,13 +238,14 @@ class STWPage extends STWElement {
 	}
 
 	update(session, data) {
+		let nextRef;
 		if (typeof data.ref === "string") {
-			const nextRef = data.ref.trim();
+			nextRef = data.ref.trim();
 			if (nextRef && this.children.length)
 				throw new TypeError("A page with children cannot become a shortcut");
-			this.ref = nextRef;
 		}
 		super.update(session, data);
+		if (nextRef !== undefined) this.ref = nextRef;
 		if (typeof data.template === "string")
 			this.template = data.template.trim() || (this.ref ? "" : "index.html");
 	}

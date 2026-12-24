@@ -40,7 +40,8 @@ class STWTabs extends STWContent {
 			else {
 				const element = session.portal.find(session, option.ref || "");
 				if (element instanceof STWContent && (element.isVisible(session) & 1)) {
-					const name = localizedValue(option.name, session) || (element ? element.localize(session, "name") : option.ref);
+					const name = localizedValue(option.name, session, this.getLocalizationDefaultLanguage(session)) ||
+						(element ? element.localize(session, "name") : option.ref);
 					const contentSearch = option.parameters ? `${search}${search ? "&" : "?"}${option.parameters.replace(/^[?&]/, "")}` : search;
 					const contentHref = `${element.uuid}${contentSearch}`;
 					body += `<dt data-ref="${element.uuid}" data-href="${contentHref}"${id ? "" : ' class="stwSelected"'}><span class="stwTabLabel">${name}</span>${await closable(session, element.uuid)}</dt>`;

@@ -843,7 +843,7 @@ class STWConnectors {
 	}
 	static areaRequirement(area, session) {
 		if (!(area?.metadata instanceof Map)) return undefined;
-		const localized = localizedValue(area.metadata, session);
+		const localized = localizedValue(area.metadata, session, area.getLocalizationDefaultLanguage?.(session));
 		const values = localized ? [localized, ...area.metadata.values()] : [...area.metadata.values()];
 		for (const value of new Set(values)) {
 			if (!value) continue;

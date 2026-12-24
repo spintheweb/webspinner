@@ -79,7 +79,7 @@ jobs:
           context: ./
           file: ./deployment/Dockerfile
           build-contexts: |
-            assistant=https://github.com/spintheweb/assistant.git#master
+            assistant=https://github.com/spintheweb/assistant.git#9c89b746cff93393c22bd3f688d0fd18efb54574
           push: ${{ startsWith(github.ref, 'refs/tags/') }}
           platforms: ${{ steps.platforms.outputs.platforms }}
           provenance: false

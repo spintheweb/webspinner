@@ -40,10 +40,10 @@ function translatedEntry(entry, targetLocale) {
 	return entry;
 }
 
-function localizedEntry(values, session) {
+function localizedEntry(values, session, defaultLanguage) {
 	if (!(values instanceof Map)) return undefined;
 	const active = session.placeholders.get("@@stwlanguage");
-	const fallback = session.placeholders.get("@@stwdefaultlanguage");
+	const fallback = defaultLanguage || session.placeholders.get("@@stwdefaultlanguage") || "en";
 	const activeLocale = canonicalLocale(active);
 	const defaultLocale = canonicalLocale(fallback);
 	const find = locale => {
@@ -80,8 +80,8 @@ function localizedEntry(values, session) {
 	return undefined;
 }
 
-function localizedValue(values, session) {
-	return localizedEntry(values, session)?.[1];
+function localizedValue(values, session, defaultLanguage) {
+	return localizedEntry(values, session, defaultLanguage)?.[1];
 }
 
 export { canonicalLocale, localizedEntry, localizedValue, negotiateLanguage, parseAcceptLanguage, translate };

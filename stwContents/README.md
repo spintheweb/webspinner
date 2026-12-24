@@ -188,9 +188,9 @@ Users can filter per-field values, reorder or swap axes, add multiple aggregatio
 
 ---
 
-## stwScript.js
+## stwResource.js
 
-Implements the `STWScript` (`Script` / `Clientside`) and `STWStyle` (`Style`) content types. Serves localized JavaScript or CSS payloads directly over HTTP (subject to content visibility) and inserts the corresponding `<script src="...">` or `<link rel="stylesheet" href="...">` element when rendered in a page section.
+Implements the `STWResource` (`Resource`) content type for static plain-text assets and prose without connector or WBPL expansion. Infers `Content-Type` from the slug extension (`.css`, `.js`, `.mjs`, `.json`, `.html`, `.svg`, etc.), serves directly over HTTP (subject to content visibility), and emits `<script src="...">`, `<link rel="stylesheet" href="...">`, inline HTML, or escaped `<pre>` when rendered in a page section.
 
 ---
 

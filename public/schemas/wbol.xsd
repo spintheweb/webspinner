@@ -76,7 +76,7 @@
 		<xs:attribute name="verified" type="xs:boolean" use="optional" default="true" />
 		<xs:attribute name="mainpage" type="PageUuidType" use="required" />
 		<xs:attribute name="protocol" type="ProtocolType" use="optional" default="https://" />
-		<xs:attribute name="langs" type="LangsType" use="required" />
+		<xs:attribute name="langs" type="LangsType" use="optional" />
 	</xs:complexType>
 
 	<xs:simpleType name="LangsType">
@@ -136,7 +136,7 @@
 
 	<xs:simpleType name="SlugType">
 		<xs:restriction base="xs:token">
-			<xs:pattern value="[a-z0-9]+([.-][a-z0-9]+)*" />
+			<xs:pattern value="[\p{L}\p{N}\p{M}_.-]*[\p{L}\p{N}\p{M}_-][\p{L}\p{N}\p{M}_.-]*|[.]{3,}" />
 		</xs:restriction>
 	</xs:simpleType>
 
@@ -189,9 +189,7 @@
 			<xs:enumeration value="imagemap" />
 			<xs:enumeration value="map" />
 			<xs:enumeration value="serverside" />
-			<xs:enumeration value="script" />
-			<xs:enumeration value="clientside" />
-			<xs:enumeration value="style" />
+			<xs:enumeration value="resource" />
 			<xs:enumeration value="shortcut" />
 		</xs:restriction>
 	</xs:simpleType>
@@ -372,7 +370,7 @@
 		<xs:attribute name="src" type="xs:anyURI" use="optional" />
 		<xs:attribute name="sequence" type="xs:decimal" use="optional" />
 		<xs:attribute name="version" type="xs:token" use="required" />
-		<xs:attribute name="langs" type="LangsType" use="required" />
+		<xs:attribute name="langs" type="LangsType" use="optional" />
 	</xs:complexType>
 
 	<xs:complexType name="PageType">

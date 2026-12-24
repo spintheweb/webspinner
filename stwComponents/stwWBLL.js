@@ -13,6 +13,7 @@ import { WBPL } from "./stwWBPL.js";
 import { signAction } from "./stwActionToken.js";
 import { newId } from "./stwIds.js";
 import { isPrivateOrLoopbackHost } from "./stwNetGuard.js";
+import { decodeSlugSegment } from "../stwElements/stwElement.js";
 
 const MAX_EMBED_SIZE = 1024 * 1024;
 const EMBED_FETCH_TIMEOUT_MS = 10000;
@@ -1910,8 +1911,9 @@ function findExactTreeMatches(portal, session, path) {
 	if (!segments.length || !portal) return [];
 	let current = portal.children || [];
 	for (let i = 0; i < segments.length; i++) {
-		const segment = segments[i];
-		const matched = current.filter((node) => node.localize(session, "slug") === segment);
+		const segment = decodeSlugSegment(segments[i]);
+		if (!segment) return [];
+		const matched = current.filter((node) => node.pathSegment(session) === segment);
 		if (!matched.length) return [];
 		if (i === segments.length - 1) return matched;
 		current = matched.flatMap((node) => node.children || []);
@@ -1973,7 +1975,7 @@ function humanizeLayoutUuids(wbll, portal, session) {
  * Normalizes unambiguous local slug paths in WBLL destination symbols back to
  * canonical element UUIDs on save, returning warnings for unresolved or ambiguous paths.
  */
-function normalizeLayoutSlugPaths(wbll, portal, session) {
+function normalizeLayoutSlugPaths(wbll, portal, session, defaultLanguage = portal?.langs?.[0] || "en") {
 	if (typeof wbll !== "string" || !wbll || !portal) return { layout: wbll, warnings: [] };
 	const warnings = [];
 	const seenWarnings = new Set();
@@ -1985,7 +1987,7 @@ function normalizeLayoutSlugPaths(wbll, portal, session) {
 			warnings.push(msg);
 		}
 	};
-	const defaultLang = portal.langs?.[0] || "en";
+	const defaultLang = defaultLanguage;
 	const currentLang = session?.placeholders?.get("@@stwlanguage");
 	const defaultSession = currentLang && currentLang !== defaultLang
 		? { ...session, placeholders: new Map([...session.placeholders, ["@@stwlanguage", defaultLang]]) }

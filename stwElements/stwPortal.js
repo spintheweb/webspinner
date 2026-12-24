@@ -9,10 +9,12 @@
  * @author Giancarlo
  * @version 1.0.0
  * @module stwPortal
- * @requires ../stwComponents/stwSession.js
  * @requires ../stwComponents/stwResponse.js
  * @requires ../stwComponents/stwConfig.js
+ * @requires ../stwComponents/stwWebbaselets.js
  * @requires ../stwComponents/stwWBOL.js
+ * @requires ../stwComponents/stwWBOLExport.js
+ * @requires ../stwComponents/stwWBOLSave.js
  * @requires ./stwArea.js
  * @requires ./stwElement.js
  * @requires ./stwIndex.js
@@ -20,7 +22,7 @@
  * @license AGPL-3.0-or-later
  */
 import { STWArea } from "./stwArea.js";
-import { STWElement } from "./stwElement.js";
+import { decodeSlugSegment, STWElement, validateMainpage } from "./stwElement.js";
 import { STWIndex } from "./stwIndex.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
 import { debugLog, envGet, readBooleanSetting } from "../stwComponents/stwConfig.js";
@@ -33,10 +35,10 @@ import { readFileSync } from "node:fs";
 // Accepts an array or a space- or comma-separated list, as submitted by forms.
 function parseLanguages(value) {
 	const langs = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : value;
-	if (!Array.isArray(langs) || !langs.length ||
+	if (!Array.isArray(langs) ||
 		langs.some((lang) => typeof lang !== "string" || !/^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$/.test(lang)))
 		throw new TypeError("langs must list at least one language tag, such as \"en it\"");
-	return [...new Set(langs)];
+	return langs.length ? [...new Set(langs)] : ["en"];
 }
 
 class STWPortal extends STWElement {
@@ -54,7 +56,7 @@ class STWPortal extends STWElement {
 		super(portal);
 		for (const role of this.visibility.keys()) this.visibility.set(role, role === "root");
 		this.visibility.set("root", true);
-		this.langs = portal.langs || ["en"];
+		this.langs = Array.isArray(portal.langs) && portal.langs.length ? portal.langs : ["en"];
 		this.connectors = new Map(Object.entries(portal.connectors || {}));
 		this.mainpage = portal.mainpage;
 		this.version = portal.version || `v1.0.0 ${(new Date()).toISOString()}`;
@@ -85,10 +87,6 @@ class STWPortal extends STWElement {
 			const wbol = WBOL(source);
 			STWPortal.#instance = new STWPortal(wbol);
 			initializeWebbaseSave(STWPortal.#instance, webbase, source);
-			if (!STWPortal.#instance)
-				throw new Error(
-					`Webbase '${webbase}' not found. Set WEBBASE="<path>" in the .env file or place the webbase in ${webbase}.`
-				);
 			STWPortal.#instance.#webbaseletLoads.push(STWPortal.#instance.addWebbaselet(envGet("COMMON_WEBBASELET") || "./webbaselets/stwCommon.wbol", "common"));
 			if (readBooleanSetting("ALLOW_DEV"))
 				STWPortal.#instance.#webbaseletLoads.push(STWPortal.#instance.addWebbaselet(envGet("STUDIO_WEBBASELET") || "./webbaselets/stwStudio.wbol", "studio"));
@@ -107,12 +105,12 @@ class STWPortal extends STWElement {
 				return fetch(url).then((response) => {
 					if (!response.ok) throw new Error(`Could not load webbaselet ${filepath}: HTTP ${response.status}`);
 					return response.text();
-				}).then((text) => load(WBOL(text, this.langs[0]))).catch((error) => {
+				}).then((text) => load(WBOL(text))).catch((error) => {
 					console.error(`${error.name}: ${error.message}`);
 				});
 			else {
 				const source = filepath.trimStart().startsWith("<") ? filepath : readFileSync(filepath, "utf8");
-				load(WBOL(source, this.langs[0]), filepath.trimStart().startsWith("<") ? "" : filepath, source);
+				load(WBOL(source), filepath.trimStart().startsWith("<") ? "" : filepath, source);
 			}
 		} catch (error) {
 			console.error(`${error.name}: ${error.message}`);
@@ -142,11 +140,13 @@ class STWPortal extends STWElement {
     */
 	remove(uuid) {
 		const element = STWPortal.index.get(uuid);
-		element?.children.forEach((child, i) => {
-			this.remove(child.uuid);
-			STWPortal.index.delete(child.uuid);
-			element.children.splice(i, 1);
-		});
+		if (!element || element === this) return;
+		// Iterate over a copy: removing a child mutates element.children.
+		for (const child of [...element.children]) this.remove(child.uuid);
+		const siblings = element.parent?.children;
+		const position = siblings ? siblings.indexOf(element) : -1;
+		if (position >= 0) siblings.splice(position, 1);
+		STWPortal.index.delete(uuid);
 	}
 	// Find the element given an uuid or permalink
 	find(session, ref) {
@@ -163,37 +163,25 @@ class STWPortal extends STWElement {
 	}
 	resolve(session, ref) {
 		if (typeof ref !== "string" || !ref) return null;
-		if (Object.hasOwn(this, "find") && this.find !== STWPortal.prototype.find) {
-			const node = this.find(session, ref);
-			if (!node) return null;
-			const target = resolveShortcutTarget(node);
-			if (!target) return null;
-			return buildResolution(buildCanonicalTrail(node, target), node, target);
-		}
+		// An instance-level find() (assigned by tests or embedders) takes over node lookup.
+		if (this.find !== STWPortal.prototype.find)
+			return resolveNode(this.find(session, ref));
 		const targetRef = ref.split(/[?#]/, 1)[0];
 		const uuidMatch = targetRef.match(/^\/?([xwapc][0-9a-zA-Z]{21,22})$/i);
-		if (uuidMatch) {
-			const node = STWPortal.index.get(uuidMatch[1]);
-			if (!node) return null;
-			const target = resolveShortcutTarget(node);
-			if (!target) return null;
-			return buildResolution(buildCanonicalTrail(node, target), node, target);
-		}
-		if (targetRef === "/") {
-			const mainpage = STWPortal.index.get(this.mainpage);
-			if (!mainpage) return null;
-			const target = resolveShortcutTarget(mainpage);
-			if (!target) return null;
-			return buildResolution(buildCanonicalTrail(mainpage, target), mainpage, target);
-		}
+		if (uuidMatch)
+			return resolveNode(STWPortal.index.get(uuidMatch[1]));
+		if (targetRef === "/")
+			return resolveNode(STWPortal.index.get(this.mainpage));
 		const trail = this.recurseTrail(session, this.children, targetRef.split("/"), 1);
 		if (!trail) return null;
 		const leaf = trail[trail.length - 1];
 		return buildResolution(trail, leaf.node, leaf.target);
 	}
 	recurseTrail(session, children, slugs, i = 1) {
+		const segment = decodeSlugSegment(slugs[i] || "");
+		if (!segment) return null;
 		for (const child of children || []) {
-			if (child.localize(session, "slug") === slugs[i]) {
+			if (child.pathSegment(session) === segment) {
 				const target = resolveShortcutTarget(child);
 				if (!target) continue;
 				const entry = { node: child, target };
@@ -208,10 +196,6 @@ class STWPortal extends STWElement {
 		}
 		return null;
 	}
-	recurse(session, children, slugs, i = 1) {
-		const trail = this.recurseTrail(session, children, slugs, i);
-		return trail ? trail[trail.length - 1].target : null;
-	}
 	pathnameFor(session, element, currentTrail = null) {
 		if (!element) return "";
 		if ((element.type === "Area" || element.type === "Page") && element.ref) {
@@ -224,7 +208,7 @@ class STWPortal extends STWElement {
 				if (entry.node === entry.target) continue;
 				const suffix = relativePathUnder(session, entry.target, element);
 				if (suffix !== null) {
-					const prefix = "/" + currentTrail.slice(0, idx + 1).map((item) => item.node.localize(session, "slug")).join("/");
+					const prefix = "/" + currentTrail.slice(0, idx + 1).map((item) => item.node.pathSegment(session)).join("/");
 					return suffix.length ? `${prefix}/${suffix.join("/")}` : prefix;
 				}
 			}
@@ -233,6 +217,7 @@ class STWPortal extends STWElement {
 		let best = null;
 		const scan = (nodes) => {
 			for (const child of nodes || []) {
+				if (!canHoldShortcuts(child)) continue;
 				if ((child.type === "Area" || child.type === "Page") && child.ref) {
 					const target = resolveShortcutTarget(child);
 					if (target && (child.isVisible(session) & 1)) {
@@ -257,16 +242,15 @@ class STWPortal extends STWElement {
 	}
 	serve(req, session) {
 		const page = STWPortal.index.get(this.mainpage);
-		return page?.serve(req, session) || new Promise((resolve2) => {
-			const response = secureResponse(`Portal ${this.localize(session, "name")} home page not found`, {
-				status: 404,
-				statusText: "Not Found"
-			});
-			resolve2(response);
-		});
+		if (page) return page.serve(req, session);
+		return Promise.resolve(secureResponse(`Portal ${this.localize(session, "name")} home page not found`, {
+			status: 404,
+			statusText: "Not Found"
+		}));
 	}
 	update(session, data) {
 		const langs = data.langs === undefined ? this.langs : parseLanguages(data.langs);
+		const mainpage = validateMainpage(data.mainpage, false);
 		if (langs[0] !== this.langs[0] && this.#hasWbolSource) {
 			const sources = getWBOLExportSources(this);
 			const hasUntaggedText = node => {
@@ -281,33 +265,49 @@ class STWPortal extends STWElement {
 		super.update(session, data);
 		this.langs = langs;
 		if (data.connectors) this.connectors = new Map(Object.entries(data.connectors));
-		this.mainpage = data.mainpage || this.mainpage;
+		if (mainpage !== undefined) this.mainpage = mainpage;
 		this.version = data.version || this.version;
 	}
 	export() {
 		return exportWBOL(this);
 	}
 
-	// Build a sitemap (see sitemaps.org) that includes the URLs of visible portal pages
+	// Build a sitemap (see sitemaps.org) that includes the absolute URLs of visible portal pages,
+	// following shortcut areas and pages to their mounted paths.
 	sitemap(session) {
-		let fragment = "";
-		_url(this);
-		return new Promise(
-			(resolve2) => resolve2(
-				secureResponse(
-					`<?xml version="1.0" encoding="utf-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${fragment}</urlset>`
-				)
-			)
-		);
-		function _url(element) {
-			if (element.type === "Area" && element.children.length > 0) {
-				element.children.forEach((child) => _url(child));
-			} else if (element.type === "Page" && element.isVisible(session) & 1) {
-				fragment += `<url><loc>${element.pathname(session)}</loc><lastmod>${element.modified}</lastmod><priority>0.5</priority></url>\n`;
+		const origin = String(session?.baseurl || "").replace(/\/+$/, "");
+		const escapeXml = (text) => text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
+		const entries = [];
+		const visit = (node, parentPath, active) => {
+			const target = resolveShortcutTarget(node);
+			if (!target || active.has(target) || !(node.isVisible(session) & 1) || !(target.isVisible(session) & 1)) return;
+			const path = `${parentPath}/${node.pathSegment(session)}`;
+			if (target.type === "Page") {
+				const lastmod = new Date(target.modified);
+				entries.push(`<url><loc>${escapeXml(origin + encodeURI(path))}</loc>${Number.isNaN(lastmod.getTime()) ? "" : `<lastmod>${lastmod.toISOString().slice(0, 10)}</lastmod>`}<priority>0.5</priority></url>\n`);
+			} else if (target.type === "Area") {
+				const nested = new Set(active).add(target);
+				for (const child of target.children) visit(child, path, nested);
 			}
-		}
+		};
+		for (const child of this.children) visit(child, "", new Set());
+		return Promise.resolve(secureResponse(
+			`<?xml version="1.0" encoding="utf-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries.join("")}</urlset>`,
+			{ headers: { "Content-Type": "application/xml; charset=utf-8" } }
+		));
 	}
 
+}
+
+// Pages and areas never nest under contents, except Menus, which may hold pages and areas.
+function canHoldShortcuts(element) {
+	return element.type === "Area" || element.type === "Page" || element.type === "Menus";
+}
+
+function resolveNode(node) {
+	if (!node) return null;
+	const target = resolveShortcutTarget(node);
+	return target ? buildResolution(buildCanonicalTrail(node, target), node, target) : null;
 }
 
 function resolveShortcutTarget(element) {
@@ -335,7 +335,7 @@ function relativePathUnder(session, ancestor, element) {
 	if (element === ancestor) return [];
 	const segments = [];
 	for (let cursor = element; cursor && cursor.parent; cursor = cursor.parent) {
-		segments.unshift(cursor.localize(session, "slug"));
+		segments.unshift(cursor.pathSegment(session));
 		if (cursor.parent === ancestor) return segments;
 	}
 	return null;
@@ -356,7 +356,7 @@ function buildResolution(trail, node, target) {
 		},
 		pathname(session) {
 			if (!trail.length) return typeof node?.pathname === "function" ? node.pathname(session) : "";
-			return "/" + trail.map((entry) => entry.node.localize(session, "slug")).join("/");
+			return "/" + trail.map((entry) => entry.node.pathSegment(session)).join("/");
 		},
 		resolveMainpage(session) {
 			if (target.type !== "Area") return null;

@@ -8,17 +8,16 @@
  * @author Giancarlo
  * @version 1.0.0
  * @module stwArea
- * @requires ../stwComponents/stwSession.js
  * @requires ../stwComponents/stwFactory.js
  * @requires ./stwElement.js
- * @requires ./stwPortal.js
+ * @requires ./stwIndex.js
  * @requires ../stwComponents/stwResponse.js
  * @note Copilot-assisted
  * @license AGPL-3.0-or-later
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
-import { STWElement } from "./stwElement.js";
-import { STWPortal } from "./stwPortal.js";
+import { STWElement, validateMainpage } from "./stwElement.js";
+import { STWIndex } from "./stwIndex.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
 
 class STWArea extends STWElement {
@@ -27,9 +26,11 @@ class STWArea extends STWElement {
 	version;
 	inheritContents;
 	ref;
+	langs;
 
 	constructor(area) {
 		super(area);
+		this.langs = Array.isArray(area.langs) && area.langs.length ? area.langs : undefined;
 		this.mainpage = area.mainpage;
 		this.version = area.version || `v1.0.0 ${(new Date()).toISOString()}`;
 		this.inheritContents = area.inheritContents !== false && area.inheritContents !== "false";
@@ -44,19 +45,22 @@ class STWArea extends STWElement {
 			mainpage: this.mainpage,
 			version: this.version,
 			inheritContents: this.inheritContents,
+			...(this.langs ? { langs: this.langs } : {}),
 			ref: this.ref
 		};
 	}
 
 	update(session, data) {
+		let nextRef;
 		if (typeof data.ref === "string") {
-			const nextRef = data.ref.trim();
+			nextRef = data.ref.trim();
 			if (nextRef && this.children.length)
 				throw new TypeError("An area with children cannot become a shortcut");
-			this.ref = nextRef;
 		}
+		const mainpage = validateMainpage(data.mainpage, true);
 		super.update(session, data);
-		this.mainpage = data.mainpage || this.mainpage;
+		if (nextRef !== undefined) this.ref = nextRef;
+		if (mainpage !== undefined) this.mainpage = mainpage;
 		this.version = data.version || this.version;
 		if (data.inheritContents !== undefined)
 			this.inheritContents = data.inheritContents !== false && data.inheritContents !== "false";
@@ -65,23 +69,17 @@ class STWArea extends STWElement {
 	serve(req, session, resolved) {
 		if (!(this.isVisible(session) & 1) || (resolved?.isVisible && !resolved.isVisible(session)))
 			return secureResponse(null, { status: 302, headers: { Location: "/" } });
+		let mainpage = this.mainpage;
 		if (this.ref) {
-			const target = STWPortal.index.get(this.ref);
+			const target = STWIndex.get(this.ref);
 			if (!(target instanceof STWArea) || target.ref || !(target.isVisible(session) & 1))
 				return secureResponse(null, { status: 302, headers: { Location: "/" } });
-			const page = STWPortal.index.get(this.mainpage || target.mainpage);
-			const pageResolved = resolved?.resolveMainpage?.(session) || resolved;
-			return page?.serve(req, session, pageResolved) || new Promise((resolve) => {
-				const response = secureResponse(`Area '${this.localize(session, "name")}' main page not found`, { status: 404, statusText: "Not Found" });
-				resolve(response);
-			});
+			mainpage ||= target.mainpage;
 		}
-		const page = STWPortal.index.get(this.mainpage);
-		const pageResolved = resolved?.resolveMainpage?.(session) || resolved;
-		return page?.serve(req, session, pageResolved) || new Promise((resolve) => {
-			const response = secureResponse(`Area '${this.localize(session, "name")}' main page not found`, { status: 404, statusText: "Not Found" });
-			resolve(response);
-		});
+		const page = STWIndex.get(mainpage);
+		if (!page)
+			return Promise.resolve(secureResponse(`Area '${this.localize(session, "name")}' main page not found`, { status: 404, statusText: "Not Found" }));
+		return page.serve(req, session, resolved?.resolveMainpage?.(session) || resolved);
 	}
 }
 

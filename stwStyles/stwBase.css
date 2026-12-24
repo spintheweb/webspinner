@@ -304,6 +304,8 @@ output[aria-live="off"] {
 	margin: 0;
 	padding: var(--padding);
 	overflow-wrap: anywhere;
+	min-height: 2rem;
+	background-color: var(--bg);
 }
 
 output.stwMultiline {

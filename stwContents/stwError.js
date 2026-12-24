@@ -31,12 +31,12 @@ class STWError extends STWContent {
 			const uuid = escapeHTML(content.uuid).replaceAll('"', "&quot;");
 			const sequence = escapeHTML(ref.sequence).replaceAll('"', "&quot;");
 			const message = ref.error instanceof Error ? ref.error.message : ref.error;
-			const layout = localizedValue(content.layout, session);
+			const layout = localizedValue(content.layout, session, content.getLocalizationDefaultLanguage(session));
 			const properties = JSON.stringify({
 				subtype: content.type ?? null,
 				name: content.localize(session, "name"),
 				slug: content.localize(session, "slug"),
-				metadata: localizedValue(content.metadata, session) ?? "",
+				metadata: localizedValue(content.metadata, session, content.getLocalizationDefaultLanguage(session)) ?? "",
 				cssClass: content.cssClass,
 				section: content.section,
 				sequence: content.sequence,

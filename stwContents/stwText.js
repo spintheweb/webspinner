@@ -174,7 +174,7 @@ class STWText extends STWContent {
 	icon = "align-left";
 
 	resolveTextMeta(session, resolved) {
-		const layoutValue = localizedValue(this.layout, session);
+		const layoutValue = localizedValue(this.layout, session, this.getLocalizationDefaultLanguage(session));
 		const layoutText = typeof layoutValue === "string" ? layoutValue : layoutValue?.toString?.() ?? "";
 		const { rawSettings, body } = extractLeadingSettings(layoutText);
 

@@ -21,10 +21,10 @@ import { isAiAgentSession } from "./stwSecurity.js";
 import { numberFormatSpec } from "./stwWBLL.js";
 
 const AGENT_CONTRACT_VERSION = "stw.agent.v1";
-const NON_WBLL_CONTENT_TYPES = new Set(["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut", "API"]);
+const NON_WBLL_CONTENT_TYPES = new Set(["Text", "Resource", "Shortcut", "API"]);
 const SAFE_SETTINGS_KEYS = new Set([
 	"caption", "header", "footer", "mode", "key", "rows", "collapsible",
-	"disabled", "enabled", "nodata", "rownumber", "field", "closable"
+	"disabled", "enabled", "nodata", "rownumber", "field", "closable", "expandable"
 ]);
 const HTML_INPUT_TYPES = new Set([
 	"text", "email", "url", "tel", "number", "date", "datetime-local",
@@ -317,8 +317,8 @@ function analyzeWBLLScaffolding(wbll = "", extraParams = "") {
 	};
 }
 
-function localizedText(map, session) {
-	const value = localizedValue(map, session);
+function localizedText(map, session, element) {
+	const value = localizedValue(map, session, element?.getLocalizationDefaultLanguage?.(session));
 	if (typeof value === "string") return value;
 	if (value && typeof value.wbll === "string") return value.wbll;
 	return "";
@@ -415,24 +415,24 @@ function mergeGovernance(items, own = null) {
 
 function rollupSubtreeGovernance(node, session) {
 	const own = isElementVisibleToAgent(node, session)
-		? parseGovernance(localizedText(node.metadata, session))
+		? parseGovernance(localizedText(node.metadata, session, node))
 		: null;
 	const childGovs = (node.children || []).map((child) => rollupSubtreeGovernance(child, session));
 	return mergeGovernance(childGovs, own);
 }
 
-function serializeAgentOptions(options, session) {
+function serializeAgentOptions(options, session, element) {
 	if (!Array.isArray(options) || !options.length) return [];
 	const result = [];
 	for (const option of options) {
 		if (!optionIsVisible(option, session, true)) continue;
 		const entry = {
-			name: localizedValue(option.name, session) || "",
+			name: localizedValue(option.name, session, element?.getLocalizationDefaultLanguage?.(session)) || "",
 			ref: option.ref || "",
 			...(option.parameters ? { parameters: option.parameters } : {})
 		};
 		if (Array.isArray(option.options) && option.options.length) {
-			const nested = serializeAgentOptions(option.options, session);
+			const nested = serializeAgentOptions(option.options, session, element);
 			if (nested.length) entry.options = nested;
 		}
 		result.push(entry);
@@ -446,18 +446,18 @@ function isElementVisibleToAgent(element, session) {
 
 function serializeAgentContent(content, session) {
 	const isWbll = !NON_WBLL_CONTENT_TYPES.has(content.type);
-	const wbll = isWbll ? localizedText(content.layout, session) : "";
+	const wbll = isWbll ? localizedText(content.layout, session, content) : "";
 	const analysis = analyzeWBLLScaffolding(wbll, content.params || "");
-	const options = serializeAgentOptions(content.options, session);
+	const options = serializeAgentOptions(content.options, session, content);
 	if (options.length) analysis.scaffolding.options = options;
-	const metadata = localizedText(content.metadata, session);
+	const metadata = localizedText(content.metadata, session, content);
 
 	return {
 		uuid: content.uuid,
 		type: "Content",
 		subtype: content.type,
-		name: localizedText(content.name, session),
-		slug: localizedText(content.slug, session),
+		name: localizedText(content.name, session, content),
+		slug: localizedText(content.slug, session, content),
 		path: content.pathname(session),
 		...(content.section ? { section: content.section } : {}),
 		...(content.sequence ? { sequence: content.sequence } : {}),
@@ -475,10 +475,10 @@ function summarizeChild(child, session) {
 		uuid: child.uuid,
 		type: child instanceof STWContent ? "Content" : child.type,
 		...(child instanceof STWContent ? { subtype: child.type } : {}),
-		name: localizedText(child.name, session),
-		slug: localizedText(child.slug, session),
+		name: localizedText(child.name, session, child),
+		slug: localizedText(child.slug, session, child),
 		path: child.pathname(session),
-		metadata: localizedText(child.metadata, session),
+		metadata: localizedText(child.metadata, session, child),
 		governance: rollupSubtreeGovernance(child, session)
 	};
 }
@@ -510,10 +510,10 @@ function buildAiAgentContract(portal, element, session) {
 	const locale = session.placeholders?.get("@@stwlanguage") || portal.langs?.[0] || "en";
 	const portalInfo = {
 		uuid: portal.uuid,
-		name: localizedText(portal.name, session),
+		name: localizedText(portal.name, session, portal),
 		locale,
 		langs: Array.isArray(portal.langs) ? [...portal.langs] : [locale],
-		metadata: isElementVisibleToAgent(portal, session) ? localizedText(portal.metadata, session) : "",
+		metadata: isElementVisibleToAgent(portal, session) ? localizedText(portal.metadata, session, portal) : "",
 		governance: rollupSubtreeGovernance(portal, session)
 	};
 
@@ -570,7 +570,7 @@ function buildAiAgentContract(portal, element, session) {
 	const navChildren = (element.children || [])
 		.filter((child) => !(child instanceof STWContent) && isElementVisibleToAgent(child, session))
 		.map((child) => summarizeChild(child, session));
-	const ownGov = parseGovernance(localizedText(element.metadata, session));
+	const ownGov = parseGovernance(localizedText(element.metadata, session, element));
 	const elementGovernance = mergeGovernance([
 		...contents.map((c) => c.governance),
 		...navChildren.map((c) => c.governance)
@@ -582,10 +582,10 @@ function buildAiAgentContract(portal, element, session) {
 		element: {
 			uuid: element.uuid,
 			type: element.type,
-			name: localizedText(element.name, session),
-			slug: localizedText(element.slug, session),
+			name: localizedText(element.name, session, element),
+			slug: localizedText(element.slug, session, element),
 			path: element.pathname(session),
-			metadata: localizedText(element.metadata, session),
+			metadata: localizedText(element.metadata, session, element),
 			governance: elementGovernance,
 			children: navChildren
 		},

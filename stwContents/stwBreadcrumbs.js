@@ -23,7 +23,7 @@ class STWBreadcrumbs extends STWContent {
 		if (resolved?.trail) {
 			let href = "";
 			for (const entry of resolved.trail) {
-				const slug = entry.node.localize(session, "slug");
+				const slug = entry.node.pathSegment(session);
 				href += `/${slug}`;
 				const visible = (entry.node.isVisible(session) & 1) && (entry.target.isVisible(session) & 1);
 				if (visible && slug)

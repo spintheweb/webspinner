@@ -12,6 +12,7 @@
  */
 import { getCookies, serveFile, setCookie } from "./stwNode.js";
 import { STWPortal } from "../stwElements/stwPortal.js";
+import { decodeSlugSegment } from "../stwElements/stwElement.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { STWContent } from "../stwElements/stwContent.js";
 import { resolveAPIContent } from "../stwContents/stwAPI.js";
@@ -25,7 +26,7 @@ import { STWSecurity, isAiAgentSession } from "./stwSecurity.js";
 import { handleOidcRequest } from "./stwOidc.js";
 import { serveAiAgentContract } from "./stwAgentContract.js";
 import { PlaceholderMap } from "./stwWBPL.js";
-import { negotiateLanguage, parseAcceptLanguage } from "./stwLocalization.js";
+import { canonicalLocale, negotiateLanguage, parseAcceptLanguage } from "./stwLocalization.js";
 import { processUploads, UploadError } from "./stwUploads.js";
 
 function elementBelongsToPortal(element, portal) {
@@ -47,8 +48,10 @@ function resolveAgentElement(portal, session, pathname) {
 	}
 	const slugs = clean.split("/");
 	const walk = (children, index = 1) => {
+		const segment = decodeSlugSegment(slugs[index] || "");
+		if (!segment) return null;
 		for (const child of children || []) {
-			if (child.localize(session, "slug") === slugs[index]) {
+			if (child.pathSegment(session) === segment) {
 				if (index + 1 === slugs.length) return child;
 				const nested = walk(child.children, index + 1);
 				if (nested) return nested;
@@ -120,8 +123,7 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 
 	const languageMatch = pathname.match(/^\/stw\/language\/([A-Za-z0-9_-]+)$/);
 	if (languageMatch) {
-		const language = languageMatch[1];
-		const supported = STWPortal.instance.langs.includes(language);
+		const language = canonicalLocale(languageMatch[1]);
 		const defaultLanguage = activeSession.placeholders.get("@@stwdefaultlanguage") || "en";
 		const referer = request.headers.get("referer");
 		let destination = "/";
@@ -133,7 +135,7 @@ async function handleHttp(request, session, sessionId, rotateSession) {
 				if (url.pathname !== "/") page = STWPortal.instance.resolve(activeSession, url.pathname);
 			}
 		}
-		activeSession.setLanguage?.(supported ? language : defaultLanguage, true);
+		activeSession.setLanguage?.(language || defaultLanguage, true);
 		if (page && ["Page", "Area"].includes(page.element?.type)) {
 			url.pathname = page.pathname(activeSession);
 			destination = url.href;

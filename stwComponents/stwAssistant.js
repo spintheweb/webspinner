@@ -635,13 +635,27 @@ function webbaseElement(session, uuid) {
 	return element;
 }
 
+function validateProposalAccess(session, creates, moves) {
+	for (const create of creates) {
+		if (!(typeof create.parentRefId === "string" && create.parentRefId.trim())) {
+			webbaseElement(session, create.parentUuid.trim());
+		}
+	}
+	for (const move of moves) {
+		webbaseElement(session, move.uuid.trim());
+		if (!(typeof move.parentRefId === "string" && move.parentRefId.trim())) {
+			webbaseElement(session, move.parentUuid.trim());
+		}
+	}
+}
+
 function elementDisplayName(element, session) {
-	const name = localizedValue(element?.name, session);
+	const name = localizedValue(element?.name, session, element?.getLocalizationDefaultLanguage?.(session));
 	return (typeof name === "string" && name.trim()) || element?.uuid || "";
 }
 
-function elementLocalizedString(map, session) {
-	const value = localizedValue(map, session);
+function elementLocalizedString(element, map, session) {
+	const value = localizedValue(map, session, element?.getLocalizationDefaultLanguage?.(session));
 	if (typeof value === "string") return value;
 	if (value && typeof value.wbll === "string") return value.wbll;
 	return "";
@@ -649,7 +663,7 @@ function elementLocalizedString(map, session) {
 
 function serializeWebbaseElement(element, session, path, parentUuid) {
 	const name = elementDisplayName(element, session);
-	const slug = elementLocalizedString(element.slug, session);
+	const slug = elementLocalizedString(element, element.slug, session);
 	const item = {
 		uuid: element.uuid,
 		type: element instanceof STWContent ? "Content" : element.type,
@@ -659,7 +673,7 @@ function serializeWebbaseElement(element, session, path, parentUuid) {
 	if (element instanceof STWContent && element.type) item.subtype = element.type;
 	if (slug) item.slug = slug;
 	if (parentUuid) item.parentUuid = parentUuid;
-	const metadata = elementLocalizedString(element.metadata, session);
+	const metadata = elementLocalizedString(element, element.metadata, session);
 	if (metadata) item.metadata = metadata;
 	if (element instanceof STWContent) {
 		if (element.section) item.section = element.section;
@@ -668,12 +682,12 @@ function serializeWebbaseElement(element, session, path, parentUuid) {
 		if (element.connector) item.connector = element.connector;
 		if (element.params) item.params = element.params;
 		if (element.query) item.query = element.query;
-		const layout = elementLocalizedString(element.layout, session);
+		const layout = elementLocalizedString(element, element.layout, session);
 		if (layout) item.layout = layout;
 		if (Array.isArray(element.options) && element.options.length) {
 			item.options = element.options.map((opt) => ({
 				ref: opt.ref || "",
-				name: localizedValue(opt.name, session) || "",
+				name: localizedValue(opt.name, session, element.getLocalizationDefaultLanguage(session)) || "",
 				...(opt.parameters ? { parameters: opt.parameters } : {})
 			}));
 		}
@@ -690,7 +704,7 @@ function collectWebbaseContext(session) {
 	const elements = [];
 	const visit = (node, parentPath, parentUuid) => {
 		if (!isWebbaseElement(node)) return;
-		const slug = elementLocalizedString(node.slug, session);
+		const slug = elementLocalizedString(node, node.slug, session);
 		const path = !parentUuid
 			? "/"
 			: parentPath === "/"
@@ -1008,6 +1022,7 @@ async function runChat(session, fields, fetchImpl, collectSchemas, ensureRunning
 		if (hasMoves) {
 			movePlan = validateMoves(session.portal, locale, result.moves, createPlan);
 		}
+		validateProposalAccess(session, hasCreates ? result.creates : [], hasMoves ? result.moves : []);
 		try {
 			webbaseRevision = captureWebbaseRevision();
 		} catch (error) {
@@ -1069,7 +1084,7 @@ async function apply(session, fetchImpl) {
 	const creates = Array.isArray(proposal.creates) ? proposal.creates : [];
 	const rawMoves = Array.isArray(proposal.rawMoves) ? proposal.rawMoves : [];
 	for (const edit of edits) webbaseElement(session, edit.uuid);
-	for (const move of rawMoves) webbaseElement(session, move.uuid);
+	validateProposalAccess(session, creates, rawMoves);
 	const { created, moved, edited } = applyPersistentProposal(
 		session.portal,
 		proposal.locale,

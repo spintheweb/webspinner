@@ -9,12 +9,11 @@
  * @author Giancarlo
  * @version 1.0.0
  * @module stwElement
- * @requires ../stwComponents/stwSession.js
  * @requires ../stwComponents/stwFactory.js
- * @requires ./stwContent.js
  * @requires ./stwIndex.js
  * @requires ../stwComponents/stwResponse.js
  * @requires ../stwComponents/stwIds.js
+ * @requires ../stwComponents/stwLocalization.js
  * @note Copilot-assisted
  * @license AGPL-3.0-or-later
  */
@@ -40,8 +39,8 @@ class STWElement {
 	extra;
 
 	constructor(element) {
-		this.uuid = element.uuid ? element.uuid : newId(element.type === "Portal" ? "w" : element.type[0].toLowerCase());
 		this.type = element.type || this.constructor.name.replace("STW", "");
+		this.uuid = element.uuid ? element.uuid : newId(this.type === "Portal" ? "w" : this.type[0].toLowerCase());
 		this.name = new Map(Object.entries(element.name || { "en": `New ${this.type}` }));
 		if (this.type !== "Portal") {
 			const slugEntries = element.slug ? Object.entries(element.slug) : [];
@@ -54,6 +53,7 @@ class STWElement {
 				this.slug = new Map();
 				for (const [lang, rawSlug] of slugEntries) {
 					if (typeof rawSlug === "string" && rawSlug.length > 0) {
+						// Stored slugs stay as authored (round-trip safe); they are normalized when routing.
 						this.slug.set(lang, assertSlugAllowed(rawSlug));
 					} else {
 						this.slug.set(lang, this.defaultSlugForLocale(lang));
@@ -72,21 +72,42 @@ class STWElement {
 		this.extra = element.extra;
 		for (const child of element.children || []) {
 			const constructor = STWFactory[child.subtype || child.type];
-			if (constructor) {
-				const elementInstance = new constructor(child);
-				elementInstance.parent = this;
-				this.children.push(elementInstance);
-				STWIndex.set(elementInstance.uuid, elementInstance);
+			// Report unknown children instead of dropping them silently: saving would lose them.
+			if (!constructor) {
+				console.warn(`Skipping unknown element type '${child.subtype || child.type}' in ${this.type} '${this.uuid}'`);
+				continue;
 			}
+			const elementInstance = new constructor(child);
+			elementInstance.parent = this;
+			this.children.push(elementInstance);
+			STWIndex.set(elementInstance.uuid, elementInstance);
 		}
+	}
+	/** True for content elements; overridden by STWContent. */
+	get isContent() {
+		return false;
+	}
+	/** Text returned by localize() when a field has no value in any language. */
+	get missingLocalization() {
+		return "undefined";
 	}
 	getData(session, key) {
 		if (key === "slug" && this.type === "Portal") return "";
 		if (["name", "slug"].includes(key))
 			return this.localize(session, key);
 		if (key === "metadata")
-			return localizedValue(this.metadata, session) ?? "";
+			return this.localizeValue(this.metadata, session) ?? "";
 		return "";
+	}
+	getLocalizationDefaultLanguage(session) {
+		for (let element = this; element; element = element.parent) {
+			const language = element.langs?.[0];
+			if (typeof language === "string" && language) return language;
+		}
+		return session?.placeholders?.get("@@stwdefaultlanguage") || "en";
+	}
+	localizeValue(values, session) {
+		return localizedValue(values, session, this.getLocalizationDefaultLanguage(session));
 	}
 	getExtra() {
 		return this.extra;
@@ -139,8 +160,31 @@ class STWElement {
 	 */
 	pathname(session) {
 		if (this.parent)
-			return this.parent.pathname(session) + "/" + this.localize(session, "slug");
+			return this.parent.pathname(session) + "/" + this.pathSegment(session);
 		return "";
+	}
+	pathSegment(session) {
+		const siblings = this.parent?.children;
+		const slug = normalizeSlug(this.localize(session, "slug"));
+		if (!slug) throw new TypeError(`Element ${this.uuid} has an empty route slug`);
+		if (!siblings?.includes(this)) return slug;
+		const bases = siblings.map((sibling) => normalizeSlug(sibling.localize(session, "slug")));
+		const reserved = new Set(bases);
+		const used = new Set();
+		for (let index = 0; index < siblings.length; index++) {
+			const base = bases[index];
+			if (!base) throw new TypeError(`Element ${siblings[index].uuid} has an empty route slug`);
+			let segment = base;
+			if (used.has(segment)) {
+				let suffix = 1;
+				do {
+					segment = `${base}_${suffix++}`;
+				} while (used.has(segment) || reserved.has(segment));
+			}
+			if (siblings[index] === this) return segment;
+			used.add(segment);
+		}
+		return slug;
 	}
 	defaultSlugForLocale(lang) {
 		const fallbackName = this.name.get(lang) || this.name.values().next().value || `New ${this.type}`;
@@ -154,11 +198,11 @@ class STWElement {
 			return value;
 		}
 		if (name === "slug") {
-			const resolved = localizedValue(this.slug, session);
+			const resolved = this.localizeValue(this.slug, session);
 			if (resolved) return resolved;
-			return normalizeSlug(localizedValue(this.name, session) || `New ${this.type}`);
+			return normalizeSlug(this.localizeValue(this.name, session) || `New ${this.type}`);
 		}
-		return localizedValue(this[name], session) ?? "undefined";
+		return this.localizeValue(this[name], session) ?? this.missingLocalization;
 	}
 	toLocalizedJSON(session) {
 		return {
@@ -168,7 +212,7 @@ class STWElement {
 			icon: this.icon,
 			name: this.localize(session, "name"),
 			...(this.type === "Portal" ? {} : { slug: this.localize(session, "slug") }),
-			metadata: localizedValue(this.metadata, session) ?? "",
+			metadata: this.localizeValue(this.metadata, session) ?? "",
 			visibility: Object.fromEntries(this.visibility),
 			modified: this.modified,
 			children: this.children.map((child) => child.uuid)
@@ -208,20 +252,38 @@ class STWElement {
 		return ac || 0;
 	}
 
+	/**
+	 * Applies a name/slug/metadata/visibility update atomically: when any part is
+	 * invalid, every field is restored and the error is rethrown.
+	 * Visibility has replace semantics: roles omitted from the payload (or null) are removed.
+	 */
 	update(session, data) {
-		this.updateLocalizedField(session, "name", data.name);
-		this.updateLocalizedField(session, "slug", data.slug);
-		this.updateLocalizedField(session, "metadata", data.metadata);
-		this.markModified();
-		if (data.visibility) {
-			this.visibility.clear();
-			for (const [role, visible] of Object.entries(data?.visibility)) {
-				if (typeof visible === "undefined" || visible === null) {
-					this.visibility.delete(role);
-				} else {
-					this.visibility.set(role, Boolean(visible));
+		const snapshot = {
+			name: new Map(this.name),
+			slug: this.slug && new Map(this.slug),
+			metadata: new Map(this.metadata),
+			visibility: new Map(this.visibility),
+			modified: this.modified
+		};
+		try {
+			this.updateLocalizedField(session, "name", data.name);
+			this.updateLocalizedField(session, "slug", data.slug);
+			this.updateLocalizedField(session, "metadata", data.metadata);
+			if (data.visibility) {
+				const visibility = new Map();
+				for (const [role, visible] of Object.entries(data.visibility)) {
+					if (visible !== undefined && visible !== null) visibility.set(role, Boolean(visible));
 				}
+				this.visibility = visibility;
 			}
+			this.markModified();
+		} catch (error) {
+			this.name = snapshot.name;
+			if (snapshot.slug) this.slug = snapshot.slug;
+			this.metadata = snapshot.metadata;
+			this.visibility = snapshot.visibility;
+			this.modified = snapshot.modified;
+			throw error;
 		}
 	}
 
@@ -278,8 +340,46 @@ function assertSlugAllowed(slug) {
 	return slug;
 }
 
+const slugCache = new Map();
+
 function normalizeSlug(slug) {
-	return assertSlugAllowed(slug.replace(/[^a-z0-9_.-]/gi, "").toLowerCase());
+	const cached = slugCache.get(slug);
+	if (cached !== undefined) return cached;
+	const normalized = slug.normalize("NFC").toLowerCase().normalize("NFC")
+		.replace(/[^\p{L}\p{N}\p{M}_.-]/gu, "");
+	if (normalized === "." || normalized === "..")
+		throw new TypeError("A slug cannot be a dot path segment");
+	const allowed = assertSlugAllowed(normalized);
+	// pathSegment() normalizes every sibling slug per call; memoize the pure result.
+	if (slugCache.size >= 4096) slugCache.clear();
+	slugCache.set(slug, allowed);
+	return allowed;
+}
+
+function decodeSlugSegment(segment) {
+	try {
+		const decoded = decodeURIComponent(segment).normalize("NFC");
+		return decoded.includes("/") || decoded === "." || decoded === ".." ? undefined : decoded;
+	} catch (error) {
+		if (!(error instanceof URIError)) throw error;
+		return undefined;
+	}
+}
+
+/**
+ * Validates a main page reference from an update payload.
+ *
+ * @param value The submitted uuid, or undefined/null when the payload does not touch it
+ * @param allowEmpty Whether an empty string clears the reference (areas) or is ignored (portal)
+ * @returns The uuid to store, "" to clear, or undefined to leave the value unchanged
+ */
+function validateMainpage(value, allowEmpty) {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "string") throw new TypeError("mainpage must be a page uuid");
+	const id = value.trim();
+	if (!id) return allowEmpty ? "" : undefined;
+	if (STWIndex.get(id)?.type !== "Page") throw new TypeError(`mainpage '${id}' is not an existing page`);
+	return id;
 }
 
 const GOVERNANCE_INDEX_KEYS = ["privacy", "security", "availability"];
@@ -342,14 +442,14 @@ function normalizeMetadata(text) {
 	return formatMetadata(parseMetadata(text));
 }
 
-function serializeSTWElement(element) {
+function serializeSTWElement(element, isContent = element.isContent ?? "contentType" in element) {
 	const result = {};
 	for (const [key, value] of Object.entries(element)) {
 		if (key === "parent") continue;
 		if (key === "slug" && (element.type === "Portal" || value === undefined)) continue;
 		if (key === "children") {
-			result.children = element.children.map(serializeSTWElement);
-		} else if (key === "type" && "contentType" in element) {
+			result.children = element.children.map((child) => serializeSTWElement(child));
+		} else if (key === "type" && isContent) {
 			result.type = "Content";
 			result.subtype = value;
 		} else {
@@ -360,7 +460,7 @@ function serializeSTWElement(element) {
 }
 
 function snapshotSTWElement(element) {
-	const result = serializeSTWElement({ ...element, children: [] });
+	const result = serializeSTWElement({ ...element, children: [] }, element.isContent);
 	delete result.children;
 	delete result.blocked;
 	delete result.modified;
@@ -382,10 +482,12 @@ function serializeElementValue(value) {
 
 export {
 	assertSlugAllowed,
+	decodeSlugSegment,
 	GOVERNANCE_INDEX_KEYS,
 	normalizeSlug,
 	normalizeMetadata,
 	STWElement,
+	validateMainpage,
 	serializeSTWElement,
 	snapshotSTWElement,
 	validateGovernanceMetadata

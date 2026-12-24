@@ -20,8 +20,8 @@
  *     content option; content-option moves retain the source in the webbase.
  *   - PATCH /wbol/:uuid updates an element and can move it among structural
  *     parents with `parentId` and optional `position`. Localized string values
- *     update `?locale=` (default: the Developer's session language); localized
- *     maps merge by locale.
+ *     update `?locale=` (default: the element root's authoring language);
+ *     localized maps accept any valid BCP 47 locale.
  *     DELETE /wbol/:uuid removes the element and its descendants.
  *   - GET /wbol/:uuid/visibility reads explicit RBV settings; only
  *     `leaddeveloper` may change them, and may not assign `root` or
@@ -93,7 +93,7 @@ import { invalidateLanguageReview, localizedReviewSnapshot } from "./stwLanguage
 
 const MAX_BODY_SIZE = 2 * 1024 * 1024;
 const MAX_SEARCH_QUERY_LENGTH = 1000;
-const RAW_LAYOUT_TYPES = new Set(["Text", "ClientScript", "Clientside", "Script", "Style", "Shortcut"]);
+const RAW_LAYOUT_TYPES = new Set(["Text", "Resource", "Shortcut"]);
 const VALID_SECTIONS = new Set(["header", "leftPanel", "main", "rightPanel", "footer", "modal", "modeless", "message"]);
 const elementBlocks = new Map();
 const editorReservations = new Map();
@@ -168,7 +168,8 @@ async function handleWbolApi(request, session) {
 				}
 				const slugConflicts = findImportedSlugConflicts(element, element, [entry.element]);
 				let connector = "";
-				const metaText = resolveLocalizedValue(entry.element.metadata, session);
+				const metaText = resolveLocalizedValue(entry.element.metadata, session,
+					entry.element.getLocalizationDefaultLanguage(session));
 				if (metaText) {
 					try {
 						const parsedMeta = JSON.parse(metaText);
@@ -604,8 +605,8 @@ async function handleWbolApi(request, session) {
 				.some((field) => typeof patch[field] === "string");
 			const locale = seoOnly && !hasLocalizedStrings
 				? null
-				: resolveEditingLocale(url, session);
-			const localizedUpdates = prepareLocalizedUpdates(patch, locale, getSupportedLocales(session), element);
+				: resolveEditingLocale(url, session, element.getLocalizationDefaultLanguage(session));
+			const localizedUpdates = prepareLocalizedUpdates(patch, locale, element);
 			const parentId = patch.parentId;
 			const position = patch.position;
 			if ((parentId !== void 0 || position !== void 0) &&
@@ -632,7 +633,8 @@ async function handleWbolApi(request, session) {
 				const effectiveType = typeof updates.type === "string" ? updates.type : element.type;
 				if (!RAW_LAYOUT_TYPES.has(effectiveType)) {
 					const portal = session.portal instanceof STWPortal ? session.portal : STWPortal.instance;
-					const normalized = normalizeLayoutSlugPaths(updates.layout, portal, localizedSession);
+					const normalized = normalizeLayoutSlugPaths(updates.layout, portal, localizedSession,
+						element.getLocalizationDefaultLanguage(localizedSession));
 					updates.layout = normalized.layout;
 					layoutWarnings = normalized.warnings;
 				}
@@ -780,7 +782,8 @@ function elementMatchesSearch(element, matcher, locale, localizedSession, develo
 		return true;
 	if (!developerVisible) return false;
 	if (element instanceof STWContent) {
-		const layout = resolveLocalizedValue(element.layout, localizedSession);
+		const layout = resolveLocalizedValue(element.layout, localizedSession,
+			element.getLocalizationDefaultLanguage(localizedSession));
 		const layoutText = typeof layout === "string" ? layout : layout?.wbll || "";
 		if (testText(layoutText)) return true;
 	}
@@ -842,7 +845,7 @@ async function importWebbaselet(session, parent, xml, mode = "import") {
 	if (blockedByOther(parent, session)) throw new AdminApiError(409, "Destination is blocked by another session");
 	let definition;
 	try {
-		definition = WBOL(xml, session.portal.langs[0]);
+		definition = WBOL(xml);
 	} catch (error) {
 		throw new TypeError(`Invalid WBOL: ${error.message}`);
 	}
@@ -957,9 +960,11 @@ function findImportedSlugConflicts(portal, parent, created) {
 				["@@stwdefaultlanguage", portal.langs?.[0] || "en"]
 			]) };
 			for (const element of additions) {
-				const slug = resolveLocalizedValue(element.slug, localizedSession);
+				const slug = resolveLocalizedValue(element.slug, localizedSession,
+					element.getLocalizationDefaultLanguage(localizedSession));
 				if (slug && siblings.some(other => other !== element &&
-					resolveLocalizedValue(other.slug, localizedSession) === slug))
+					resolveLocalizedValue(other.slug, localizedSession,
+						other.getLocalizationDefaultLanguage(localizedSession)) === slug))
 					conflicts.set(`${language}\0${slug}`, { language, slug });
 			}
 		}
@@ -1092,7 +1097,7 @@ function serializeLocalizedElement(element, session) {
 	if (element instanceof STWContent) {
 		result.type = element.type;
 		result.subtype = element.subtype || element.type;
-		const layout = resolveLocalizedValue(element.layout, session);
+		const layout = resolveLocalizedValue(element.layout, session, element.getLocalizationDefaultLanguage(session));
 		result.layout = typeof layout === "string" ? layout : layout?.wbll || "";
 	}
 	result.hasConnectorRequirements = Object.keys(readConnectorRequirements(element, session)).length > 0;
@@ -1101,34 +1106,27 @@ function serializeLocalizedElement(element, session) {
 
 function localizedValue(element, field, session) {
 	if (field === "slug" && element.type === "Portal") return "";
-	const resolved = resolveLocalizedValue(element[field], session);
+	const defaultLanguage = element.getLocalizationDefaultLanguage(session);
+	const resolved = resolveLocalizedValue(element[field], session, defaultLanguage);
 	if (field === "slug") {
-		return resolved || normalizeSlug(resolveLocalizedValue(element.name, session) || `New ${element.type}`);
+		return resolved || normalizeSlug(resolveLocalizedValue(element.name, session, defaultLanguage) || `New ${element.type}`);
 	}
 	return resolved ?? "";
 }
 
-function resolveEditingLocale(url, session) {
-	const locales = getSupportedLocales(session);
-	let locale = url.searchParams.has("locale") ? url.searchParams.get("locale") : session.placeholders.get("@@stwlanguage");
-	if (!url.searchParams.has("locale") && !locales.includes(locale)) {
-		const language = canonicalLocale(locale);
-		locale = locales.find(value => canonicalLocale(value) === language) ||
-			locales.find(value => canonicalLocale(value) === (language && new Intl.Locale(language).language)) ||
-			locales[0];
-	}
-	if (!locale || !locales.includes(locale)) {
-		throw new TypeError(`Unsupported editing locale: ${locale || ""}`);
-	}
-	return locale;
-}
-
-function getSupportedLocales(session) {
+function resolveEditingLocale(url, session, defaultLanguage) {
+	const requested = url.searchParams.has("locale")
+		? url.searchParams.get("locale")
+		: defaultLanguage || session.placeholders.get("@@stwlanguage");
+	const locale = canonicalLocale(requested);
+	if (locale) return locale;
+	if (url.searchParams.has("locale"))
+		throw new TypeError(`Unsupported editing locale: ${requested || ""}`);
 	const portal = session.portal instanceof STWPortal ? session.portal : STWPortal.instance;
-	return portal.langs;
+	return canonicalLocale(portal.langs?.[0]) || "en";
 }
 
-function prepareLocalizedUpdates(patch, defaultLocale, supportedLocales, element) {
+function prepareLocalizedUpdates(patch, defaultLocale, element) {
 	const updates = [];
 	const patchedNames = new Map();
 	const defaultSlugFor = (locale) => {
@@ -1157,15 +1155,16 @@ function prepareLocalizedUpdates(patch, defaultLocale, supportedLocales, element
 			if (typeof localizedValue !== "string") {
 				throw new TypeError(`${field} values must be strings`);
 			}
-			if (!supportedLocales.includes(locale)) {
+			const normalizedLocale = canonicalLocale(locale);
+			if (!normalizedLocale) {
 				throw new TypeError(`Unsupported editing locale: ${locale}`);
 			}
 			let normalized = normalizeLocalizedValue(field, localizedValue);
-			if (field === "name") patchedNames.set(locale, normalized);
-			else if (field === "slug" && !normalized) normalized = defaultSlugFor(locale);
+			if (field === "name") patchedNames.set(normalizedLocale, normalized);
+			else if (field === "slug" && !normalized) normalized = defaultSlugFor(normalizedLocale);
 			updates.push({
 				field,
-				locale,
+				locale: normalizedLocale,
 				value: normalized
 			});
 		}
@@ -1355,7 +1354,8 @@ async function handleOptionsRoute(request, element, session) {
 	if (method !== "PUT" && method !== "PATCH") return methodNotAllowed("GET, PUT, PATCH");
 	try {
 		if (method === "PATCH") {
-			const locale = resolveEditingLocale(new URL(request.url), session);
+			const locale = resolveEditingLocale(new URL(request.url), session,
+				element.getLocalizationDefaultLanguage(session));
 			const patch = await readJson(request);
 			if (!isRecord(patch) || !Array.isArray(patch.path) || !patch.path.length ||
 				!patch.path.every((index) => Number.isInteger(index) && index >= 0) ||

@@ -392,7 +392,7 @@ function Fetch-AssistantFiles {
     New-Item -ItemType Directory -Path $Tmp -Force | Out-Null
     try {
         $ZipPath = Join-Path $Tmp "assistant.zip"
-        Invoke-WebRequest -Uri "https://github.com/spintheweb/assistant/archive/refs/heads/main.zip" -OutFile $ZipPath -UseBasicParsing
+        Invoke-WebRequest -Uri "https://github.com/spintheweb/assistant/archive/refs/heads/master.zip" -OutFile $ZipPath -UseBasicParsing
         Expand-Archive -Path $ZipPath -DestinationPath $Tmp -Force
         $Extracted = Get-ChildItem -Path $Tmp -Directory | Select-Object -First 1
         foreach ($File in @("server.js", "assistant.js", "log.js", "package.json", "LICENSE", "README.md")) {

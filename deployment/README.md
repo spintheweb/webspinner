@@ -51,9 +51,9 @@ Local builds (`build-docker.sh`, `npm run dockerize`, and Compose) use the curre
 files in the sibling `../assistant` checkout. Only the service modules, package
 metadata, license and README are copied, not its configuration or logs.
 Set `ASSISTANT_CONTEXT` to another checkout or a Git context URL to override it.
-CI uses `https://github.com/spintheweb/assistant.git#master`; a commit SHA can
-replace `master` when a pinned service version is required. Direct Docker builds
-must supply the named context:
+CI pins the assistant Git context to a commit in the Docker publish workflow.
+Update that commit after reviewing and testing assistant changes. Direct Docker
+builds must supply the named context:
 
 ```bash
 docker build --build-context assistant=../assistant -f deployment/Dockerfile .
@@ -203,6 +203,11 @@ sudo bash deployment/release/server.sh
 ```
 
 `build-server.sh` produces a self-extracting installer in the `release/` directory.
+On Ubuntu and other apt-based systems, the installer installs `libatomic1`
+before checking Node.js. If an older installer reports that `libatomic.so.1`
+is missing, install it with `sudo apt-get update && sudo apt-get install -y libatomic1`.
+Before retrying a failed installation, inspect the incomplete installation and
+any PostgreSQL resources as described below.
 The installer activates Node.js for systemd and login shells, can optionally
 provision a restricted `NODE_LAUNCHER` for the `node` connector, lets you select
 PostgreSQL or no database, and can optionally install `spintheweb/assistant`

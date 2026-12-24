@@ -163,6 +163,7 @@ function validateChanges(element, locale, changes) {
 	definition.children = [];
 	if (element instanceof STWContent) definition.class = element.cssClass;
 	const shadow = element instanceof STWContent ? new element.constructor(definition) : new STWElement(definition);
+	shadow.parent = element.parent;
 	shadow.update({ placeholders: new Map([["@@stwlanguage", locale]]) }, changes);
 	for (const field of ["name", "slug"]) {
 		if (field in changes) shadow[field].set(locale, changes[field]);
@@ -214,7 +215,14 @@ function prepareEditPlan(element, locale, rawChanges, expectedElementHash = null
 	let portal = element;
 	while (portal.parent) portal = portal.parent;
 	const reviewInvalidated = invalidateLanguageReview(shadow, portal, localizedReviewSnapshot(element));
-	return { uuid: element.uuid, element, changes, shadow, reviewInvalidated, defaultLanguage: portal.langs?.[0] || "en" };
+	return {
+		uuid: element.uuid,
+		element,
+		changes,
+		shadow,
+		reviewInvalidated,
+		defaultLanguage: element.getLocalizationDefaultLanguage()
+	};
 }
 
 function assertDomEditMatchesRunning(sourceParsed, { element, changes }, locale) {
@@ -284,12 +292,12 @@ function applyPersistentChanges(element, locale, changes, revision, { webbaseOnl
 	if (source.path !== revision.path || hash(source.source) !== revision.sourceHash) {
 		throw new AssistantConflictError("The element or WBOL source changed since the proposal; request a new proposal");
 	}
-	assertDomEditMatchesRunning(WBOL(source.source, plan.defaultLanguage), plan, locale);
+	assertDomEditMatchesRunning(WBOL(source.source), plan, locale);
 	applyEditToDomNode(source.document, source.node, plan.changes, locale, plan.defaultLanguage);
 	if (plan.reviewInvalidated)
 		source.node.setAttribute("verified", "false");
 	const xml = new XMLSerializer().serializeToString(source.document);
-	const updated = findDefinition(WBOL(xml, plan.defaultLanguage), element.uuid);
+	const updated = findDefinition(WBOL(xml), element.uuid);
 	if (!updated || Object.entries(plan.changes).some(([field, value]) => definitionValue(updated, field, locale) !== value)) {
 		throw new Error("WBOL source did not round-trip the proposed changes");
 	}
