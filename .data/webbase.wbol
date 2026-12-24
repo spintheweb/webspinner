@@ -36,9 +36,9 @@
 }</text></metadata></content><content uuid="c6XRraFKxfaL3MTwIKwuw1O" origin="w4xSP56cYx8n53DB5oxNXXH" section="header" sequence="2" verified="false" type="form"><name><text xml:lang="en" slug="hero">Hero</text></name><metadata><text xml:lang="en">{
 	"created": "2026-12-18T14:20:00.357Z",
 	"author": "john.h",
-	"modified": "2026-12-23T20:15:24.732Z"
-}</text></metadata><visibility><role id="developer" visibility="true"/></visibility><query/><layout><text xml:lang="en">\s('style="background-color:var(--bg)"')
-\A('style="justify-content:flex-end"')i('/media/Logo_256x256.png')\a('style="height:50px"')</text></layout></content><content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="3" verified="false">
+	"modified": "2026-12-24T18:54:04.364Z"
+}</text></metadata><visibility><role id="developer" visibility="true"/></visibility><query/><layout><text xml:lang="en">\s('style="background-color:Canvas"')
+\A('style="justify-content:flex-end"')i('/media/favicon.png')</text></layout></content><content uuid="c5KuavhqoDcETlexhsaUFFg" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="header" sequence="3" verified="false">
 			<name>
 				<text xml:lang="en" slug="menus"><![CDATA[Menus]]></text>
 			</name>
@@ -186,7 +186,7 @@ l('Shipped date')f
 l('Status')f
 l('Comments')f</text></layout><metadata><text xml:lang="en">{
 	"modified": "2026-12-15T06:33:30.132Z"
-}</text></metadata></content><content uuid="c0uyjZd9PkVnOtSsnXULW42" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="modal" sequence="0"><name><text xml:lang="it" slug="order-details">Order details</text><text xml:lang="en" slug="order-details">Order details</text></name><query connector="mysqlsample">SELECT
+}</text></metadata></content><content uuid="c0uyjZd9PkVnOtSsnXULW42" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" section="modal" sequence="0" verified="false"><name><text xml:lang="it" slug="order-details">Order details</text><text xml:lang="en" slug="order-details">Order details</text></name><query connector="mysqlsample">SELECT
     od.orderLineNumber,
     od.productCode,
     p.productName,
@@ -207,7 +207,7 @@ l('Product code')f
 l('Product')f
 l('Qty')f('#,##0')
 l('Unit price')f('#,##0.00')
-l('Line total')f('#,##0.00')</text><text xml:lang="en">\s('caption="Order details{ #@@ordernumber}" nodata="No line items found for this order."')
+l('Line total')f('#,##0.00')</text><text xml:lang="en">\s('caption="Order details{ #@@ordernumber}" nodata="No line items found for this order." expandable')
 l('#')f
 l('Product code')f
 l('Product')f
@@ -215,7 +215,7 @@ l('Qty')f('#,##0')
 l('Unit price')f('#,##0.00')
 l('Line total')f('#,##0.00')
 </text></layout><metadata><text xml:lang="en">{
-	"modified": "2026-12-15T07:49:09.589Z"
+	"modified": "2026-12-24T11:49:24.412Z"
 }</text></metadata></content><content uuid="c3TneKiYzIdM52400uPX7st" origin="w4xSP56cYx8n53DB5oxNXXH" type="form" section="main" sequence="1" verified="false">
 					<name><text xml:lang="en" slug="customer-edit">Customer (Edit)</text><text xml:lang="it" slug="customer">Customer</text></name>
 					<query connector="mysqlsample">SELECT 
@@ -395,32 +395,29 @@ b(';stwupdate;mysqlsample;select customerNumber, customerName from customers')p(
 					<name><text xml:lang="en" slug="types">Content types</text><text xml:lang="it" slug="types">Content types</text></name>
 					<layout><text xml:lang="en">\s('caption="These are the types of contents"')
 \A('style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(22rem,(100% - 2rem)/3)),1fr));align-items:start;"')
-o('/contents/form')
-o('/contents/table')
-o('/contents/menus')
-o('/contents/accordion')
-o('/contents/api')
-o('/contents/bpmn')
-o('/contents/breadcrumbs')
-o('/contents/calendar')
-o('/contents/chart')
-o('/contents/clientside')
-o('/contents/error')
-o('/contents/geomap')
-o('/contents/graph')
-o('/contents/imagemap')
-o('/contents/keypad')
-o('/contents/languages')
-o('/contents/list')
-o('/contents/pivot')
-o('/contents/script')
-o('/contents/shortcut')
-o('/contents/style')
-o('/contents/tabs')
-o('/contents/text')
-o('/contents/tree')</text></layout>
+o('c5WH962xt5GIwQqNqmm6XpI')
+o('c4dcLfEuzKbpZdRHTwRjXAC')
+o('c1iY10gYneCytT9jGciyKEb')
+o('c4Kucb5FlCd7Y4UCq6mhEOq')
+o('c7KjQst2ia4XlwIWZ3inRjD')
+o('c5xrbYWaugeHxtN5y93OgQ5')
+o('c2XBRNSyNdAp6JnFesFBREZ')
+o('c20GpxjvRuhJ8Sct2yNscTf')
+o('c0ioxHQD2pzFpmGqGrYIJP7')
+o('c3tE20lv7QLLJijimVkSItD')
+o('c59LSCjEVC1kcOk1CVuK8FZ')
+o('c76dm5x9J9TRCkvLqANcdxs')
+o('c4HxNtoGHA3VYR2HEPtRGOB')
+o('c45iU9sMVgcYE7wDDZQbUZB')
+o('c5YphoGEOMSCHs7ZoE5Df6g')
+o('c0kLys0Agk4Dr1QIyRDsNRN')
+o('c0DkWfnT0wkxBCS4JVtiW8J')
+o('c5xYcjbthdwrVLa2IWbKn9q')
+o('c3E2nv7TGwa8zNKYpqkmmKK')
+o('c34os6WmK3gPsBqXr5h7L8h')
+o('c7A16bg5XwJP0f0vGDGuEB1')</text></layout>
 					<metadata><text xml:lang="en">{
-	"modified": "2026-12-17T23:42:34.174Z"
+	"modified": "2026-12-24T11:40:53.010Z"
 }</text></metadata>
 				</content><content uuid="c5WH962xt5GIwQqNqmm6XpI" origin="w4xSP56cYx8n53DB5oxNXXH" type="form">
 					<name>
@@ -517,13 +514,6 @@ o('/contents/tree')</text></layout>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="Chart" mode="line"')x('0;Day')y('0;Visits')]]></text>
 					</layout>
-				</content><content uuid="c2LVhI2vQ8Qjvo6VdDbYvtx" origin="w4xSP56cYx8n53DB5oxNXXH" type="resource">
-					<name>
-						<text xml:lang="en" slug="clientside.js"><![CDATA[Resource (JS)]]></text>
-					</name>
-					<layout>
-						<text xml:lang="en"><![CDATA[console.info("Contents showcase: clientside content loaded.");]]></text>
-					</layout>
 				</content><content uuid="c3tE20lv7QLLJijimVkSItD" origin="w4xSP56cYx8n53DB5oxNXXH" type="error">
 					<name>
 						<text xml:lang="en" slug="error"><![CDATA[Error]]></text>
@@ -613,25 +603,27 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 					<layout><text xml:lang="en">\s('caption="Pivot" header="This renderer is not implemented yet."')</text><text xml:lang="it">\s('caption="Pivot" ')</text></layout>
 				<metadata><text xml:lang="en">{
 	"modified": "2026-12-11T02:25:28.013Z"
-}</text></metadata></content><content uuid="c5mdRWORInKVlOu9J1AMf5o" origin="w4xSP56cYx8n53DB5oxNXXH" type="resource">
+}</text></metadata></content><content uuid="c5mdRWORInKVlOu9J1AMf5o" origin="w4xSP56cYx8n53DB5oxNXXH" type="resource" sequence="0">
 					<name>
 						<text xml:lang="en" slug="script.js"><![CDATA[Script]]></text>
 					</name>
 					<layout>
 						<text xml:lang="en"><![CDATA[console.info("Contents showcase: script content loaded.");]]></text>
 					</layout>
-				</content><content uuid="c5xYcjbthdwrVLa2IWbKn9q" origin="w4xSP56cYx8n53DB5oxNXXH" type="shortcut" ref="c34os6WmK3gPsBqXr5h7L8h">
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-24T12:01:38.081Z"
+}</text></metadata></content><content uuid="c5xYcjbthdwrVLa2IWbKn9q" origin="w4xSP56cYx8n53DB5oxNXXH" type="shortcut" ref="c34os6WmK3gPsBqXr5h7L8h">
 					<name>
 						<text xml:lang="en" slug="shortcut"><![CDATA[Shortcut]]></text>
 					</name>
-				</content><content uuid="c1gCOBxpYR3sJl6t3vtp3d8" origin="w4xSP56cYx8n53DB5oxNXXH" type="resource">
-					<name>
-						<text xml:lang="en" slug="style.css"><![CDATA[Style]]></text>
-					</name>
+				</content><content uuid="c1gCOBxpYR3sJl6t3vtp3d8" origin="w4xSP56cYx8n53DB5oxNXXH" type="resource" sequence="0">
+					<name><text xml:lang="en" slug="style.css">CSS</text></name>
 					<layout>
 						<text xml:lang="en"><![CDATA[.stwContentsSample { font-style: italic; }]]></text>
 					</layout>
-				</content><content uuid="c3E2nv7TGwa8zNKYpqkmmKK" origin="w4xSP56cYx8n53DB5oxNXXH" type="tabs">
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-24T12:01:02.025Z"
+}</text></metadata></content><content uuid="c3E2nv7TGwa8zNKYpqkmmKK" origin="w4xSP56cYx8n53DB5oxNXXH" type="tabs">
 					<name>
 						<text xml:lang="en" slug="tabs"><![CDATA[Tabs]]></text>
 					</name>
@@ -744,13 +736,15 @@ b(';stwinsert')b(';stwupdate')b(';stwdelete')</text></layout>
 						<text xml:lang="en"><![CDATA[\s('mode="line" caption="Line Chart"')x('0.0000;Time;sec')y('0.00;Distance;km')y('0.00;Speed;km/h')z('0.0;Power;HP')]]></text>
 					</layout>
 				</content><content uuid="c4hAEQ3NyDQ3uKTQER5coDQ" origin="w4xSP56cYx8n53DB5oxNXXH" type="text" section="main" sequence="9" verified="false">
-					<name><text xml:lang="en" slug="spiega">Spiega</text></name>
-					<layout><text xml:lang="en">&lt;h2&gt;Benvenuti nei Laboratori di Spin the Web&lt;/h2&gt;&lt;h3&gt;Che cos'è WBOL (Webbase Ontology Language)?&lt;/h3&gt;&lt;spn&gt;Mentre &lt;strong&gt;HTML (HyperText Markup Language)&lt;/strong&gt; descrive la struttura e il contenuto di una singola pagina web ed è interpretato e visualizzato dai &lt;i&gt;browser lato client&lt;/i&gt;, &lt;strong&gt;WBOL (Webbase Ontology Language)&lt;/strong&gt; descrive l'architettura, la composizione e la funzione di un intero portale web ed è interpretato e visualizzato dai &lt;i&gt;webspinner lato server&lt;/i&gt;.&lt;/span&gt;</text><text xml:lang="it">&lt;h2&gt;Benvenuti nei Laboratori di Spin the Web&lt;/h2&gt;&lt;h3&gt;Che cos'è WBOL (Webbase Ontology Language)?&lt;/h3&gt;&lt;spn&gt;Mentre &lt;strong&gt;HTML (HyperText Markup Language)&lt;/strong&gt; descrive la struttura e il contenuto di una singola pagina web ed è interpretato e visualizzato dai &lt;i&gt;browser lato client&lt;/i&gt;, &lt;strong&gt;WBOL (Webbase Ontology Language)&lt;/strong&gt; descrive l'architettura, la composizione e la funzione di un intero portale web ed è interpretato e visualizzato dai &lt;i&gt;webspinner lato server&lt;/i&gt;.&lt;/span&gt;</text></layout>
+					<name><text xml:lang="en" slug="explain">Explain</text></name>
+					<layout><text xml:lang="en">&lt;h2&gt;Welcome to the Spin the Web Labs&lt;/h2&gt;
+&lt;h3&gt;What is WBOL (Webbase Ontology Language)?&lt;/h3&gt;
+&lt;span&gt;While &lt;strong&gt;HTML (HyperText Markup Language)&lt;/strong&gt; describes the structure and content of a single web page and is interpreted and renderd by a &lt;i&gt;client side browsers&lt;/i&gt;, &lt;strong&gt;WBOL (Webbase Ontology Language)&lt;/strong&gt; describes the architecture, composition and function of an entire web portal and is interpreted by &lt;i&gt;server-side webspinners&lt;/i&gt;.&lt;/span&gt;</text><text xml:lang="it">&lt;h2&gt;Benvenuti nei Laboratori di Spin the Web&lt;/h2&gt;&lt;h3&gt;Che cos'è WBOL (Webbase Ontology Language)?&lt;/h3&gt;&lt;spn&gt;Mentre &lt;strong&gt;HTML (HyperText Markup Language)&lt;/strong&gt; descrive la struttura e il contenuto di una singola pagina web ed è interpretato e visualizzato dai &lt;i&gt;browser lato client&lt;/i&gt;, &lt;strong&gt;WBOL (Webbase Ontology Language)&lt;/strong&gt; descrive l'architettura, la composizione e la funzione di un intero portale web ed è interpretato e visualizzato dai &lt;i&gt;webspinner lato server&lt;/i&gt;.&lt;/span&gt;</text></layout>
 					<visibility>
 						<role id="guest" visibility="true"/>
 					</visibility>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-24T02:46:25.103Z"
+	"modified": "2026-12-24T18:46:35.503Z"
 }</text></metadata></content><content uuid="c4cD4V7unAZJo9aUXtrZRoH" origin="w4xSP56cYx8n53DB5oxNXXH" type="table" sequence="1" verified="false">
 					<name>
 						<text xml:lang="en" slug="files"><![CDATA[Files]]></text>
@@ -829,11 +823,7 @@ l('Type;type')f</text></layout></content><content uuid="c3QP4t1VSYuUVVPqPw8VP6i"
 					</visibility>
 				</content><content uuid="c4ixIiRryZsIaDe03jTQ2eJ" origin="w4xSP56cYx8n53DB5oxNXXH" type="menus" section="leftPanel" sequence="11" verified="false"><name><text xml:lang="en" slug="menu">Menu</text></name><layout><text xml:lang="en">\s('mode="vertical"')</text></layout><options><option ref="a0BjSdqsQcOeixEnhQoYFXI"><text xml:lang="en">Registry</text></option><option ref="a47tXeNOmP2wM11l88YdWco"><text xml:lang="en">Quality</text></option><option ref="p6tx8Vo7CQBgQzzkfzmwAXb"><text xml:lang="en">Contents</text></option></options><metadata><text xml:lang="en">{
 	"modified": "2026-12-16T02:11:42.686Z"
-}</text></metadata></content><content uuid="c0tBgIBAMxL3ruNcXQ0wpPr" origin="w4xSP56cYx8n53DB5oxNXXH" sequence="0" verified="false" type="text"><name><text xml:lang="en" slug="data.json">This is some json</text></name><metadata><text xml:lang="en">{
-	"created": "2026-12-19T06:53:33.566Z",
-	"author": "john.h",
-	"modified": "2026-12-19T06:54:58.828Z"
-}</text></metadata><query/><layout><text xml:lang="en">{"text":"Hello world","pi":3.1415}</text></layout></content></children>
+}</text></metadata></content></children>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-13T06:20:01.391Z"
 }</text></metadata></page><page uuid="p1A2qniQRLBnJMB0nkXiuse" origin="w4xSP56cYx8n53DB5oxNXXH">

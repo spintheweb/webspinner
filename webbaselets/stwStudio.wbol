@@ -7575,14 +7575,13 @@ l('Role')t('<i class="fa-light fa-fw fa-user-tag" aria-hidden="true"></i> ')f
 l('Visibility')C('visibility;;')\a('disabled data-stw-option-role="@@role" data-option-editor="@stwoptioneditor" aria-label="Visibility for @@role"')
 j('_stwStudioOptionVisibilityInit("@stwoptioneditor")')]]></text>
 					</layout>
-				</content><content uuid="c1HtWsQlMPhwi4Z9GjxVJLl" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioQueryBuilder">
+				</content><content uuid="c1HtWsQlMPhwi4Z9GjxVJLl" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioQueryBuilder" sequence="0">
 					<name>
 						<text xml:lang="en" slug="query-builder"><![CDATA[Query]]></text>
 					</name>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Query"')
+					<layout><text xml:lang="en">\s('caption="Query!" expandable')
 \A('class="stwStudioQBToolbar"')
-t('<button type="button" data-qb-action="run" title="Execute query (Ctrl+Enter / F5)"><i class="fa-light fa-play" aria-hidden="true"></i> Run</button><button type="button" data-qb-action="refresh-schema" title="Reload connector schema"><i class="fa-light fa-arrows-rotate" aria-hidden="true"></i> Schema</button><button type="button" data-qb-action="wbpl" aria-pressed="false" title="Toggle WBPL preview (read-only)"><i class="fa-light fa-eye" aria-hidden="true"></i> WBPL</button>')
+t('&lt;button type="button" data-qb-action="run" title="Execute query (Ctrl+Enter / F5)"&gt;&lt;i class="fa-light fa-play" aria-hidden="true"&gt;&lt;/i&gt; Run&lt;/button&gt;&lt;button type="button" data-qb-action="refresh-schema" title="Reload connector schema"&gt;&lt;i class="fa-light fa-arrows-rotate" aria-hidden="true"&gt;&lt;/i&gt; Schema&lt;/button&gt;&lt;button type="button" data-qb-action="wbpl" aria-pressed="false" title="Toggle WBPL preview (read-only)"&gt;&lt;i class="fa-light fa-eye" aria-hidden="true"&gt;&lt;/i&gt; WBPL&lt;/button&gt;')
 t(' ')\a('class="stwStudioQBStatus" data-qb-status role="status"')
 \n('class="stwStudioQBWorkspace"')
 \t(' class="stwStudioQBLeft"')o('c2c5mLHYDOA3a0KERQ22K5Y')p('connector;@connector')p('stwQueryToken;@stwquerytoken')
@@ -7591,10 +7590,11 @@ t(' ')\a('class="stwStudioQBStatus" data-qb-status role="status"')
 \n('class="stwStudioQBFooter"')
 b(';stwnone')\a('type="button" data-qb-action="cancel"')t('Cancel')
 b(';stwnone')\a('type="button" data-qb-action="ok"')t('OK')
-t('<template data-stw-tpl="qb-heading-icon"><i class="fa-light fa-fw fa-database" aria-hidden="true"></i></template><template data-stw-tpl="stwTplLoading"><i class="fa-light fa-loader fa-spin stwLoading" aria-hidden="true"></i></template>')
-j('_stwStudioQueryBuilderInit("@stwquerytoken")')]]></text>
-					</layout>
-				</content><content uuid="c2c5mLHYDOA3a0KERQ22K5Y" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion" class="stwAccordion">
+t('&lt;template data-stw-tpl="qb-heading-icon"&gt;&lt;i class="fa-light fa-fw fa-database" aria-hidden="true"&gt;&lt;/i&gt;&lt;/template&gt;&lt;template data-stw-tpl="stwTplLoading"&gt;&lt;i class="fa-light fa-loader fa-spin stwLoading" aria-hidden="true"&gt;&lt;/i&gt;&lt;/template&gt;')
+j('_stwStudioQueryBuilderInit("@stwquerytoken")')</text></layout>
+				<metadata><text xml:lang="en">{
+	"modified": "2026-12-24T11:50:42.552Z"
+}</text></metadata></content><content uuid="c2c5mLHYDOA3a0KERQ22K5Y" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion" class="stwAccordion">
 					<name>
 						<text xml:lang="en" slug="query-builder-sidebar"><![CDATA[Query sidebar]]></text>
 					</name>
@@ -7609,15 +7609,6 @@ j('_stwStudioQueryBuilderInit("@stwquerytoken")')]]></text>
 							<text xml:lang="en"><![CDATA[Placeholders<span class="stwStudioQBCount"></span>]]></text>
 						</option>
 					</options>
-				</content><content uuid="c7ItKXDErNNXNIMchSzFaxi" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree">
-					<name>
-						<text xml:lang="en" slug="query-builder-schema"><![CDATA[Connector schema]]></text>
-					</name>
-					<query connector="wbol" parameters="/query-builder/schema?connector=@connector">$</query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('nodata="No schema available"')
-ft(' ')f\a('data-qb-insert="@@insert" data-qb-kind="@@kind" title="@@meta" {role="@@role" tabindex="0" ondblclick="_stwStudioQBInsert(this)" onkeydown="_stwStudioQBSchemaKey(event,this)"}')]]></text>
-					</layout>
 				</content><content uuid="c7kS9zdwgr5zoU6CKmmHOOw" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact">
 					<name>
 						<text xml:lang="en" slug="query-builder-placeholders"><![CDATA[Placeholders]]></text>
@@ -7644,7 +7635,16 @@ l('Visibility')C('visibility;;')\a('disabled data-stw-role="@@role" data-stw-uui
 j('_stwStudioVisibilityInit()')]]></text></layout>
 				<metadata><text xml:lang="en">{
 	"modified": "2026-12-03T23:41:30.115Z"
-}</text></metadata></content><content uuid="c3Gqrbh4m2zi4TLz40zUWSI" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
+}</text></metadata></content><content uuid="c7ItKXDErNNXNIMchSzFaxi" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree">
+					<name>
+						<text xml:lang="en" slug="query-builder-schema"><![CDATA[Connector schema]]></text>
+					</name>
+					<query connector="wbol" parameters="/query-builder/schema?connector=@connector">$</query>
+					<layout>
+						<text xml:lang="en"><![CDATA[\s('nodata="No schema available"')
+ft(' ')f\a('data-qb-insert="@@insert" data-qb-kind="@@kind" title="@@meta" {role="@@role" tabindex="0" ondblclick="_stwStudioQBInsert(this)" onkeydown="_stwStudioQBSchemaKey(event,this)"}')]]></text>
+					</layout>
+				</content><content uuid="c3Gqrbh4m2zi4TLz40zUWSI" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
 					<name>
 						<text xml:lang="en" slug="connector-list"><![CDATA[Connector list]]></text>
 					</name>
@@ -7755,7 +7755,7 @@ t('<i class="fa-light fa-fw fa-database" aria-hidden="true"></i> ')a('/stws/edit
 					</layout>
 				</content></children>
 		<metadata><text xml:lang="en">{
-	"modified": "2026-12-02T14:33:35.297Z"
+	"modified": "2026-12-24T11:45:32.086Z"
 }</text></metadata></area><area uuid="a4HSLwszGqMLlNBa8XhyHuu" origin="a1SbDf6uzrOfBICdIgscZx4">
 			<name>
 				<text xml:lang="en" slug="ai-assistant"><![CDATA[AI Assistant]]></text>
