@@ -1,0 +1,34 @@
+# Webspinner repository instructions
+
+Webspinner is the Node.js runtime that loads WBOL, renders portals, executes
+connectors, and enforces access control. Spin the Web Studio is a built-in
+webbaselet in this repository; its editing and preview behavior is part of the
+runtime. Start with [README.md](README.md),
+[Architecture](wiki/Architecture.md), [Security](wiki/Security.md),
+[SECURITY.md](SECURITY.md), and the relevant deployment documentation.
+
+- Treat the `schemas` repository's WBOL XSD and the book's WBOL/WBPL/WBLL
+  chapters as their respective authorities. Webspinner documentation and code
+  define implemented runtime behavior; identify version differences rather
+  than silently treating planned behavior as implemented.
+- `webspinner/webbaselets` contains project-managed Common and Studio modules.
+  The separate `webbaselets` repository contains reusable domain modules.
+  Consult the central [dependency map](https://github.com/spintheweb/project/blob/main/architecture/dependencies.md)
+  before changing cross-repository interfaces.
+- Keep connector credentials in server configuration. Enforce role-based
+  visibility and authorization server-side; client UI, iframe separation, and
+  AI instructions are not security boundaries. Follow the runtime
+  [security documentation](wiki/Security.md).
+- Studio assistant requests are optional and proposal-based. Preserve
+  developer review before applying generated WBOL, layouts, or queries. Do
+  not expose credentials or unredacted live records to an assistant.
+- Preserve the documented Node.js and WBOL compatibility expectations. For
+  runtime changes, run `npm test`; use `npm run build:client` or
+  `npm run dev:tasks` when the affected client assets or schema synchronization
+  require them. Do not claim checks that were not run.
+
+For cross-repository principles and decision approval, explicitly consult the
+central [AGENTS.md](https://github.com/spintheweb/project/blob/main/AGENTS.md)
+and its linked decision workflow; those instructions are not automatically
+inherited by this repository. Do not implement architectural changes without
+an accepted central ADR, or commit/push without separate requester approval.
