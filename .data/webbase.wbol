@@ -224,7 +224,8 @@ l('Line total')f('#,##0.00')
     phone,
     contactLastName,
     contactFirstName,
-    postalCode
+    postalCode,
+    country
 FROM 
     customers 
 WHERE 
@@ -234,7 +235,8 @@ WHERE
 h&gt;&gt;
 l('Contact last name')e
 l('Contact name')e
-lf\n
+lf
+l('Country')e\a('readonly')b('')t('&lt;i class="fa-light fa-fw fa-list"&gt;&lt;/i&gt;')\a('type="button" title="Select country" aria-label="Select country" data-stw-picker-map="country=country" onclick="this.dataset.stwPickerOrigin=crypto.randomUUID();const p=new URLSearchParams({pickercontent:`c5943lqoaCfVgsb2MnrWQ5L`,pickertoken:this.dataset.stwPickerOrigin});stwWS.send(JSON.stringify({method:`PATCH`,resource:`c7l3gqALNq91WR27SuDuPp7`,options:{section:`modal`},search:`?`+p}))"')\n
 
 b(';stwupdate;mysqlsample;select * from customers where customerNumber = CAST('@@customernumber' AS UNSIGNED)')p('customerNumber;@@customernumber')</text><text xml:lang="it">\s('caption='&lt;i class="fa-light fa-fw fa-user"&gt;&lt;/i&gt; @@customername' key="customerNumber" ')
 h
@@ -250,8 +252,12 @@ b(';stwupdate;mysqlsample;select customerNumber, customerName from customers')p(
 						<role id="guest" visibility="true"/>
 					</visibility>
 				<metadata><text xml:lang="en">{
-	"modified": "2026-12-20T03:02:01.087Z"
-}</text></metadata></content></children><metadata><text xml:lang="en">{
+	"modified": "2026-12-25T02:45:09.463Z"
+}</text></metadata></content><content uuid="c5943lqoaCfVgsb2MnrWQ5L" origin="w4xSP56cYx8n53DB5oxNXXH" sequence="0" verified="true" type="table"><name><text xml:lang="en" slug="countries">Countries</text></name><metadata><text xml:lang="en">{
+	"created": "2026-12-25T02:41:04.991Z",
+	"author": "john.h",
+	"modified": "2026-12-25T02:44:01.482Z"
+}</text></metadata><query connector="mysqlsample">SELECT DISTINCT country FROM customers {WHERE [country LIKE '%@txt%']} ORDER BY 1</query><layout><text xml:lang="en">l('Country')f\a('data-stw-field="country"')</text></layout></content></children><metadata><text xml:lang="en">{
 	"modified": "2026-12-20T02:51:45.884Z"
 }</text></metadata></page></children></area><area uuid="a47tXeNOmP2wM11l88YdWco" origin="w4xSP56cYx8n53DB5oxNXXH" mainpage="p34LnCIbs7sXTmCjdkaLn34">
 			<name>

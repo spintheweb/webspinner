@@ -156,11 +156,12 @@
 	$token := $stwplaceholder("\@pickertoken");
 	{
 		"pickercontent": $source != "c7l3gqALNq91WR27SuDuPp7" and $match($source, /^c[0-9A-Za-z]{21,22}$/) ? $source : "",
-		"pickertoken": $match($token, /^[0-9a-fA-F-]{36}$/) ? $token : ""
+		"pickertoken": $match($token, /^[0-9A-Za-z_-]{8,64}$/) ? $token : ""
 	}
 )]]></query>
 					<layout><text xml:lang="en"><![CDATA[\s('caption="Select an item"')
 v(';;@@pickertoken')\a('hidden data-stw-picker-token="@@pickertoken" data-stw-picker-content="@@pickercontent"')
+e('search;txt;@txt')\a('placeholder="Search" aria-label="Search"')b('@@pickercontent;stwfilter')t('<i class="fa-light fa-fw fa-magnifying-glass"></i>')\a('title="Search" aria-label="Search"')\n
 o('@@pickercontent')q('@@query_string')
 j('{
 	const article = [...document.querySelectorAll("dialog[open] > article#c7l3gqALNq91WR27SuDuPp7")]
@@ -169,58 +170,98 @@ j('{
 	article.dataset.stwPickerReady = "true";
 	const dialog = article.closest("dialog");
 	const context = article.querySelector("[data-stw-picker-token]");
-	const token = context?.dataset.stwPickerToken;
+	const resultId = context?.dataset.stwPickerContent || "";
+	const token = context?.dataset.stwPickerToken || "";
 	const origin = token && [...document.querySelectorAll("[data-stw-picker-origin]")]
 		.find(item => item.dataset.stwPickerOrigin === token);
 	const fail = message => {
 		console.error(message);
 		stwMessage("Could not complete the selection.", "error");
 	};
-	if (!origin || !context.dataset.stwPickerContent) {
+	if (!origin || !resultId) {
 		fail("Picker origin or result content is missing.");
 		dialog.close();
 	} else {
 		dialog.addEventListener("close", () => {
 			if (origin.dataset.stwPickerOrigin === token) delete origin.dataset.stwPickerOrigin;
 		}, { once: true });
-		const select = event => {
-			const choice = event.target.closest("[data-stw-picker-select]");
-			if (!choice || !article.contains(choice)) return;
-			event.preventDefault();
-			const form = origin.form || origin.closest("form");
-			const names = (origin.dataset.stwPickerDest || "").trim().split(/\s+/).filter(Boolean);
-			if (!origin.isConnected || !form || !names.length) {
-				fail("Picker destination form or fields are missing.");
-				return;
-			}
-			const row = origin.closest("tr");
-			const fields = names.map(name => {
-				const candidates = [...form.elements].filter(field => field.name === name);
-				const inRow = row ? candidates.filter(field => row.contains(field)) : [];
-				const matches = inRow.length ? inRow : candidates;
-				return matches.length === 1 ? matches[0] : null;
+		const markRows = () => {
+			const res = article.querySelector("#" + CSS.escape(resultId));
+			if (!res) return;
+			res.querySelectorAll("tbody tr:not(.stwTableBreakRow):not([data-stw-editing-row]):not([data-stw-editing-actions]):not([data-stw-insert-row]):not([data-stw-bulk-actions]), [data-stw-picker-select]").forEach(row => {
+				if (!row.hasAttribute("tabindex")) row.setAttribute("tabindex", "0");
+				if (!row.hasAttribute("role")) row.setAttribute("role", "button");
+				row.style.cursor = "pointer";
 			});
-			const encoded = names.map((name, index) => choice.getAttribute("data-stw-picker-value-" + index));
-			if (fields.some(field => !field || !("value" in field)) || encoded.some(value => value === null)) {
-				fail("Picker values or destination fields are missing or ambiguous.");
+		};
+		markRows();
+		const observer = new MutationObserver(markRows);
+		observer.observe(article, { childList: true, subtree: true });
+		dialog.addEventListener("close", () => observer.disconnect(), { once: true });
+		const parseMap = raw => (raw || "").split(/[\s,]+/).filter(Boolean).map(entry => {
+			const eq = entry.indexOf("=");
+			return eq < 0 ? { target: entry, field: entry } : { target: entry.slice(0, eq), field: entry.slice(eq + 1) };
+		}).filter(item => item.target && item.field);
+		const resolveTarget = (spec, form, row, scope) => {
+			if (spec.startsWith("#")) return scope?.querySelector(spec) || document.getElementById(spec.slice(1));
+			if (spec.startsWith(".") || spec.startsWith("[")) return scope?.querySelector(spec) || document.querySelector(spec);
+			if (form) {
+				const candidates = [...form.elements].filter(el => el.name === spec);
+				const inRow = row ? candidates.filter(el => row.contains(el)) : [];
+				const matches = inRow.length ? inRow : candidates;
+				if (matches.length === 1) return matches[0];
+				if (matches.length > 1) return null;
+			}
+			const named = [...(scope || document).querySelectorAll(`[name="${CSS.escape(spec)}"]`)];
+			return named.length === 1 ? named[0] : null;
+		};
+		const readField = (choice, field) => {
+			const lower = field.toLowerCase();
+			const cell = [...choice.querySelectorAll("[data-stw-field]")].find(el => (el.dataset.stwField || "").toLowerCase() === lower);
+			if (cell) return cell.textContent;
+			const attr = choice.getAttribute("data-" + lower);
+			return attr !== null ? attr : null;
+		};
+		const select = event => {
+			const res = article.querySelector("#" + CSS.escape(resultId));
+			if (!res || !res.contains(event.target)) return;
+			const choice = event.target.closest("[data-stw-picker-select], tbody tr:not(.stwTableBreakRow):not([data-stw-editing-row]):not([data-stw-editing-actions]):not([data-stw-insert-row]):not([data-stw-bulk-actions])");
+			if (!choice || !res.contains(choice)) return;
+			event.preventDefault();
+			const pairs = parseMap(origin.dataset.stwPickerMap);
+			if (!origin.isConnected || !pairs.length) {
+				fail("Picker destination mapping is missing.");
 				return;
 			}
-			let values;
-			try {
-				values = encoded.map(value => decodeURIComponent(value));
-			} catch (error) {
-				if (!(error instanceof URIError)) throw error;
-				fail("Picker values must be URL-encoded.");
+			const form = origin.form || origin.closest("form");
+			const row = origin.closest("tr");
+			const scope = form || origin.closest("article") || document;
+			const resolved = pairs.map(({ target, field }) => ({
+				targetSpec: target,
+				field,
+				el: resolveTarget(target, form, row, scope),
+				value: readField(choice, field)
+			}));
+			if (resolved.some(item => !item.el || item.value === null)) {
+				fail("Picker values or destination targets are missing or ambiguous.");
 				return;
 			}
-			fields.forEach((field, index) => {
-				field.value = values[index];
-				field.dispatchEvent(new Event("input", { bubbles: true }));
+			const values = {};
+			const targets = [];
+			resolved.forEach(({ field, el, value }) => {
+				values[field] = value;
+				targets.push(el);
+				if ("value" in el) {
+					el.value = value;
+					el.dispatchEvent(new Event("input", { bubbles: true }));
+				} else {
+					el.textContent = value;
+				}
 			});
 			dialog.close();
 			if (origin.dispatchEvent(new CustomEvent("stw-picker-select", {
-				bubbles: true, cancelable: true, detail: { values, fields }
-			}))) form.dispatchEvent(new Event("change", { bubbles: true }));
+				bubbles: true, cancelable: true, detail: { values, targets }
+			}))) form?.dispatchEvent(new Event("change", { bubbles: true }));
 		};
 		dialog.addEventListener("click", select);
 		dialog.addEventListener("keydown", event => {
@@ -229,9 +270,9 @@ j('{
 	}
 }')]]></text></layout>
 					<metadata><text xml:lang="en"><![CDATA[{
-	"purpose": "Reusable modal for selecting values from a portal-provided content.",
+	"purpose": "Reusable modal for searching and selecting named values from a portal-provided table content.",
 	"domain": "navigation",
-	"usage": "The caller assigns a crypto.randomUUID() token to the initiating form control's data-stw-picker-origin and names its destination fields in data-stw-picker-dest. Open this content with PATCH, passing pickercontent (the result content UUID), pickertoken (the token), and any result query parameters. The result content renders selectable elements with data-stw-picker-select and URL-component-encoded data-stw-picker-value-0, data-stw-picker-value-1, etc., in destination order. Selection decodes the values and emits input events and a cancelable stw-picker-select event on the initiating control before the default form change event. The result content supplies its own WBLL search and presentation."
+	"usage": "The caller assigns a unique token to the trigger control's data-stw-picker-origin and declares named target mappings in data-stw-picker-map (e.g. 'code=itemCode, #description=description'; shorthand 'country' means 'country=country'). Open this content with PATCH (section: 'modal'), passing pickercontent (the result table UUID), pickertoken (the token), and any extra query parameters. This modal uses standard declarative stwfilter targeting @@pickercontent to refresh the embedded result table in place inside the dialog. The result table marks named values on cells with data-stw-field='name' (or hidden spans via v(';;@@name')\\a('hidden data-stw-field=\"name\"')), or on rows with data-<name> attributes. Selecting a row writes to form controls (.value + input event) or display elements (.textContent), closes the modal, and dispatches a cancelable stw-picker-select event on the trigger before the default form change event."
 }]]></text></metadata>
 				</content><content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="message" sequence="0">
 					<name><text xml:lang="en" slug="message">Message</text></name>

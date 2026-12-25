@@ -230,6 +230,8 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 				});
 				payload.forEach((content) => {
 					content.placeholder = opts.placeholder;
+					if (content.method === "PUT")
+						content.search = url2.search;
 					if (typeof opts.studioBlockToken === "string")
 						content.studioBlockToken = opts.studioBlockToken;
 					socket.send(JSON.stringify(content));

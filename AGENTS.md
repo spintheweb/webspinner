@@ -4,8 +4,9 @@ Webspinner is the Node.js runtime that loads WBOL, renders portals, executes
 connectors, and enforces access control. Spin the Web Studio is a built-in
 webbaselet in this repository; its editing and preview behavior is part of the
 runtime. Start with [README.md](README.md),
-[Architecture](wiki/Architecture.md), [Security](wiki/Security.md),
-[SECURITY.md](SECURITY.md), and the relevant deployment documentation.
+[Architecture](wiki/Architecture.md), [Workflow](wiki/Workflow.md),
+[Security](wiki/Security.md), [SECURITY.md](SECURITY.md), and the relevant
+deployment documentation.
 
 - Treat the `schemas` repository's WBOL XSD and the book's WBOL/WBPL/WBLL
   chapters as their respective authorities. Webspinner documentation and code
@@ -26,6 +27,15 @@ runtime. Start with [README.md](README.md),
   ordering sectioned contents by `sequence` (e.g., in `stwPage.js` or
   `stwWebSocket.js`), compare numerically (`"2"` before `"10"`) and preserve
   first-seen section order.
+- Keep `public/scripts/stwClient.js` strictly generic: never add webbase- or
+  webbaselet-specific code, and never modify `stwClient.js` when developing
+  WBOL fragments. Keep Studio `modal`/`modeless` dialogs (`/stws/...`) mounted
+  directly on `window.top.document`, separate from portal dialogs which mount
+  on their own `document` (or preview iframe when `stwIsEmbedded`). Preserve
+  the in-dialog button refresh semantics documented in
+  [Workflow](wiki/Workflow.md) (query and mutation actions targeting the dialog
+  or an existing content `<article>` refresh in place via WebSocket `PATCH`
+  without reloading the host page or forcing the dialog closed).
 - When authoring built-in WBOL/WBLL (`stwCommon.wbol`, `stwStudio.wbol`):
   keep `<query>` commands data-only (no `@@stwlanguage` branching or HTML
   markup), put localized labels/markup in `<layout><text xml:lang="...">`,

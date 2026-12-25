@@ -2440,66 +2440,323 @@ test("modal menus dismiss on Escape or an outside click without changing other d
 	assert.equal(dialogs[1].handlers.keydown, undefined);
 });
 
-test("Studio and preview responses reuse the same top-level content dialog", async () => {
+test("Studio dialogs mount on top document while portal dialogs stay in their own document", async () => {
 	const source = await readFile("./public/scripts/stwClient.js", "utf8");
 	for (const section of ["modal", "modeless"]) {
-		for (const previewFirst of [false, true]) {
-			const dialogs = [];
-			const topDocument = {
-				addEventListener() {},
-				getElementById: id => dialogs.map(dialog => dialog.article).find(article => article.id === id),
-				querySelector: () => dialogs[0],
-				body: {
-					insertAdjacentHTML(_position, html) {
-						const dialog = {
-							addEventListener() {},
-							showModal() { this.open = true; },
-							show() { this.open = true; }
-						};
-						dialog.article = makeArticle(html, dialog);
-						dialogs.unshift(dialog);
-					}
+		const topDialogs = [];
+		const iframeDialogs = [];
+		const makeDoc = (dialogs) => ({
+			addEventListener() {},
+			getElementById: id => dialogs.map(dialog => dialog.article).find(article => article.id === id),
+			querySelector: () => dialogs[0],
+			body: {
+				insertAdjacentHTML(_position, html) {
+					const dialog = {
+						dataset: {},
+						addEventListener() {},
+						showModal() { this.open = true; },
+						show() { this.open = true; }
+					};
+					dialog.article = makeArticle(html, dialog);
+					dialog.firstElementChild = dialog.article;
+					dialogs.unshift(dialog);
 				}
+			}
+		});
+		function makeArticle(html, dialog) {
+			const idMatch = /\bid="([^"]+)"/.exec(html);
+			return {
+				id: idMatch?.[1] || "", html, dataset: {}, parentElement: dialog,
+				closest: selector => selector === "dialog" ? dialog : null,
+				insertAdjacentHTML(_position, replacement) {
+					dialog.article = makeArticle(replacement, dialog);
+					dialog.firstElementChild = dialog.article;
+					this.nextElementSibling = dialog.article;
+				},
+				remove() {}
 			};
-			function makeArticle(html, dialog) {
-				return {
-					id: "order-details", html,
-					closest: selector => selector === "dialog" ? dialog : null,
-					insertAdjacentHTML(_position, replacement) { dialog.article = makeArticle(replacement, dialog); },
-					remove() {}
-				};
+		}
+		const topDocument = makeDoc(topDialogs);
+		const iframeDocument = makeDoc(iframeDialogs);
+		const topWindow = { document: topDocument };
+		topWindow.self = topWindow.top = topWindow;
+		const makeSocket = (embedded) => {
+			let socket;
+			const doc = embedded ? iframeDocument : topDocument;
+			const win = { addEventListener() {}, location: { protocol: "http:", host: "localhost" }, top: topWindow };
+			win.self = win;
+			if (!embedded) win.top = win;
+			class FakeWebSocket {
+				static OPEN = 1;
+				static CONNECTING = 0;
+				constructor() { socket = this; }
 			}
-			const topWindow = { document: topDocument };
-			topWindow.self = topWindow.top = topWindow;
-			const sockets = [false, true].map(embedded => {
-				let socket;
-				const document = embedded ? { addEventListener() {}, getElementById: () => null } : topDocument;
-				const window = { addEventListener() {}, location: { protocol: "http:", host: "localhost" }, top: topWindow };
-				window.self = window;
-				if (!embedded) window.top = window;
-				class FakeWebSocket {
-					static OPEN = 1;
-					static CONNECTING = 0;
-					constructor() { socket = this; }
-				}
-				const context = { window, document, WebSocket: FakeWebSocket, sessionStorage: { getItem: () => "x1" } };
-				runInNewContext(source, context);
-				context._stwSetupContent = async () => {};
-				context.stwStartWebsocket();
-				return socket;
-			});
-			const ordered = previewFirst ? sockets.toReversed() : sockets;
-			for (const [index, socket] of ordered.entries()) {
-				await socket.onmessage({ data: JSON.stringify({
-					method: "PUT", id: "order-details", section,
-					body: `<article id="order-details">Response ${index}</article>`
-				}) });
-			}
-			assert.equal(dialogs.length, 1, `${section}, previewFirst=${previewFirst}`);
-			assert.equal(dialogs[0].open, true);
-			assert.match(dialogs[0].article.html, /Response 1/);
+			const context = { window: win, document: doc, WebSocket: FakeWebSocket, sessionStorage: { getItem: () => "x1" } };
+			runInNewContext(source, context);
+			context._stwSetupContent = async () => {};
+			context.stwStartWebsocket();
+			return socket;
+		};
+		const topSocket = makeSocket(false);
+		const previewSocket = makeSocket(true);
+
+		// Studio dialog (/stws/...) reuses topDocument and never mounts inside preview iframe.
+		await topSocket.onmessage({ data: JSON.stringify({
+			method: "PUT", id: "studio-dlg", section, pathname: "/stws/settings", search: "?a=1",
+			body: `<article id="studio-dlg">Studio 0</article>`
+		}) });
+		await previewSocket.onmessage({ data: JSON.stringify({
+			method: "PUT", id: "studio-dlg", section, pathname: "/stws/settings", search: "?a=2",
+			body: `<article id="studio-dlg">Studio 1</article>`
+		}) });
+		assert.equal(topDialogs.length, 1, `studio ${section}`);
+		assert.equal(iframeDialogs.length, 0, `studio should not mount in iframe (${section})`);
+		assert.match(topDialogs[0].article.html, /Studio 1/);
+		assert.equal(topDialogs[0].dataset.stwSection, section);
+		assert.equal(topDialogs[0].dataset.stwInitialSearch, "?a=1");
+		assert.equal(topDialogs[0].dataset.stwSearch, "?a=2");
+
+		// Portal dialog (/shop/...) mounts in preview iframe's own document, leaving topDocument untouched.
+		await previewSocket.onmessage({ data: JSON.stringify({
+			method: "PUT", id: "order-details", section, pathname: "/shop/order-details", search: "?id=7",
+			body: `<article id="order-details">Portal 0</article>`
+		}) });
+		assert.equal(topDialogs.length, 1, `portal ${section} should not mount in topDocument`);
+		assert.equal(iframeDialogs.length, 1, `portal ${section} should mount in iframe`);
+		assert.equal(iframeDialogs[0].open, true);
+		assert.equal(iframeDialogs[0].article.dataset.stwPathname, "/shop/order-details");
+		assert.equal(iframeDialogs[0].article.dataset.stwSearch, "?id=7");
+	}
+});
+
+test("In-dialog query and mutation actions refresh targeted content via WebSocket PATCH without page navigation", async () => {
+	const source = await readFile("./public/scripts/stwClient.js", "utf8");
+	const submitListeners = [];
+	const clickListeners = [];
+	const sent = [];
+	const fetched = [];
+	let reloaded = 0;
+	let assigned = null;
+
+	const makeArticle = (id, pathname, search, extra = {}) => ({
+		id,
+		dataset: { stwPathname: pathname, ...(search !== undefined ? { stwSearch: search } : {}), ...extra },
+		closest(selector) {
+			if (selector === "article[id]") return this;
+			return null;
+		}
+	});
+	const rootArticle = makeArticle("c-dialog", "/widgets/picker", "?pickercontent=c-table&idAttivita=5");
+	const embeddedArticle = makeArticle("c-table", "/registry/countries", undefined);
+	const pageArticle = makeArticle("c-page", "/shop/items", "?page=2");
+
+	const dialog = {
+		open: true,
+		dataset: { stwSection: "modal", stwSearch: "?pickercontent=c-table&idAttivita=5", stwInitialSearch: "?pickercontent=c-table&idAttivita=5" },
+		closed: 0,
+		close() { this.closed++; this.open = false; },
+		contains: (node) => node === rootArticle || node === embeddedArticle,
+		querySelector: (selector) => selector === ":scope > article[id]" ? rootArticle : null,
+		querySelectorAll: (selector) => selector === "article[id]" ? [rootArticle, embeddedArticle] : []
+	};
+
+	const document = {
+		addEventListener(type, handler) {
+			if (type === "submit") submitListeners.push(handler);
+			if (type === "click") clickListeners.push(handler);
+		},
+		querySelectorAll: (selector) => selector === "article[id]" ? [rootArticle, embeddedArticle, pageArticle] : []
+	};
+	const window = {
+		addEventListener() {},
+		alert(msg) { throw new Error("stwMessage alert: " + msg); },
+		location: {
+			href: "https://example.test/shop/items?page=2",
+			origin: "https://example.test",
+			protocol: "https:",
+			host: "example.test",
+			reload() { reloaded++; },
+			assign(url) { assigned = url; }
+		}
+	};
+	window.self = window.top = window;
+
+	class FakeFormData {
+		constructor(entries = []) { this._entries = entries.map(([k, v]) => [k, v]); }
+		entries() { return this._entries[Symbol.iterator](); }
+		has(key) { return this._entries.some(([k]) => k === key); }
+		get(key) { return this._entries.find(([k]) => k === key)?.[1]; }
+		set(key, value) {
+			const idx = this._entries.findIndex(([k]) => k === key);
+			if (idx >= 0) this._entries[idx][1] = value;
+			else this._entries.push([key, value]);
 		}
 	}
+
+	let formEntries = [];
+	const context = {
+		window, document, URL, URLSearchParams,
+		FormData: class { constructor() { return new FakeFormData(formEntries); } },
+		File: class {},
+		WebSocket: class FakeWS { static OPEN = 1; static CONNECTING = 0; constructor() { this.readyState = 1; } send(raw) { sent.push(JSON.parse(raw)); } },
+		sessionStorage: { getItem: () => "x1", setItem() {}, removeItem() {} },
+		fetch: async (url, req) => {
+			fetched.push({ url: String(url), method: req.method, redirect: req.body?.get("stwRedirect") });
+			return { ok: true, status: 200, url: "https://example.test/widgets/picker?idAttivita=5&slug=updated", headers: { get: () => "" } };
+		}
+	};
+	runInNewContext(source, context);
+	context.stwStartWebsocket();
+
+	const makeForm = (article = rootArticle) => ({
+		id: "stwFEc-dialog",
+		resets: 0,
+		reset() { this.resets++; },
+		querySelector() { return null; },
+		getAttribute() { return ""; },
+		closest(sel) {
+			if (sel === "dialog") return dialog;
+			if (sel === "article[id]") return article;
+			return null;
+		}
+	});
+
+	// 1. stwfilter targeting embedded article refreshes only that article in place with base search preserved.
+	formEntries = [["txt", "Ita"]];
+	await submitListeners[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwfilter",
+			dataset: { stwActionToken: "tok", stwParams: "[]", stwOrigin: "c-dialog" },
+			getAttribute: (name) => name === "formaction" ? "/registry/countries" : null,
+			closest: () => null
+		}
+	});
+	assert.deepEqual(sent.at(-1), {
+		method: "PATCH",
+		resource: "c-table",
+		options: { placeholder: "" },
+		search: "?pickercontent=c-table&idAttivita=5&txt=Ita"
+	});
+	assert.equal(reloaded, 0);
+	assert.equal(assigned, null);
+	assert.equal(fetched.length, 0);
+
+	// 2. stwfilter with blank target refreshes dialog root with section preserved.
+	formEntries = [["txt", "Ger"], ["idAttivita", ""]];
+	await submitListeners[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwfilter",
+			dataset: { stwActionToken: "tok", stwCurrentUrl: "true", stwParams: "[]", stwOrigin: "c-dialog" },
+			getAttribute: (name) => name === "formaction" ? "" : null,
+			closest: () => null
+		}
+	});
+	assert.deepEqual(sent.at(-1), {
+		method: "PATCH",
+		resource: "c-dialog",
+		options: { placeholder: "", section: "modal" },
+		search: "?pickercontent=c-table&txt=Ger"
+	});
+	assert.equal(reloaded, 0);
+	assert.equal(assigned, null);
+
+	// 3. stwsearch with blank target replaces search params instead of merging base search.
+	formEntries = [["txt", "Spa"]];
+	await submitListeners[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwsearch",
+			dataset: { stwActionToken: "tok", stwCurrentUrl: "true", stwParams: "[]", stwOrigin: "c-dialog" },
+			getAttribute: (name) => name === "formaction" ? "" : null,
+			closest: () => null
+		}
+	});
+	assert.deepEqual(sent.at(-1), {
+		method: "PATCH",
+		resource: "c-dialog",
+		options: { placeholder: "", section: "modal" },
+		search: "?txt=Spa"
+	});
+
+	// 4. stwreset with blank target restores the dialog's initial search.
+	const resetForm = makeForm();
+	clickListeners[0]({
+		preventDefault() {},
+		target: {
+			form: resetForm,
+			dataset: { stwActionToken: "tok", stwCurrentUrl: "true", stwParams: "[]" },
+			getAttribute: (name) => name === "formaction" ? "" : null,
+			closest(sel) {
+				if (sel.includes("stwreset")) return this;
+				if (sel === "dialog") return dialog;
+				return null;
+			}
+		}
+	});
+	assert.equal(resetForm.resets, 1);
+	assert.deepEqual(sent.at(-1), {
+		method: "PATCH",
+		resource: "c-dialog",
+		options: { placeholder: "", section: "modal" },
+		search: "?pickercontent=c-table&idAttivita=5"
+	});
+	assert.equal(reloaded, 0);
+
+	// 5. Mutation action (stwupdate) uses dialog's own query string, keeps dialog open, and refreshes with response search.
+	formEntries = [["name", "Updated"]];
+	await submitListeners[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwupdate",
+			dataset: { stwActionToken: "tok", stwCurrentUrl: "true", stwParams: "[]", stwOrigin: "c-dialog" },
+			getAttribute: (name) => name === "formaction" ? "" : null,
+			closest: () => null
+		}
+	});
+	assert.equal(fetched.length, 1);
+	assert.equal(new URL(fetched[0].redirect).search, "?pickercontent=c-table&idAttivita=5");
+	assert.equal(dialog.open, true);
+	assert.equal(dialog.closed, 0);
+	assert.deepEqual(sent.at(-1), {
+		method: "PATCH",
+		resource: "c-dialog",
+		options: { placeholder: "", section: "modal" },
+		search: "?idAttivita=5&slug=updated"
+	});
+	assert.equal(reloaded, 0);
+	assert.equal(assigned, null);
+
+	// 6. Explicit page destination (no matching article) and stwlogoff still navigate normally.
+	await submitListeners[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwupdate",
+			dataset: { stwActionToken: "tok", stwParams: "[]", stwOrigin: "c-dialog" },
+			getAttribute: (name) => name === "formaction" ? "/shop/orders" : null,
+			closest: () => null
+		}
+	});
+	assert.equal(assigned, "https://example.test/widgets/picker?idAttivita=5&slug=updated");
+
+	assigned = null;
+	await submitListeners[0]({
+		target: makeForm(),
+		preventDefault() {},
+		submitter: {
+			value: "stwlogoff",
+			dataset: { stwActionToken: "tok", stwCurrentUrl: "true", stwParams: "[]", stwOrigin: "c-dialog" },
+			getAttribute: (name) => name === "formaction" ? "" : null,
+			closest: () => null
+		}
+	});
+	assert.equal(assigned, "https://example.test/widgets/picker?idAttivita=5&slug=updated");
 });
 
 test("Escape closes the focused or modal dialog unless handled or its cancel event is prevented", async () => {

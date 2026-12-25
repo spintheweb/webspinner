@@ -191,6 +191,56 @@ function _stwNavigateAction(destination, button, returnUrl = window.location.hre
 	}
 }
 
+function _stwFindArticleByPath(root, pathname, rawDest = "") {
+	for (const el of root?.querySelectorAll?.("article[id]") || []) {
+		if (el.dataset?.stwPathname === pathname || (rawDest && el.id === rawDest) || `/${el.id}` === pathname) {
+			return el;
+		}
+	}
+	return null;
+}
+
+function _stwResolveDialogRefresh(dialog, button, form, action) {
+	if (!dialog || dialog.dataset?.stwEditor === "true" || action === "stwlogon" || action === "stwlogoff") {
+		return null;
+	}
+	const rootArticle = dialog.querySelector?.(":scope > article[id]") || null;
+	const enclosingArticle = button.closest?.("article[id]") || form?.closest?.("article[id]") || rootArticle;
+	if (button.dataset?.stwCurrentUrl === "true") {
+		const resource = enclosingArticle?.id || button.dataset?.stwOrigin || rootArticle?.id || "";
+		if (!resource) return null;
+		const isRoot = !rootArticle || resource === rootArticle.id;
+		const options = isRoot && dialog.dataset?.stwSection ? { section: dialog.dataset.stwSection } : {};
+		const baseSearch = enclosingArticle?.dataset?.stwSearch ?? dialog.dataset?.stwSearch ?? "";
+		return { resource, options, baseSearch, isBlankTarget: true, isRoot, article: enclosingArticle };
+	}
+	const targetUrl = _stwActionTarget(button, form, action);
+	if (targetUrl.origin !== window.location.origin) return null;
+	const rawDest = (button.getAttribute?.("formaction") || "").split(/[?#]/, 1)[0];
+	const match = _stwFindArticleByPath(dialog, targetUrl.pathname, rawDest) ||
+		_stwFindArticleByPath(document, targetUrl.pathname, rawDest);
+	if (!match) return null;
+	const isRoot = Boolean(rootArticle && match === rootArticle);
+	const options = isRoot && dialog.dataset?.stwSection ? { section: dialog.dataset.stwSection } : {};
+	const inDialog = Boolean(dialog.contains?.(match));
+	const baseSearch = match.dataset?.stwSearch ?? (inDialog ? dialog.dataset?.stwSearch : "") ?? "";
+	return { resource: match.id, options, baseSearch, isBlankTarget: false, isRoot, article: match, targetUrl };
+}
+
+function _stwSendDialogRefresh(refresh, search) {
+	const openState = typeof WebSocket !== "undefined" ? WebSocket.OPEN : 1;
+	if (stwWS && stwWS.readyState === openState && typeof stwWS.send === "function") {
+		stwWS.send(JSON.stringify({
+			method: "PATCH",
+			resource: refresh.resource,
+			options: { placeholder: "", ...refresh.options },
+			search
+		}));
+		return true;
+	}
+	return false;
+}
+
 document.addEventListener("click", (event) => {
 	const button = event.target?.closest?.('button[type="reset"][value="stwreset"][data-stw-action-token]');
 	if (!button) return;
@@ -198,6 +248,16 @@ document.addEventListener("click", (event) => {
 	const target = _stwActionTarget(button, form);
 	event.preventDefault();
 	form?.reset?.();
+	const dialog = form?.closest?.("dialog") || button.closest?.("dialog");
+	const refresh = _stwResolveDialogRefresh(dialog, button, form, "stwreset");
+	if (refresh) {
+		const params = new URLSearchParams(refresh.isBlankTarget ? (dialog.dataset?.stwInitialSearch ?? "") : refresh.targetUrl.search);
+		for (const [key, value] of JSON.parse(button.dataset.stwParams || "[]")) {
+			params.set(key, value);
+		}
+		const qs = params.toString();
+		if (_stwSendDialogRefresh(refresh, qs ? `?${qs}` : "")) return;
+	}
 	_stwNavigateAction(target.href, button);
 });
 
@@ -299,6 +359,39 @@ document.addEventListener("submit", async (event) => {
 			bulkFormData.set("stwRows", JSON.stringify(changedRows));
 			formData = bulkFormData;
 		}
+		const dialog = form.closest?.("dialog");
+		const refresh = _stwResolveDialogRefresh(dialog, button, form, action);
+		if (refresh && (action === "stwfilter" || action === "stwsearch")) {
+			const params = new URLSearchParams(
+				action === "stwfilter"
+					? refresh.baseSearch
+					: (refresh.isBlankTarget ? "" : refresh.targetUrl.search)
+			);
+			if (action === "stwfilter" && !refresh.isBlankTarget) {
+				for (const [key, value] of refresh.targetUrl.searchParams.entries()) {
+					params.set(key, value);
+				}
+			}
+			for (const [key, value] of JSON.parse(button.dataset.stwParams || "[]")) {
+				params.set(key, value);
+			}
+			for (const [key, value] of formData.entries()) {
+				if (key.startsWith("stw") || value instanceof File) continue;
+				if (value.toString().trim()) {
+					params.set(key, value.toString());
+				} else if (action === "stwfilter") {
+					params.delete(key);
+				}
+			}
+			const qs = params.toString();
+			if (_stwSendDialogRefresh(refresh, qs ? `?${qs}` : "")) return;
+		}
+		if (refresh?.isBlankTarget) {
+			target.search = refresh.baseSearch;
+			for (const [key, value] of JSON.parse(button.dataset.stwParams || "[]")) {
+				target.searchParams.set(key, value);
+			}
+		}
 		formData.set("stwAction", action);
 		formData.set("stwActionToken", token);
 		formData.set("stwRedirect", target.href);
@@ -367,6 +460,10 @@ document.addEventListener("submit", async (event) => {
 			}
 			_stwNavigateAction(destination, button, target.href);
 			return;
+		}
+		if (refresh) {
+			const refreshSearch = new URL(response.url || target.href, window.location.href).search;
+			if (_stwSendDialogRefresh(refresh, refreshSearch)) return;
 		}
 		_stwNavigateAction(response.url || target.href, button, target.href);
 	} catch (error) {
@@ -794,7 +891,8 @@ function stwStartWebsocket() {
 			// Replace or delete existing element by id first (for modal/modeless, only replace an existing open dialog copy)
 			const isModalSection = data.section === "modal" || data.section === "message";
 			const dialogSection = isModalSection || data.section === "modeless";
-			const contentDocument = dialogSection && stwIsEmbedded ? window.top.document : document;
+			const isStudioDialog = dialogSection && typeof data.pathname === "string" && /^\/stws(?:\/|$)/.test(data.pathname);
+			const contentDocument = isStudioDialog && stwIsEmbedded ? window.top.document : document;
 			const existing = data.method === "PUT" ? contentDocument.getElementById(data.id) : null;
 			const element = dialogSection
 				? (existing?.closest?.("dialog") ? existing : null)
@@ -802,13 +900,37 @@ function stwStartWebsocket() {
 			if (element) {
 				const dialog = dialogSection ? element.closest("dialog") : null;
 				element.insertAdjacentHTML("afterend", data.body);
+				const inserted = element.nextElementSibling;
 				element.remove();
+				if (inserted?.dataset) {
+					if (typeof data.pathname === "string") inserted.dataset.stwPathname = data.pathname;
+					if (typeof data.search === "string") inserted.dataset.stwSearch = data.search;
+				}
+				if (dialog?.dataset && (!inserted || inserted.parentElement === dialog || isModalSection)) {
+					if (data.section) dialog.dataset.stwSection = data.section;
+					if (typeof data.search === "string") {
+						dialog.dataset.stwSearch = data.search;
+						if (dialog.dataset.stwInitialSearch === undefined) dialog.dataset.stwInitialSearch = data.search;
+					}
+				}
 				if (dialog && isModalSection) _stwSyncDialogExpandState(dialog);
 			} else if (dialogSection) {
-				if (window.self !== window.top && data.pathname?.startsWith("/stws/")) return;
+				if (stwIsEmbedded && isStudioDialog) return;
 
 				contentDocument.body.insertAdjacentHTML("afterbegin", `<dialog onclose="this.remove()">${data.body}</dialog>`);
 				const dialog = contentDocument.querySelector("dialog");
+				const inserted = dialog?.querySelector?.(":scope > article") || dialog?.firstElementChild || null;
+				if (inserted?.dataset) {
+					if (typeof data.pathname === "string") inserted.dataset.stwPathname = data.pathname;
+					if (typeof data.search === "string") inserted.dataset.stwSearch = data.search;
+				}
+				if (dialog?.dataset) {
+					if (data.section) dialog.dataset.stwSection = data.section;
+					if (typeof data.search === "string") {
+						dialog.dataset.stwSearch = data.search;
+						if (dialog.dataset.stwInitialSearch === undefined) dialog.dataset.stwInitialSearch = data.search;
+					}
+				}
 				if (dialog && data.section === "modal" && data.modalMenu === true)
 					_stwPrepareModalMenu(dialog);
 				if (isModalSection)

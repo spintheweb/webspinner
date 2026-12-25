@@ -166,7 +166,7 @@ class STWContent extends STWElement {
 				const styleAttr = typeof style === "string" && style.trim()
 					? ` style="${escapeAttribute(style.trim())}"`
 					: "";
-				HTML = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${(ref || this).cssClass || "stw" + this.type}"${styleAttr}>\n${heading ? `<h1${collapsible()}>${heading}${dialogControls(effectiveSection)}</h1>` : ""}\n${settings.has("header") ? `<header>${settings.get("header") || ""}</header>` : ""}\n<section>${HTML}</section>\n${settings.has("footer") ? `<footer>${settings.get("footer") || ""}</footer>` : ""}\n</article>`;
+				HTML = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" data-stw-pathname="${escapeAttribute(this.pathname(session))}" class="${(ref || this).cssClass || "stw" + this.type}"${styleAttr}>\n${heading ? `<h1${collapsible()}>${heading}${dialogControls(effectiveSection)}</h1>` : ""}\n${settings.has("header") ? `<header>${settings.get("header") || ""}</header>` : ""}\n<section>${HTML}</section>\n${settings.has("footer") ? `<footer>${settings.get("footer") || ""}</footer>` : ""}\n</article>`;
 			}
 		} catch (error) {
 			return this.errorResponse(error, session, ref);
