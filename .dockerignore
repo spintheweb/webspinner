@@ -2,7 +2,11 @@
 /.env
 /.env.*
 /.cert
-/.data
+/.data-local
+/.data/*
+!/.data/webbase.wbol
+!/.data/users.json
+!/.data/connectors.json
 /.git
 /node_modules
 /tests

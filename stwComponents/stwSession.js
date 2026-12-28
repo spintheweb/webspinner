@@ -19,6 +19,24 @@ import { appVersion, debugLog, envGet, readBooleanSetting } from "./stwConfig.js
 import { getOidcLabel, isOidcConfigured } from "./stwOidc.js";
 import { PlaceholderMap } from "./stwWBPL.js";
 
+function parseOrderByCookie(raw) {
+	const map = new Map();
+	if (typeof raw !== "string" || !raw.trim()) return map;
+	let parsed;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return map;
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return map;
+	for (const [key, value] of Object.entries(parsed)) {
+		if (key && typeof value === "string" && value.trim()) {
+			map.set(key, value.trim());
+		}
+	}
+	return map;
+}
+
 class STWSession {
 	sessionId;
 	remoteAddr;
@@ -30,6 +48,8 @@ class STWSession {
 	langs; // Accepted user languages (Accept-Language)
 	tz; // Timezone of the user
 	placeholders;
+	orderByCookies = new Map();
+	orderByOverrides = null;
 	dev; // If true STW Studio enabled
 	portal;
 	sockets = new Map(); // per-tab sockets
@@ -95,6 +115,12 @@ class STWSession {
 		this.placeholders.set("@@stwroles", Array.isArray(this.roles) ? this.roles.join(",") : "");
 	}
 
+	getOrderBy(contentUuid) {
+		if (!contentUuid) return "";
+		if (this.orderByOverrides?.has(contentUuid)) return this.orderByOverrides.get(contentUuid) || "";
+		return this.orderByCookies?.get(contentUuid) || "";
+	}
+
 	/**
     * Placeholders reppresent server side data accessible to contents. Each request received by the server resets the placeholder,
     * then, the content being rendered cycles each record of the record set. 
@@ -106,10 +132,20 @@ class STWSession {
 		if (obj instanceof Request) {
 			const language = this.placeholders.get("@@stwlanguage");
 			this.placeholders.clear();
+			this.orderByCookies = new Map();
 			const url = new URL(obj.url);
-			url.searchParams.forEach((value2, key) => this.placeholders.set(`@${key.toLowerCase()}`, value2));
+			url.searchParams.forEach((value2, key) => {
+				if (key.toLowerCase() === "stworderby") return;
+				this.placeholders.set(`@${key.toLowerCase()}`, value2);
+			});
 			const cookies = getCookies(obj.headers);
-			Object.keys(cookies).forEach((key) => this.placeholders.set(`@${key.toLowerCase()}`, cookies[key]));
+			Object.keys(cookies).forEach((key) => {
+				if (key.toLowerCase() === "stworderby") {
+					this.orderByCookies = parseOrderByCookie(cookies[key]);
+					return;
+				}
+				this.placeholders.set(`@${key.toLowerCase()}`, cookies[key]);
+			});
 			this.placeholders.set("@@query_string", url.search.slice(1));
 			for (const [key, value2] of obj.headers)
 				this.placeholders.set(`@@${key.toLowerCase()}`, value2);
@@ -124,5 +160,6 @@ class STWSession {
 }
 
 export {
-	STWSession
+	STWSession,
+	parseOrderByCookie
 };

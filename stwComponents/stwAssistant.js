@@ -1163,12 +1163,13 @@ async function executeAssistant(session, resource, method, fields = {}, fetchImp
 	throw new TypeError(`Unsupported assistant resource: ${route}`);
 }
 
-function jsonResponse(body, status = 200) {
+function jsonResponse(body, status = 200, extraHeaders = {}) {
 	return secureResponse(JSON.stringify(body), {
 		status,
 		headers: {
 			"Content-Type": "application/json",
-			"Cache-Control": "private, no-store"
+			"Cache-Control": "private, no-store",
+			...extraHeaders
 		}
 	});
 }
@@ -1350,7 +1351,7 @@ async function handleAssistantAdmin(request, session, { fetchImpl = fetch, spawn
 		if (request.method === "GET") {
 			return jsonResponse(await readAssistantAdminState(fetchImpl));
 		}
-		if (request.method === "PATCH") {
+		if (request.method === "PATCH" || request.method === "PUT") {
 			const body = await request.json();
 			const patch = validateAssistantConfigPatch(body);
 			if (patch.ALLOW_AI === "true") {
@@ -1441,7 +1442,7 @@ async function handleAssistantAdmin(request, session, { fetchImpl = fetch, spawn
 			}
 			return jsonResponse({ error: `Unsupported assistant admin action: ${action || "(none)"}` }, 400);
 		}
-		return jsonResponse({ error: "Method not allowed" }, 405);
+		return jsonResponse({ error: "Method not allowed" }, 405, { Allow: "GET, POST, PUT, PATCH" });
 	} catch (error) {
 		const status = error instanceof TypeError || error instanceof SyntaxError ? 400 : 502;
 		return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, status);

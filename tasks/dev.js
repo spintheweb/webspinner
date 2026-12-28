@@ -1,7 +1,7 @@
 /**
  * @fileoverview Starts local development tasks for Webspinner.
  *
- * Launches file watchers for CSS merging and syncing the WBOL schema.
+ * Launches file watchers for CSS merging, client JS minification, and syncing the WBOL schema.
  * Usage: `node tasks/dev.js`
  *
  * @author Giancarlo Trevisan
@@ -16,6 +16,21 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 // Import the merge-css watcher as a promise
 import "./merge-css.js";
+import { minifyClient } from "./minify.js";
+
+const clientSourceDir = fileURLToPath(new URL("../stwScripts", import.meta.url));
+let clientMinifyTimer;
+
+await minifyClient();
+watch(clientSourceDir, (_event, filename) => {
+	if (!filename || !filename.toString().endsWith(".js")) return;
+	if (clientMinifyTimer) clearTimeout(clientMinifyTimer);
+	clientMinifyTimer = setTimeout(() => {
+		clientMinifyTimer = undefined;
+		void minifyClient().catch((error) => console.error("Client JS minification failed:", error));
+	}, 200);
+});
+console.log(`Watching ${clientSourceDir} for JS changes...`);
 
 const schemaSource = fileURLToPath(new URL("../../schemas/wbol.xsd", import.meta.url));
 const schemaTarget = fileURLToPath(new URL("../public/schemas/wbol.xsd", import.meta.url));

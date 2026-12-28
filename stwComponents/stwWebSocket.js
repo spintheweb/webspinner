@@ -36,6 +36,7 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 	cancelSessionCleanup(session);
 	session.sockets.set(tabId, socket);
 	const unregisterStudioConnection = registerStudioConnection(socket, session);
+	const socketOrderBy = new Map();
 
 	let heartbeat;
 	if (typeof socket.ping === "function" && typeof socket.terminate === "function") {
@@ -82,6 +83,7 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 			}
 			const syntheticRequest = new Request(url2, { headers: request.headers });
 			const requestSession = Object.assign(Object.create(Object.getPrototypeOf(session)), session);
+			requestSession.orderByOverrides = socketOrderBy;
 			requestSession.placeholders = new PlaceholderMap(session.placeholders);
 			requestSession.setPlaceholders(syntheticRequest);
 			if (data.method === "HEAD") {
@@ -101,6 +103,10 @@ function handleWebSocket(request, socket, session, stwSessions, heartbeatInterva
 			let resourcesToProcess = [];
 			let resolved = STWPortal.instance.resolve(requestSession, data.resource);
 			let element = resolved?.element || null;
+			if (data.method === "PATCH" && typeof options.orderby === "string") {
+				const targetUuid = resolved?.node?.uuid || data.resource;
+				socketOrderBy.set(targetUuid, options.orderby.trim());
+			}
 			let studioActivated = false, studioPreviewUrl;
 			if (data.method === "HEAD" && options.activateStudio === true &&
 				url2.origin === url.origin && /^\/stws(?:\/|$)/.test(url2.pathname) &&

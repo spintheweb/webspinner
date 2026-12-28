@@ -116,7 +116,7 @@ The WBLL setting `\s('mode="topographic" ')` fixes the map style to `standard`, 
 
 The expand control fills the browser window; use it again or press Escape to restore the map.
 
-For connector records, set `field` to the coordinate field, e.g. `\s('field="latlng" ')`. Each value must be a `latitude, longitude` string; the remaining layout is rendered for each marker's popup using that record's placeholders. Missing fields or invalid coordinates produce a content error. The map fits the markers, or retains its default view when there are no records.
+For connector records, set `field` to the coordinate field, e.g., `\s('field="latlng" ')`. Each value must be a `latitude, longitude` string; the remaining layout is rendered for each marker's popup using that record's placeholders. Missing fields or invalid coordinates produce a content error. The map fits the markers, or retains its default view when there are no records.
 
 ---
 

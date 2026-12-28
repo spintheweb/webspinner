@@ -21,6 +21,7 @@
 import { STWConnectors } from "../stwComponents/stwConnectors.js";
 import { STWElement } from "./stwElement.js";
 import { STWLayout, parseSettingBoolean } from "../stwComponents/stwWBLL.js";
+import { PlaceholderMap } from "../stwComponents/stwWBPL.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
 import { debugLog } from "../stwComponents/stwConfig.js";
 import { localizedEntry } from "../stwComponents/stwLocalization.js";
@@ -136,19 +137,27 @@ class STWContent extends STWElement {
 		let settings, HTML, records;
 		try {
 			const layout = this.getLayout(session);
-			records = await STWConnectors.command(session, this);
+			const orderKey = ref?.uuid || this.uuid;
+			const orderBy = typeof session.getOrderBy === "function" ? session.getOrderBy(orderKey) : "";
+			const contentPlaceholders = new PlaceholderMap(session.placeholders);
+			if (orderBy) contentPlaceholders.set("@stworderby", orderBy);
+			else contentPlaceholders.delete("@stworderby");
+			const querySession = Object.assign(Object.create(Object.getPrototypeOf(session)), session, {
+				placeholders: contentPlaceholders
+			});
+			records = await STWConnectors.command(querySession, this);
 			records.fields = records.fields.filter((field) => !field.toLowerCase().startsWith("stw"));
-			const placeholders = new Map(session.placeholders);
+			const placeholders = new Map(querySession.placeholders);
 			placeholders.set("@@stwrows", String(records.rows.length));
 			if (records.rows.length)
 				records.fields.forEach((field) => {
 					const value = records.rows[0]?.[field];
 					placeholders.set(`@@${field.toLowerCase()}`, value === 0 ? "0" : value || "");
 				});
-			settings = (await layout.render(records.fields, placeholders, session)).settings;
+			settings = (await layout.render(records.fields, placeholders, querySession)).settings;
 			if (settings.get("visible") === "false")
 				return secureResponse(null, { status: 204 });
-			HTML = await this.render(request, session, records, placeholders, ref, settings);
+			HTML = await this.render(request, querySession, records, placeholders, ref, settings);
 			if (HTML?.includes("data-stw-action-token") && !/<form\b/i.test(HTML)) {
 				HTML = `<form id="stwFA${this.uuid}"><input type="hidden" name="stwOrigin" value="${this.uuid}"></form>${HTML}`;
 			}
@@ -160,7 +169,7 @@ class STWContent extends STWElement {
 				? settings.get("caption")
 				: isPromotedModal ? (this.localize(session, "name") || this.type) : "";
 			if (!HTML) {
-				HTML = settings.has("nodata") ? `<article id="${this.uuid}" data-sequence="${this.sequence}" class="stwNoData">${settings.get("nodata") || ""}</article>` : "";
+				HTML = settings.has("nodata") ? `<article id="${this.uuid}" data-sequence="${this.sequence}" data-stw-pathname="${escapeAttribute(this.pathname(session))}" class="stwNoData">${settings.get("nodata") || ""}</article>` : "";
 			} else {
 				const style = settings.get("style");
 				const styleAttr = typeof style === "string" && style.trim()

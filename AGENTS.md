@@ -27,9 +27,10 @@ deployment documentation.
   ordering sectioned contents by `sequence` (e.g., in `stwPage.js` or
   `stwWebSocket.js`), compare numerically (`"2"` before `"10"`) and preserve
   first-seen section order.
-- Keep `public/scripts/stwClient.js` strictly generic: never add webbase- or
+- Keep `stwScripts/stwClient.js` strictly generic: never add webbase- or
   webbaselet-specific code, and never modify `stwClient.js` when developing
-  WBOL fragments. Keep Studio `modal`/`modeless` dialogs (`/stws/...`) mounted
+  WBOL fragments. Rebuild `public/scripts/stwClient.js` via
+  `npm run build:client` (or `npm run dev:tasks`) after editing it. Keep Studio `modal`/`modeless` dialogs (`/stws/...`) mounted
   directly on `window.top.document`, separate from portal dialogs which mount
   on their own `document` (or preview iframe when `stwIsEmbedded`). Preserve
   the in-dialog button refresh semantics documented in

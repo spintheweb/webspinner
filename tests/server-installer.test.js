@@ -62,3 +62,92 @@ test("Linux installer stops when the Node.js version cannot be read", { skip: pr
 	assert.match(result.stderr, /Unable to determine Node\.js version at node/);
 	assert.doesNotMatch(result.stdout, /PREREQUISITES_PASSED/);
 });
+
+test("Deployments align on .data and .sample with embedded initSql", async () => {
+	const { DOMParser } = await import("@xmldom/xmldom");
+	const { existsSync } = await import("node:fs");
+	const root = new URL("../", import.meta.url);
+
+	// Old redundant seed folders must be removed.
+	assert.equal(existsSync(new URL("deployment/seed", root)), false);
+	assert.equal(existsSync(new URL("deployment/docker", root)), false);
+
+	// Starter .data and ACME .sample webbase.wbol parse cleanly.
+	const parser = new DOMParser();
+	const dataXml = readFileSync(new URL(".data/webbase.wbol", root), "utf8");
+	const sampleXml = readFileSync(new URL(".sample/webbase.wbol", root), "utf8");
+	assert.equal(parser.parseFromString(dataXml, "application/xml").getElementsByTagName("parsererror").length, 0);
+	const sampleDoc = parser.parseFromString(sampleXml, "application/xml");
+	assert.equal(sampleDoc.getElementsByTagName("parsererror").length, 0);
+
+	// .sample/webbase.wbol metadata contains valid JSON with non-empty initSql.
+	let metaEl = null;
+	for (let i = 0; i < sampleDoc.documentElement.childNodes.length; i++) {
+		const n = sampleDoc.documentElement.childNodes[i];
+		if (n.nodeType === 1 && n.localName === "metadata") { metaEl = n; break; }
+	}
+	assert.ok(metaEl, ".sample/webbase.wbol must have root <metadata>");
+	let textEl = null;
+	for (let i = 0; i < metaEl.childNodes.length; i++) {
+		const n = metaEl.childNodes[i];
+		if (n.nodeType === 1 && n.localName === "text") { textEl = n; break; }
+	}
+	assert.ok(textEl, ".sample/webbase.wbol <metadata> must have <text>");
+	const meta = JSON.parse(textEl.textContent || "{}");
+	assert.equal(typeof meta.initSql, "string");
+	assert.match(meta.initSql, /CREATE TABLE IF NOT EXISTS acme_products/);
+
+	// Canonical connectors.json files must be empty arrays (no credentials).
+	assert.deepEqual(JSON.parse(readFileSync(new URL(".data/connectors.json", root), "utf8")), []);
+	assert.deepEqual(JSON.parse(readFileSync(new URL(".sample/connectors.json", root), "utf8")), []);
+
+	// All 3 deployment definitions reference .data and .sample, not removed seed dirs.
+	const dockerfile = readFileSync(new URL("deployment/Dockerfile", root), "utf8");
+	const entrypoint = readFileSync(new URL("deployment/entrypoint.sh", root), "utf8");
+	const winScript = readFileSync(new URL("deployment/build-windows.ps1", root), "utf8");
+	for (const [name, text] of [["Dockerfile", dockerfile], ["entrypoint.sh", entrypoint], ["build-server.sh", source], ["build-windows.ps1", winScript]]) {
+		assert.doesNotMatch(text, /deployment[\\/](seed|docker)(?!\.env)\b/, `${name} must not reference removed seed directories`);
+		assert.match(text, /\.sample/, `${name} must reference .sample`);
+	}
+	assert.match(entrypoint, /EXIT_CODE.*42/);
+	assert.match(winScript, /Install-PostgresServer/);
+});
+
+test("/wbol/server and /wbol/server/restart require root and invoke restart handler", async () => {
+	const { handleWbolApi, registerRestartHandler } = await import("../stwComponents/stwWBOLApi.js");
+	const { STWSession } = await import("../stwComponents/stwSession.js");
+	const { STWPortal } = await import("../stwElements/stwPortal.js");
+
+	const makeSess = (id, roles) => {
+		const s = new STWSession(id, {}, STWPortal.instance);
+		s.roles = roles;
+		return s;
+	};
+
+	for (const roles of [["guest"], ["user"], ["administrator"], ["developer"], ["leaddeveloper"]]) {
+		const getRes = await handleWbolApi(new Request("http://localhost/wbol/server"), makeSess(`srv-${roles[0]}`, roles));
+		assert.equal(getRes.status, 403, `GET /wbol/server must deny ${roles.join(",")}`);
+		const postRes = await handleWbolApi(new Request("http://localhost/wbol/server/restart", { method: "POST" }), makeSess(`rst-${roles[0]}`, roles));
+		assert.equal(postRes.status, 403, `POST /wbol/server/restart must deny ${roles.join(",")}`);
+	}
+
+	const rootRes = await handleWbolApi(new Request("http://localhost/wbol/server"), makeSess("srv-root", ["root"]));
+	assert.equal(rootRes.status, 200);
+	const body = await rootRes.json();
+	assert.equal(body.dataDir, "./.data");
+	assert.equal(body.sampleDir, "./.sample");
+	assert.ok(["data", "sample", "custom"].includes(body.active));
+
+	registerRestartHandler(null);
+	const unavailableRes = await handleWbolApi(new Request("http://localhost/wbol/server/restart", { method: "POST" }), makeSess("rst-root-unavail", ["root"]));
+	assert.equal(unavailableRes.status, 503);
+
+	let called = 0;
+	registerRestartHandler(() => { called += 1; });
+	const okRes = await handleWbolApi(new Request("http://localhost/wbol/server/restart", { method: "POST" }), makeSess("rst-root-ok", ["root"]));
+	assert.equal(okRes.status, 202);
+	assert.deepEqual(await okRes.json(), { restarting: true });
+	await new Promise((r) => setTimeout(r, 250));
+	assert.equal(called, 1);
+	registerRestartHandler(null);
+});

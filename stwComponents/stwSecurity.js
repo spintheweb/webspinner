@@ -454,18 +454,30 @@ const STWSecurity = new class {
 	}
 
 	/**
-	 * Lists mandatory, assigned, and element-visibility roles.
+	 * Lists mandatory, portal-registered, assigned, and element/option-visibility roles.
 	 *
 	 * @returns {Promise<string[]>} Sorted unique role names.
 	 */
-	async listRoles() {
+	async listRoles(portal = null) {
 		const roles = new Set(mandatoryRoles);
+		if (portal?.visibility) {
+			for (const role of portal.visibility.keys()) roles.add(role);
+		}
 		for (const user of await this.readUsers()) {
 			for (const role of user.roles.split(",").map((entry) => entry.trim()).filter(Boolean)) roles.add(role);
 		}
+		const collectOptionRoles = (options) => {
+			for (const option of options || []) {
+				if (option?.visibility && typeof option.visibility === "object") {
+					for (const role of Object.keys(option.visibility)) roles.add(role);
+				}
+				collectOptionRoles(option?.options);
+			}
+		};
 		for (const element of STWIndex.values()) {
 			if (element instanceof STWElement) {
 				for (const role of element.visibility.keys()) roles.add(role);
+				collectOptionRoles(element.options);
 			}
 		}
 		return [...roles].sort();
@@ -477,7 +489,7 @@ const STWSecurity = new class {
 	 * @returns {Promise<string[]>} Sorted custom role names.
 	 */
 	async listCustomRoles(portal) {
-		return [...portal.visibility.keys()].filter((role) => !mandatoryRoles.includes(role)).sort();
+		return (await this.listRoles(portal)).filter((role) => !mandatoryRoles.includes(role));
 	}
 
 	/**
@@ -489,13 +501,14 @@ const STWSecurity = new class {
 	 */
 	async createRole(role, portal) {
 		this.validateRole(role);
-		if (mandatoryRoles.includes(role) || portal.visibility.has(role)) throw new Error("Role already exists");
+		const existing = await this.listCustomRoles(portal);
+		if (mandatoryRoles.includes(role) || existing.includes(role)) throw new Error("Role already exists");
 		portal.visibility.set(role, false);
 		portal.markModified();
 	}
 
 	/**
-	 * Renames a registered custom role after updating user assignments.
+	 * Renames a custom role after updating user assignments.
 	 *
 	 * @param {string} role Existing role name.
 	 * @param {string} newRole Replacement role name.
@@ -504,8 +517,9 @@ const STWSecurity = new class {
 	async renameRole(role, newRole, portal) {
 		this.validateRole(newRole);
 		if (mandatoryRoles.includes(role)) throw new Error("Mandatory roles cannot be renamed");
-		if (!portal.visibility.has(role)) throw new Error("Role not found");
-		if (mandatoryRoles.includes(newRole) || portal.visibility.has(newRole)) throw new Error("Role already exists");
+		const existing = await this.listCustomRoles(portal);
+		if (!existing.includes(role)) throw new Error("Role not found");
+		if (mandatoryRoles.includes(newRole) || existing.includes(newRole)) throw new Error("Role already exists");
 		const users = await this.readUsers();
 		for (const user of users) {
 			user.roles = user.roles.split(",").map((entry) => entry.trim() === role ? newRole : entry.trim()).filter(
@@ -513,21 +527,22 @@ const STWSecurity = new class {
 			).join(",");
 		}
 		await this.writeUsers(users);
-		const visible = portal.visibility.get(role);
+		const visible = portal.visibility.has(role) ? portal.visibility.get(role) : false;
 		portal.visibility.delete(role);
 		portal.visibility.set(newRole, visible);
 		portal.markModified();
 	}
 
 	/**
-	 * Deletes a registered custom role after removing its user assignments.
+	 * Deletes a custom role after removing its user assignments.
 	 *
 	 * @param {string} role Role name.
 	 * @returns {Promise<void>}
 	 */
 	async deleteRole(role, portal) {
 		if (mandatoryRoles.includes(role)) throw new Error("Mandatory roles cannot be deleted");
-		if (!portal.visibility.has(role)) throw new Error("Role not found");
+		const existing = await this.listCustomRoles(portal);
+		if (!existing.includes(role)) throw new Error("Role not found");
 		const users = await this.readUsers();
 		for (const user of users) {
 			user.roles = user.roles.split(",").map((entry) => entry.trim()).filter((entry) => entry && entry !== role).join(",");

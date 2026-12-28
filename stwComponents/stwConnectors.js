@@ -30,7 +30,19 @@ import { localizedValue } from "./stwLocalization.js";
 
 const reservedConnectorIds = new Set(["json", "node", "wbol", "assistant", "names", "reconnect"]);
 const connectorContext = new AsyncLocalStorage();
-const connectorLanguages = new Set(["text", "html", "css", "javascript", "json", "wbll", "sql"]);
+const CONNECTOR_LANGUAGE_PATTERN = /^[a-z0-9][a-z0-9._+-]{0,63}$/i;
+const suggestedConnectorLanguages = Object.freeze(["sql", "jsonata", "xpath", "json", "javascript", "graphql", "dax", "ldap", "text"]);
+
+function normalizeConnectorLanguage(language) {
+	if (language === void 0) return "text";
+	if (typeof language !== "string") throw new TypeError("Connector language must be a string");
+	const trimmed = language.trim().toLowerCase();
+	if (!trimmed) return "text";
+	if (!CONNECTOR_LANGUAGE_PATTERN.test(trimmed)) {
+		throw new TypeError(`Invalid connector language: ${language}`);
+	}
+	return trimmed;
+}
 const CONNECTION_SCHEMES = new Map([
 	["http", "api"],
 	["https", "api"],
@@ -640,8 +652,12 @@ function validateConnectorIdentities(configurations) {
 		if (typeof configuration.name !== "string" || !configuration.name.trim()) {
 			throw new TypeError(`Connector "${configuration.id}" requires a name`);
 		}
-		if (configuration.language !== void 0 && !connectorLanguages.has(configuration.language)) {
-			throw new TypeError(`Connector "${configuration.id}" has an unsupported language: ${configuration.language}`);
+		if (configuration.language !== void 0) {
+			try {
+				normalizeConnectorLanguage(configuration.language);
+			} catch {
+				throw new TypeError(`Connector "${configuration.id}" has an invalid language: ${configuration.language}`);
+			}
 		}
 		if (ids.has(configuration.id)) throw new TypeError(`Duplicate connector ID: ${configuration.id}`);
 		ids.add(configuration.id);
@@ -662,7 +678,7 @@ class STWConnectors {
 			validateConnectorIdentities(configurations);
 			return configurations.map(configuration => ({
 				...configuration,
-				language: configuration.language ?? "text"
+				language: normalizeConnectorLanguage(configuration.language)
 			}));
 		} catch (error) {
 			if (isNotFoundError(error)) return [];
@@ -1044,7 +1060,7 @@ class STWConnectors {
 			return await executeAssistantConnector(session, command, method, fields);
 		}
 		if (connector === "node") {
-			return await executeNodeConnector({ id: "node", host: envGet("NODE_LAUNCHER") }, WBPL(command, session.placeholders));
+			return await executeNodeConnector({ id: "node", host: envGet("NODE_LAUNCHER") }, WBPL(command, session.placeholders, { escape: "backslash" }));
 		}
 		await this.initialize();
 		const resolved = this.resolveConnectorId(connector, session);
@@ -1062,7 +1078,7 @@ class STWConnectors {
 			return await executeSmtpAction(configuration, WBPL(command, session.placeholders), fields);
 		}
 		if (configuration.type === "node") {
-			return await executeNodeConnector(configuration, WBPL(command, session.placeholders));
+			return await executeNodeConnector(configuration, WBPL(command, session.placeholders, { escape: "backslash" }));
 		}
 		if (configuration.type === "fs") {
 			throw new TypeError("Filesystem connectors are read-only");
@@ -1124,7 +1140,7 @@ class STWConnectors {
 		if (!isDatabaseConnection(connection)) {
 			throw new TypeError(`Connector "${content.connector}" does not support database CRUD`);
 		}
-		const command = WBPL(content.query, session.placeholders);
+		const command = WBPL(content.query, session.placeholders, connection.type === "mongodb" ? { escape: "backslash" } : undefined);
 		if (connection.type === "mongodb") {
 			return await executeMongoCrud(connection, command, operation, submittedFields, keyField || "_id");
 		}
@@ -1168,7 +1184,7 @@ class STWConnectors {
 		try {
 			if (content.connector === "node") {
 				connectorType = "node";
-				return await executeNodeConnector({ id: "node", host: envGet("NODE_LAUNCHER") }, WBPL(content.query, session.placeholders));
+				return await executeNodeConnector({ id: "node", host: envGet("NODE_LAUNCHER") }, WBPL(content.query, session.placeholders, { escape: "backslash" }));
 			}
 			if (content.connector === "wbol") {
 				return await executeWbolConnector(session, content.params, "GET", {}, content.query);
@@ -1200,9 +1216,9 @@ class STWConnectors {
 			} else if (configuration.type === "fs") {
 				return await executeFsQuery(session, configuration, content.query);
 			} else if (configuration.type === "node") {
-				records = await executeNodeConnector(configuration, WBPL(content.query, session.placeholders));
+				records = await executeNodeConnector(configuration, WBPL(content.query, session.placeholders, { escape: "backslash" }));
 			} else if (isDatabaseConnection(configuration)) {
-				const command = WBPL(content.query, session.placeholders);
+				const command = WBPL(content.query, session.placeholders, configuration.type === "mongodb" ? { escape: "backslash" } : undefined);
 				if (configuration.type === "mongodb") {
 					records = await executeMongoQuery(configuration, command);
 				} else if (configuration.type === "mysql") {
@@ -1562,7 +1578,7 @@ function quoteIdentifier(identifier, type) {
 	}).join(".");
 }
 async function fetchAPIData(session, content, connector) {
-	const query = WBPL(content.query, session.placeholders);
+	const query = WBPL(content.query, session.placeholders, { escape: "backslash" });
 	const expr = jsonata(query);
 	const url = resolveApiUrl(connector.host, WBPL(content.params, session.placeholders));
 	const baseOrigin = new URL(connector.host).origin;
@@ -1676,7 +1692,7 @@ async function executeWbolConnector(session, command, method, fields = {}, query
 		throw new Error(typeof data?.error === "string" ? data.error : `WBOL API request failed with status ${response.status}`);
 	}
 	if (query !== undefined) {
-		data = await jsonata(WBPL(query, session.placeholders)).evaluate(data, {
+		data = await jsonata(WBPL(query, session.placeholders, { escape: "backslash" })).evaluate(data, {
 			stwlogin: session.user,
 			stwplaceholder: (name) => {
 				const value = session.placeholders?.get(String(name ?? ""));
@@ -1684,11 +1700,15 @@ async function executeWbolConnector(session, command, method, fields = {}, query
 			}
 		});
 	}
+	const keyValue = method !== "GET" && data && typeof data === "object" && !Array.isArray(data)
+		? (data.uuid ?? data.id ?? data.role ?? data.user)
+		: undefined;
 	const rows = data === undefined ? [] : Array.isArray(data) ? data : [data];
 	return {
 		affectedRows: rows.length,
 		fields: rows[0] && typeof rows[0] === "object" ? Object.keys(rows[0]) : [],
-		rows
+		rows,
+		...(keyValue !== undefined ? { keyValue } : {})
 	};
 }
 async function executeAssistantConnector(session, command, method, fields = {}, query) {
@@ -1698,7 +1718,7 @@ async function executeAssistantConnector(session, command, method, fields = {}, 
 	}
 	const { executeAssistant } = await import("./stwAssistant.js");
 	let data = await executeAssistant(session, resource, method, fields);
-	if (query !== undefined) data = await jsonata(WBPL(query, session.placeholders)).evaluate(data);
+	if (query !== undefined) data = await jsonata(WBPL(query, session.placeholders, { escape: "backslash" })).evaluate(data);
 	const rows = data === undefined ? [] : Array.isArray(data) ? data : [data];
 	return {
 		affectedRows: rows.length,
@@ -1707,5 +1727,5 @@ async function executeAssistantConnector(session, command, method, fields = {}, 
 	};
 }
 export {
-	STWConnectors, assertConnectorId, connectorLanguages, inferConnectorType, parseConnectorConnection, resolveApiUrl, resolveConnectorConfiguration
+	STWConnectors, assertConnectorId, inferConnectorType, normalizeConnectorLanguage, parseConnectorConnection, resolveApiUrl, resolveConnectorConfiguration, suggestedConnectorLanguages
 };

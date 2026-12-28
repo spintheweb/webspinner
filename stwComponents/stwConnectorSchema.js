@@ -641,18 +641,7 @@ async function collectConnectorSchemas({
 	maxTables = DEFAULT_MAX_TABLES,
 	maxColumns = DEFAULT_MAX_COLUMNS
 } = {}) {
-	const schemas = [
-		{ id: "json", name: "json", type: "builtin", language: "json", description: "Inline JSON array/object in query" },
-		{
-			id: "wbol",
-			name: "wbol",
-			type: "builtin",
-			language: "text",
-			description: "Built-in WBOL API with JSONata query",
-			endpoints: ["/", "/content-types", "/connectors/names", "/roles", "/roles/visibility", "/session"]
-		},
-		{ id: "node", name: "node", type: "builtin", language: "javascript", description: "Node script outputting JSON to stdout" }
-	];
+	const schemas = [];
 
 	let configs = [];
 	try {
@@ -688,7 +677,7 @@ async function collectConnectorSchemas({
 			id: cfg.id,
 			name: cfg.name || cfg.id,
 			type: cfg.type,
-			language: cfg.language || (["mysql", "postgres", "mssql"].includes(cfg.type) ? "sql" : cfg.type === "mongodb" ? "json" : "text")
+			language: cfg.language || (["mysql", "postgres", "mssql"].includes(cfg.type) ? "sql" : ["mongodb", "imap", "fs"].includes(cfg.type) ? "json" : cfg.type === "api" ? "jsonata" : cfg.type === "node" ? "javascript" : "text")
 		};
 		if (typeof cfg.description === "string" && cfg.description.trim()) {
 			entry.description = cfg.description.trim().slice(0, 300);

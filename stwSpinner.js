@@ -24,7 +24,8 @@ import { cancelSessionCleanup, readSessionTimeout, startSessionCleanup, touchSes
 import { STWPortal } from "./stwElements/stwPortal.js";
 import { handleHttp } from "./stwComponents/stwHttpHandler.js";
 import { handleWebSocket } from "./stwComponents/stwWebSocket.js";
-import { releaseSessionBlocks } from "./stwComponents/stwWBOLApi.js";
+import { registerRestartHandler, releaseSessionBlocks } from "./stwComponents/stwWBOLApi.js";
+import { stopManagedAssistant } from "./stwComponents/stwAssistant.js";
 import { loadLinkedWebbaselets } from "./stwComponents/stwLinkedWebbaselets.js";
 import { getWBOLExportSources } from "./stwComponents/stwWBOLExport.js";
 
@@ -94,6 +95,30 @@ const upgradeCookies = new WeakMap();
 const stwSessions = new Map();
 const sessionTimeoutMs = readSessionTimeout();
 startSessionCleanup(stwSessions, sessionTimeoutMs);
+
+let restarting = false;
+registerRestartHandler(async () => {
+	if (restarting) return;
+	restarting = true;
+	const forceExit = setTimeout(() => process.exit(42), 2000);
+	forceExit.unref?.();
+	try {
+		await stopManagedAssistant();
+	} catch {
+	}
+	for (const client of websocketServer.clients) {
+		try {
+			client.close(1012, "Server restarting");
+		} catch {
+		}
+	}
+	await Promise.all([
+		new Promise((resolveClose) => websocketServer.close(() => resolveClose())),
+		new Promise((resolveClose) => server.close(() => resolveClose()))
+	]);
+	clearTimeout(forceExit);
+	process.exit(42);
+});
 
 websocketServer.on("headers", (headers, incoming) => {
 	const cookie = upgradeCookies.get(incoming);

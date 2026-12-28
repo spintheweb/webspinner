@@ -105,8 +105,9 @@ cp stwSpinner.js "$PAYLOAD_DIR/"
 cp -r stwComponents stwContents stwElements "$PAYLOAD_DIR/"
 cp -r webbaselets "$PAYLOAD_DIR/"
 cp -r public "$PAYLOAD_DIR/"
-mkdir -p "$PAYLOAD_DIR/.data"
-cp deployment/seed/connectors.json deployment/seed/users.json deployment/seed/webbase.wbol "$PAYLOAD_DIR/.data/"
+mkdir -p "$PAYLOAD_DIR/.data" "$PAYLOAD_DIR/.sample"
+cp .data/connectors.json .data/users.json .data/webbase.wbol "$PAYLOAD_DIR/.data/"
+cp .sample/connectors.json .sample/users.json .sample/webbase.wbol "$PAYLOAD_DIR/.sample/"
 cp package.json package-lock.json "$PAYLOAD_DIR/"
 cp LICENSE "$PAYLOAD_DIR/"
 cp README.md "$PAYLOAD_DIR/"
@@ -742,7 +743,7 @@ tail -n+$ARCHIVE_LINE "$0" | base64 -d | tar -xzf - -C "$TEMP_EXTRACT" --strip-c
 # In upgrade mode, selectively copy files
 if [ "$UPGRADE_MODE" = true ]; then
   # Update core Webspinner files only
-  rm -rf "$INSTALL_DIR/dist" "$INSTALL_DIR/stwComponents" "$INSTALL_DIR/stwContents" "$INSTALL_DIR/stwElements" "$INSTALL_DIR/stwStyles"
+  rm -rf "$INSTALL_DIR/dist" "$INSTALL_DIR/stwComponents" "$INSTALL_DIR/stwContents" "$INSTALL_DIR/stwElements" "$INSTALL_DIR/stwScripts" "$INSTALL_DIR/stwStyles"
   cp "$TEMP_EXTRACT/stwSpinner.js" "$INSTALL_DIR/"
   cp -r "$TEMP_EXTRACT/stwComponents" "$TEMP_EXTRACT/stwContents" "$TEMP_EXTRACT/stwElements" "$INSTALL_DIR/"
   cp "$TEMP_EXTRACT/package.json" "$TEMP_EXTRACT/package-lock.json" "$INSTALL_DIR/"
@@ -783,20 +784,18 @@ else
   cp -r "$TEMP_EXTRACT"/* "$INSTALL_DIR/"
 fi
 
-# Ensure essential data files exist; copy from payload if missing (both install and upgrade)
-mkdir -p "$INSTALL_DIR/.data"
-if [ ! -f "$INSTALL_DIR/.data/connectors.json" ] && [ -f "$TEMP_EXTRACT/.data/connectors.json" ]; then
-  cp "$TEMP_EXTRACT/.data/connectors.json" "$INSTALL_DIR/.data/"
-  echo "Copied missing .data/connectors.json from payload"
-fi
-if [ ! -f "$INSTALL_DIR/.data/users.json" ] && [ -f "$TEMP_EXTRACT/.data/users.json" ]; then
-  cp "$TEMP_EXTRACT/.data/users.json" "$INSTALL_DIR/.data/"
-  echo "Copied missing .data/users.json from payload"
-fi
-if [ ! -f "$INSTALL_DIR/.data/webbase.wbol" ] && [ -f "$TEMP_EXTRACT/.data/webbase.wbol" ]; then
-  cp "$TEMP_EXTRACT/.data/webbase.wbol" "$INSTALL_DIR/.data/"
-  echo "Copied missing .data/webbase.wbol from payload"
-fi
+# Ensure essential data and sample files exist; copy from payload if missing (both install and upgrade)
+mkdir -p "$INSTALL_DIR/.data" "$INSTALL_DIR/.sample"
+for f in connectors.json users.json webbase.wbol; do
+  if [ ! -f "$INSTALL_DIR/.data/$f" ] && [ -f "$TEMP_EXTRACT/.data/$f" ]; then
+    cp "$TEMP_EXTRACT/.data/$f" "$INSTALL_DIR/.data/"
+    echo "Copied missing .data/$f from payload"
+  fi
+  if [ ! -f "$INSTALL_DIR/.sample/$f" ] && [ -f "$TEMP_EXTRACT/.sample/$f" ]; then
+    cp "$TEMP_EXTRACT/.sample/$f" "$INSTALL_DIR/.sample/"
+    echo "Copied missing .sample/$f from payload"
+  fi
+done
 
 # Clean up temp directory
 rm -rf "$TEMP_EXTRACT"
@@ -977,25 +976,58 @@ DB_PASS=$(openssl rand -hex 24)
 su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE USER $DB_USER WITH PASSWORD '$DB_PASS';\""
 su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE DATABASE $DB_NAME OWNER $DB_USER;\""
 
-# Register the generated database credentials in the connector configuration.
-STW_CONNECTORS_FILE="$INSTALL_DIR/.data/connectors.json" STW_DB_PASSWORD="$DB_PASS" "$NODE_BIN" --input-type=module <<'NODE'
-import { readFileSync, writeFileSync } from "node:fs";
-const path = process.env.STW_CONNECTORS_FILE;
-const connectors = JSON.parse(readFileSync(path, "utf8"));
-if (!Array.isArray(connectors) || connectors.some((connector) => connector.id === "postgres")) {
-  throw new Error("Cannot add PostgreSQL connector: invalid configuration or duplicate ID");
+if [ -f "$INSTALL_DIR/.sample/webbase.wbol" ]; then
+  INIT_SQL="$(cd "$INSTALL_DIR" && "$NODE_BIN" --input-type=module - "$INSTALL_DIR/.sample/webbase.wbol" <<'NODE'
+import { readFileSync } from "node:fs";
+import { DOMParser } from "@xmldom/xmldom";
+const doc = new DOMParser().parseFromString(readFileSync(process.argv[2], "utf8"), "application/xml");
+const root = doc.documentElement;
+let metaEl = null;
+for (let i = 0; i < root.childNodes.length; i++) {
+  const n = root.childNodes[i];
+  if (n.nodeType === 1 && n.localName === "metadata") { metaEl = n; break; }
 }
-connectors.push({
-  id: "postgres", name: "postgres", type: "postgres",
-  host: "localhost", port: 5432, database: "webspinner",
-  user: "webspinner", password: process.env.STW_DB_PASSWORD
-});
-writeFileSync(path, JSON.stringify(connectors, null, 2) + "\n", { mode: 0o600 });
+if (metaEl) {
+  let textEl = null;
+  for (let i = 0; i < metaEl.childNodes.length; i++) {
+    const n = metaEl.childNodes[i];
+    if (n.nodeType === 1 && n.localName === "text") { textEl = n; break; }
+  }
+  if (textEl) {
+    const meta = JSON.parse(textEl.textContent || "{}");
+    if (typeof meta.initSql === "string" && meta.initSql.trim()) process.stdout.write(meta.initSql);
+  }
+}
+NODE
+)"
+  if [ -n "$INIT_SQL" ]; then
+    echo "Seeding ACME Corp schema and sample data from .sample/webbase.wbol into '$DB_NAME'..."
+    printf '%s\n' "$INIT_SQL" | PGPASSWORD="$DB_PASS" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U "$DB_USER" -d "$DB_NAME" >/dev/null
+  fi
+  unset INIT_SQL
+fi
+
+# Register the generated database credentials in both starter and sample connector configurations.
+STW_CONNECTORS_FILES="$INSTALL_DIR/.data/connectors.json,$INSTALL_DIR/.sample/connectors.json" STW_DB_PASSWORD="$DB_PASS" "$NODE_BIN" --input-type=module <<'NODE'
+import { readFileSync, writeFileSync } from "node:fs";
+const files = (process.env.STW_CONNECTORS_FILES || "").split(",").filter(Boolean);
+for (const path of files) {
+  const connectors = JSON.parse(readFileSync(path, "utf8"));
+  if (!Array.isArray(connectors) || connectors.some((connector) => connector.id === "postgres")) {
+    throw new Error(`Cannot add PostgreSQL connector to ${path}: invalid configuration or duplicate ID`);
+  }
+  connectors.push({
+    id: "postgres", name: "postgres", type: "postgres",
+    host: "localhost", port: 5432, database: "webspinner",
+    user: "webspinner", password: process.env.STW_DB_PASSWORD
+  });
+  writeFileSync(path, JSON.stringify(connectors, null, 2) + "\n", { mode: 0o600 });
+}
 NODE
 unset DB_PASS
 fi
 
-chmod 600 "$INSTALL_DIR/.data/connectors.json" "$INSTALL_DIR/.env"
+chmod 600 "$INSTALL_DIR/.data/connectors.json" "$INSTALL_DIR/.sample/connectors.json" "$INSTALL_DIR/.env"
 
 (
 cd "$INSTALL_DIR"
@@ -1003,9 +1035,18 @@ USERS="$INSTALL_DIR/.data/users.json" STW_INITIAL_ROOT_PASSWORD="$ROOT_PASSWORD"
 import { STWSecurity } from "./stwComponents/stwSecurity.js";
 await STWSecurity.updateUser("root", { password: process.env.STW_INITIAL_ROOT_PASSWORD });
 NODE
+if [ -f "$INSTALL_DIR/.sample/users.json" ]; then
+  USERS="$INSTALL_DIR/.sample/users.json" STW_INITIAL_ROOT_PASSWORD="$ROOT_PASSWORD" "$NODE_BIN" --input-type=module <<'NODE'
+import { STWSecurity } from "./stwComponents/stwSecurity.js";
+await STWSecurity.updateUser("root", { password: process.env.STW_INITIAL_ROOT_PASSWORD });
+NODE
+fi
 )
 unset ROOT_PASSWORD ROOT_PASSWORD_CONFIRM
 chmod 600 "$INSTALL_DIR/.data/users.json"
+if [ -f "$INSTALL_DIR/.sample/users.json" ]; then
+  chmod 600 "$INSTALL_DIR/.sample/users.json"
+fi
 
 # Setup nginx reverse proxy
 NGINX_CONF="/etc/nginx/sites-available/webspinner"
@@ -1103,7 +1144,7 @@ WorkingDirectory=$INSTALL_DIR
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 ExecStart=$NODE_BIN stwSpinner.js
 Restart=always
-RestartSec=10
+RestartSec=3
 StandardOutput=journal
 StandardError=journal
 

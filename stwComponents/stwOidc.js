@@ -484,7 +484,7 @@ async function handleAuthenticationAdminApi(request, session, { fetchImpl = fetc
 	if (method === "GET") {
 		return authJsonResponse(await buildAuthAdminState());
 	}
-	if (method === "PATCH") {
+	if (method === "PATCH" || method === "PUT") {
 		let body;
 		try {
 			body = await readAuthAdminJson(request);
@@ -591,7 +591,7 @@ async function handleAuthenticationAdminApi(request, session, { fetchImpl = fetc
 			return authJsonResponse({ error: `Discovery failed: ${error.message}` }, 502);
 		}
 	}
-	return authJsonResponse({ error: "Method not allowed" }, 405, { Allow: "GET, PATCH, POST" });
+	return authJsonResponse({ error: "Method not allowed" }, 405, { Allow: "GET, POST, PUT, PATCH" });
 }
 
 export {

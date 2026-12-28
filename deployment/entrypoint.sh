@@ -2,7 +2,9 @@
 set -eu
 
 DATA_DIR="/app/.data"
-SEED_DIR="/app/deployment/docker"
+SAMPLE_DIR="$DATA_DIR/.sample"
+DATA_SEED_DIR="/app/.seed/data"
+SAMPLE_SEED_DIR="/app/.seed/sample"
 ENV_FILE="$DATA_DIR/.env.docker"
 PGDATA="${PGDATA:-$DATA_DIR/pgdata}"
 POSTGRES_DB="${POSTGRES_DB:-webspinner}"
@@ -12,13 +14,17 @@ PG_SOCKET_DIR="/tmp/pg-socket"
 PG_LOG="$DATA_DIR/postgres.log"
 NODE_PID=""
 PG_STARTED=false
+STOP_REQUESTED=false
 
-mkdir -p "$DATA_DIR"
+mkdir -p "$DATA_DIR" "$SAMPLE_DIR"
 
 # Seed missing files on a fresh volume without overwriting existing data.
 for f in webbase.wbol users.json connectors.json; do
-  if [ ! -e "$DATA_DIR/$f" ] && [ -f "$SEED_DIR/$f" ]; then
-    cp "$SEED_DIR/$f" "$DATA_DIR/$f"
+  if [ ! -e "$DATA_DIR/$f" ] && [ -f "$DATA_SEED_DIR/$f" ]; then
+    cp "$DATA_SEED_DIR/$f" "$DATA_DIR/$f"
+  fi
+  if [ ! -e "$SAMPLE_DIR/$f" ] && [ -f "$SAMPLE_SEED_DIR/$f" ]; then
+    cp "$SAMPLE_SEED_DIR/$f" "$SAMPLE_DIR/$f"
   fi
 done
 
@@ -86,12 +92,38 @@ SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'db_user', :'db_pass') \gexec
 SELECT format('CREATE DATABASE %I OWNER %I', :'db_name', :'db_user') \gexec
 SQL
 
-    if [ -f "$SEED_DIR/init.sql" ]; then
-      echo "Seeding ACME Corp schema and sample data into '$POSTGRES_DB'..."
-      PGPASSWORD="$DB_PASS" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f "$SEED_DIR/init.sql" >/dev/null
+    if [ -f "$SAMPLE_DIR/webbase.wbol" ]; then
+      INIT_SQL="$(node --input-type=module - "$SAMPLE_DIR/webbase.wbol" <<'NODE'
+import { readFileSync } from "node:fs";
+import { DOMParser } from "@xmldom/xmldom";
+const doc = new DOMParser().parseFromString(readFileSync(process.argv[2], "utf8"), "application/xml");
+const root = doc.documentElement;
+let metaEl = null;
+for (let i = 0; i < root.childNodes.length; i++) {
+  const n = root.childNodes[i];
+  if (n.nodeType === 1 && n.localName === "metadata") { metaEl = n; break; }
+}
+if (metaEl) {
+  let textEl = null;
+  for (let i = 0; i < metaEl.childNodes.length; i++) {
+    const n = metaEl.childNodes[i];
+    if (n.nodeType === 1 && n.localName === "text") { textEl = n; break; }
+  }
+  if (textEl) {
+    const meta = JSON.parse(textEl.textContent || "{}");
+    if (typeof meta.initSql === "string" && meta.initSql.trim()) process.stdout.write(meta.initSql);
+  }
+}
+NODE
+)"
+      if [ -n "$INIT_SQL" ]; then
+        echo "Seeding ACME Corp schema and sample data from .sample/webbase.wbol into '$POSTGRES_DB'..."
+        printf '%s\n' "$INIT_SQL" | PGPASSWORD="$DB_PASS" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null
+      fi
+      unset INIT_SQL
     fi
 
-    STW_CONNECTORS_FILE="$DATA_DIR/connectors.json" \
+    STW_CONNECTORS_FILES="$DATA_DIR/connectors.json,$SAMPLE_DIR/connectors.json" \
     STW_DB_HOST="127.0.0.1" \
     STW_DB_PORT="5432" \
     STW_DB_NAME="$POSTGRES_DB" \
@@ -99,26 +131,28 @@ SQL
     STW_DB_PASSWORD="$DB_PASS" \
     node --input-type=module <<'NODE'
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
-const path = process.env.STW_CONNECTORS_FILE;
-let connectors = [];
-try {
-  const parsed = JSON.parse(readFileSync(path, "utf8"));
-  if (Array.isArray(parsed)) connectors = parsed;
-} catch {}
-if (!connectors.some((c) => c && c.id === "postgres")) {
-  const connection = `postgres://${encodeURIComponent(process.env.STW_DB_USER)}@${process.env.STW_DB_HOST}:${Number(process.env.STW_DB_PORT)}/${encodeURIComponent(process.env.STW_DB_NAME)}`;
-  connectors.push({
-    id: "postgres",
-    name: "ACME PostgreSQL",
-    connection,
-    password: process.env.STW_DB_PASSWORD
-  });
-  writeFileSync(path, JSON.stringify(connectors, null, 2) + "\n", { mode: 0o600 });
+const files = (process.env.STW_CONNECTORS_FILES || "").split(",").filter(Boolean);
+const connection = `postgres://${encodeURIComponent(process.env.STW_DB_USER)}@${process.env.STW_DB_HOST}:${Number(process.env.STW_DB_PORT)}/${encodeURIComponent(process.env.STW_DB_NAME)}`;
+for (const path of files) {
+  let connectors = [];
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    if (Array.isArray(parsed)) connectors = parsed;
+  } catch {}
+  if (!connectors.some((c) => c && c.id === "postgres")) {
+    connectors.push({
+      id: "postgres",
+      name: "ACME PostgreSQL",
+      connection,
+      password: process.env.STW_DB_PASSWORD
+    });
+    writeFileSync(path, JSON.stringify(connectors, null, 2) + "\n", { mode: 0o600 });
+  }
+  chmodSync(path, 0o600);
 }
-chmodSync(path, 0o600);
 NODE
     unset DB_PASS
-    echo "Embedded PostgreSQL initialized and registered in $DATA_DIR/connectors.json."
+    echo "Embedded PostgreSQL initialized and registered in .data/connectors.json and .data/.sample/connectors.json."
   else
     echo "Starting existing embedded PostgreSQL cluster in $PGDATA..."
     pg_ctl -D "$PGDATA" -l "$PG_LOG" -o "-k $PG_SOCKET_DIR" -w start
@@ -137,6 +171,7 @@ NODE
 }
 
 cleanup() {
+  STOP_REQUESTED=true
   if [ -n "$NODE_PID" ] && kill -0 "$NODE_PID" 2>/dev/null; then
     kill -TERM "$NODE_PID" 2>/dev/null || true
     wait "$NODE_PID" 2>/dev/null || true
@@ -153,10 +188,17 @@ if [ "$EMBEDDED_POSTGRES" != "false" ]; then
   start_postgres
 fi
 
-node stwSpinner.js &
-NODE_PID=$!
-
 EXIT_CODE=0
-wait "$NODE_PID" || EXIT_CODE=$?
+while true; do
+  node stwSpinner.js &
+  NODE_PID=$!
+  EXIT_CODE=0
+  wait "$NODE_PID" || EXIT_CODE=$?
+  NODE_PID=""
+  if [ "$STOP_REQUESTED" = true ] || [ "$EXIT_CODE" -ne 42 ]; then
+    break
+  fi
+  echo "Restarting Webspinner..."
+done
 cleanup
 exit "$EXIT_CODE"

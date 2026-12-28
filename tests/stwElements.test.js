@@ -259,7 +259,7 @@ test("STWPage.resources collects conventional bundle resources outer-to-inner wi
 test("client _stwLoadPageResources loads styles, templates, messages, scripts in deterministic order", async () => {
 	const { readFile } = await import("node:fs/promises");
 	const { runInNewContext } = await import("node:vm");
-	const clientSource = await readFile("./public/scripts/stwClient.js", "utf8");
+	const clientSource = await readFile("./stwScripts/stwClient.js", "utf8");
 	const order = [];
 	const win = { addEventListener() {}, location: { protocol: "http:", host: "localhost", pathname: "/app/home" } };
 	win.self = win.top = win;

@@ -69,8 +69,26 @@ function cleanBrackets(input, EMPTY, VALUED) {
 	return result;
 }
 
-function WBPL(text, placeholders) {
+function escapeQuotedValue(value, quote, escapeMode) {
+	if (escapeMode !== "backslash") {
+		return value.replace(new RegExp(quote, "gm"), quote + quote);
+	}
+	return value
+		.replace(/\\/g, "\\\\")
+		.replace(new RegExp(quote, "g"), `\\${quote}`)
+		.replace(/\u0008/g, "\\b")
+		.replace(/\f/g, "\\f")
+		.replace(/\n/g, "\\n")
+		.replace(/\r/g, "\\r")
+		.replace(/\t/g, "\\t")
+		.replace(/[\u0000-\u001f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`)
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029");
+}
+
+function WBPL(text, placeholders, options = {}) {
 	if (!text || text.indexOf("@") === -1) return text ?? "";
+	const escapeMode = options?.escape === "backslash" ? "backslash" : "double";
 	const ESCAPED_AT = "\u0001", EMPTY = "\u0002", VALUED = "\u0003";
 	let cachedNow;
 	const resolvePlaceholder = (ph) => {
@@ -91,7 +109,7 @@ function WBPL(text, placeholders) {
 		(_, quote, ph) => {
 			const val = resolvePlaceholder(ph);
 			if (!val) return quote + EMPTY + quote;
-			return VALUED + val.split(",").map((v) => quote + v.replace(new RegExp(quote, "gm"), quote + quote) + quote).join(",");
+			return VALUED + val.split(",").map((v) => quote + escapeQuotedValue(v, quote, escapeMode) + quote).join(",");
 		}
 	);
 	result = result.replace(
@@ -108,7 +126,7 @@ function WBPL(text, placeholders) {
 		(_, quote, ph) => {
 			const val = resolvePlaceholder(ph);
 			if (!val) return quote + EMPTY + quote;
-			return VALUED + quote + val.replace(new RegExp(quote, "gm"), quote + quote) + quote;
+			return VALUED + quote + escapeQuotedValue(val, quote, escapeMode) + quote;
 		}
 	);
 	result = result.replace(

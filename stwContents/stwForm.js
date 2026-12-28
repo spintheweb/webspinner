@@ -22,7 +22,7 @@ class STWForm extends STWContent {
 		let hasEmbeddedContent = false;
 		let hasFormFields = false;
 		const placeholders = new Map(session.placeholders);
-		const emptyInsert = !records.rows.length && /\bb\('[^;']*;\s*stwinsert(?:;|'\))/i.test(layout.wbll);
+		const emptyInsert = !records.rows.length && /(?:\\[rnt]|^|[^A-Za-z0-9_])b\('[^;']*;\s*stwinsert(?:;|'\))/i.test(layout.wbll);
 		for (const row of emptyInsert ? [{}] : records.rows) {
 			records.fields.forEach((field) => {
 				const value = row[field];

@@ -236,18 +236,28 @@ async function buildConnectorSchemaTree(rawConnector = "") {
 		}
 		const cfg = STWConnectors.resolveConfiguration(found);
 		if (cfg.type === "api") {
+			const helpers = String(cfg.language || "").toLowerCase() === "xpath"
+				? treeNode("folder", "XPath helpers", {
+					id: `api:${cfg.id}:helpers`,
+					children: [
+						treeNode("code", "//item", { id: `api:${cfg.id}:xpath-item`, insert: "//item", meta: "Select item nodes — Double-click to insert" }),
+						treeNode("code", "@attribute", { id: `api:${cfg.id}:xpath-attr`, insert: "@id", meta: "Select attribute — Double-click to insert" }),
+						treeNode("code", "text()", { id: `api:${cfg.id}:xpath-text`, insert: "text()", meta: "Node text content — Double-click to insert" })
+					]
+				})
+				: treeNode("folder", "JSONata helpers", {
+					id: `api:${cfg.id}:helpers`,
+					children: [
+						treeNode("code", "$", { id: `api:${cfg.id}:root`, insert: "$", meta: "Root JSON response — Double-click to insert" }),
+						treeNode("code", "$map($, function($v) { ... })", { id: `api:${cfg.id}:map`, insert: "$map($, function($v) { $v })", meta: "Map array — Double-click to insert" }),
+						treeNode("code", "$filter($, function($v) { ... })", { id: `api:${cfg.id}:filter`, insert: "$filter($, function($v) { true })", meta: "Filter array — Double-click to insert" })
+					]
+				});
 			return treeNode("globe", cfg.name || cfg.id, {
 				id: `api:${cfg.id}`,
 				children: [
 					treeNode("link", cfg.host || "(no host)", { id: `api:${cfg.id}:host`, meta: "API endpoint URL" }),
-					treeNode("folder", "JSONata helpers", {
-						id: `api:${cfg.id}:helpers`,
-						children: [
-							treeNode("code", "$", { id: `api:${cfg.id}:root`, insert: "$", meta: "Root JSON response — Double-click to insert" }),
-							treeNode("code", "$map($, function($v) { ... })", { id: `api:${cfg.id}:map`, insert: "$map($, function($v) { $v })", meta: "Map array — Double-click to insert" }),
-							treeNode("code", "$filter($, function($v) { ... })", { id: `api:${cfg.id}:filter`, insert: "$filter($, function($v) { true })", meta: "Filter array — Double-click to insert" })
-						]
-					})
+					helpers
 				]
 			});
 		}
@@ -467,19 +477,21 @@ async function executeQueryBuilderCommand(session, payload) {
 		}
 		const qbSession = { ...session, placeholders: ph };
 		const connector = String(payload.connector || "").trim();
-		const command = WBPL(String(payload.command || ""), ph);
+		const rawCommand = String(payload.command || "");
+		const command = WBPL(rawCommand, ph);
+		const backslashCommand = WBPL(rawCommand, ph, { escape: "backslash" });
 		const params = WBPL(String(payload.params || ""), ph);
 
 		if (!connector) {
 			throw new TypeError("Select a connector in the Content editor first.");
 		}
 		if (connector === "json") {
-			const data = JSON.parse(String(payload.command || ""));
+			const data = JSON.parse(rawCommand);
 			return normalizeRows(data);
 		}
 		if (connector === "wbol") {
 			if (payload.wbolData !== undefined) {
-				const evaluated = await jsonata(command).evaluate(payload.wbolData, { stwlogin: session?.user });
+				const evaluated = await jsonata(backslashCommand).evaluate(payload.wbolData, { stwlogin: session?.user });
 				return normalizeRows(evaluated);
 			}
 			const result = await STWConnectors.execute(
@@ -520,7 +532,7 @@ async function executeQueryBuilderCommand(session, payload) {
 			const response = await fetch(url, { headers: { "Content-Type": cfg.contentType || "application/json" } });
 			if (!response.ok) throw new Error(`API query failed with status ${response.status}`);
 			const json = await response.json();
-			const evaluated = await jsonata(command).evaluate(json);
+			const evaluated = await jsonata(backslashCommand).evaluate(json);
 			return normalizeRows(evaluated);
 		}
 		if (cfg.type === "imap") {
@@ -566,7 +578,7 @@ async function executeQueryBuilderCommand(session, payload) {
 			return normalizeRows(rows, names, affected);
 		}
 		if (cfg.type === "mongodb") {
-			const spec = BSON.EJSON.parse(command);
+			const spec = BSON.EJSON.parse(backslashCommand);
 			if (!spec || typeof spec !== "object" || Array.isArray(spec) || typeof spec.collection !== "string" || !spec.collection.trim()) {
 				throw new TypeError("MongoDB query must be a JSON object with a collection name.");
 			}

@@ -71,7 +71,12 @@ try {
     $PayloadData = Join-Path $PayloadDir ".data"
     New-Item -ItemType Directory -Path $PayloadData -Force | Out-Null
     foreach ($seed in @("connectors.json", "users.json", "webbase.wbol")) {
-        Copy-Item (Join-Path $RepoRoot "deployment\seed\$seed") $PayloadData
+        Copy-Item (Join-Path $RepoRoot ".data\$seed") $PayloadData
+    }
+    $PayloadSample = Join-Path $PayloadDir ".sample"
+    New-Item -ItemType Directory -Path $PayloadSample -Force | Out-Null
+    foreach ($seed in @("connectors.json", "users.json", "webbase.wbol")) {
+        Copy-Item (Join-Path $RepoRoot ".sample\$seed") $PayloadSample
     }
     Copy-Item (Join-Path $RepoRoot "package.json") $PayloadDir
     Copy-Item (Join-Path $RepoRoot "package-lock.json") $PayloadDir
@@ -282,7 +287,7 @@ $EnvXml$DepXml  <logpath>$([System.Security.SecurityElement]::Escape($LogDir))</
     <sizeThreshold>10240</sizeThreshold>
     <keepFiles>5</keepFiles>
   </log>
-  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="3 sec" />
 </service>
 "@
     [System.IO.File]::WriteAllText($SvcXml, $Xml, (New-Object System.Text.UTF8Encoding($false)))
@@ -634,6 +639,122 @@ function Install-MssqlServer([hashtable]$Opts) {
     return @{ Instance = $Instance; SqlCmd = $SqlCmd; WindowsAuth = $Opts.WindowsAuth }
 }
 
+function Find-Psql {
+    $Cmd = Get-Command psql.exe -ErrorAction SilentlyContinue
+    if ($Cmd) { return $Cmd.Source }
+    $Candidates = Get-ChildItem -Path "C:\Program Files\PostgreSQL\*\bin\psql.exe" -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending
+    if ($Candidates) { return $Candidates[0].FullName }
+    return $null
+}
+
+function Install-PostgresServer {
+    $Psql = Find-Psql
+    if (-not $Psql) {
+        Write-Host "Installing PostgreSQL 17..."
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            Invoke-Native "winget" @(
+                "install", "--id", "PostgreSQL.PostgreSQL.17", "--exact",
+                "--accept-source-agreements", "--accept-package-agreements", "--silent"
+            )
+            Refresh-SessionPath
+            $Psql = Find-Psql
+        } else {
+            throw "winget is required for unattended PostgreSQL installation on Windows Server. Install PostgreSQL manually or install winget, then re-run."
+        }
+    }
+    if (-not $Psql) { throw "psql.exe not found after PostgreSQL installation." }
+    $PgSvc = Get-Service -Name "postgresql-*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+    if ($PgSvc -and $PgSvc.Status -ne "Running") {
+        Start-Service -Name $PgSvc.Name
+    }
+    $SuperPass = Read-PlainPassword "PostgreSQL 'postgres' superuser password (leave blank if local trust auth is enabled)"
+    if ($SuperPass) { $env:PGPASSWORD = $SuperPass }
+    try {
+        $PrevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $CheckRole = & $Psql -h 127.0.0.1 -p 5432 -U postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='webspinner'" 2>$null
+            $CheckRoleExit = $LASTEXITCODE
+            $CheckDb = & $Psql -h 127.0.0.1 -p 5432 -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='webspinner'" 2>$null
+            $CheckDbExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $PrevEap
+        }
+        if ($CheckRoleExit -ne 0 -or $CheckDbExit -ne 0) {
+            throw "Could not connect to PostgreSQL on 127.0.0.1:5432 as user 'postgres'."
+        }
+        if ((($CheckRole -join "").Trim()) -or (($CheckDb -join "").Trim())) {
+            throw "PostgreSQL role or database 'webspinner' already exists; resolve the conflict before installation."
+        }
+    } finally {
+        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    }
+    Write-Host "PostgreSQL ready ($Psql)."
+    return @{ Psql = $Psql; SuperPass = $SuperPass }
+}
+
+function Register-DbConnector([string]$ConnectorJson, [string]$NodeBin) {
+    $Files = @(
+        (Join-Path $InstallDir ".data\connectors.json"),
+        (Join-Path $InstallDir ".sample\connectors.json")
+    ) | Where-Object { Test-Path $_ }
+    $env:STW_CONNECTORS_FILES = ($Files -join ",")
+    $env:STW_NEW_CONNECTOR = $ConnectorJson
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $UpdateConnectorsJs = 'import { readFileSync, writeFileSync } from "node:fs"; const files = (process.env.STW_CONNECTORS_FILES || "").split(",").filter(Boolean); const entry = JSON.parse(process.env.STW_NEW_CONNECTOR); for (const p of files) { const list = JSON.parse(readFileSync(p, "utf8")); if (!Array.isArray(list)) throw new Error(`Invalid connector config: ${p}`); if (!list.some(c => c.id === entry.id)) { list.push(entry); writeFileSync(p, JSON.stringify(list, null, 2) + "\n"); } }'
+        $UpdateConnectorsJs | & $NodeBin --input-type=module 2>&1 | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) { throw "Failed to register database connector." }
+    } finally {
+        $ErrorActionPreference = $PrevEap
+        Remove-Item Env:STW_CONNECTORS_FILES, Env:STW_NEW_CONNECTOR -ErrorAction SilentlyContinue
+    }
+    foreach ($f in $Files) { Protect-SecretFile $f }
+}
+
+function Setup-PostgresDatabase([hashtable]$PostgresInfo, [string]$NodeBin) {
+    Write-Host "Setting up PostgreSQL database..."
+    $Psql = $PostgresInfo.Psql
+    $DbPass = New-RandomHex 24
+    if ($PostgresInfo.SuperPass) { $env:PGPASSWORD = $PostgresInfo.SuperPass }
+    try {
+        Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE USER webspinner WITH PASSWORD '$DbPass';")
+        Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE DATABASE webspinner OWNER webspinner;")
+    } finally {
+        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    }
+
+    $SampleWebbase = Join-Path $InstallDir ".sample\webbase.wbol"
+    if (Test-Path $SampleWebbase) {
+        Push-Location $InstallDir
+        try {
+            $ExtractSqlJs = 'import { readFileSync } from "node:fs"; import { DOMParser } from "@xmldom/xmldom"; const doc = new DOMParser().parseFromString(readFileSync(process.argv[2], "utf8"), "application/xml"); const root = doc.documentElement; let metaEl = null; for (let i = 0; i < root.childNodes.length; i++) { const n = root.childNodes[i]; if (n.nodeType === 1 && n.localName === "metadata") { metaEl = n; break; } } if (metaEl) { let textEl = null; for (let i = 0; i < metaEl.childNodes.length; i++) { const n = metaEl.childNodes[i]; if (n.nodeType === 1 && n.localName === "text") { textEl = n; break; } } if (textEl) { const meta = JSON.parse(textEl.textContent || "{}"); if (typeof meta.initSql === "string" && meta.initSql.trim()) process.stdout.write(meta.initSql); } }'
+            $InitSql = ($ExtractSqlJs | & $NodeBin --input-type=module - $SampleWebbase) -join "`n"
+            if ($InitSql.Trim()) {
+                Write-Host "Seeding ACME Corp schema and sample data from .sample\webbase.wbol into 'webspinner'..."
+                $env:PGPASSWORD = $DbPass
+                try {
+                    $InitSql | & $Psql -h 127.0.0.1 -p 5432 -U webspinner -d webspinner -v ON_ERROR_STOP=1 | Out-Null
+                    if ($LASTEXITCODE -ne 0) { throw "Failed to seed ACME Corp PostgreSQL schema." }
+                } finally {
+                    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+                }
+            }
+        } finally {
+            Pop-Location
+        }
+    }
+
+    $ConnectorJson = @{
+        id = "postgres"; name = "postgres"; type = "postgres"
+        host = "localhost"; port = 5432; database = "webspinner"
+        user = "webspinner"; password = $DbPass
+    } | ConvertTo-Json -Compress
+    Register-DbConnector -ConnectorJson $ConnectorJson -NodeBin $NodeBin
+}
+
 function Setup-MssqlDatabase([hashtable]$MssqlInfo, [string]$NodeBin) {
     Write-Host "Setting up Microsoft SQL Server database..."
     $Instance = $MssqlInfo.Instance
@@ -656,20 +777,7 @@ function Setup-MssqlDatabase([hashtable]$MssqlInfo, [string]$NodeBin) {
         } | ConvertTo-Json -Compress
     }
 
-    $ConnectorsFile = Join-Path $InstallDir ".data\connectors.json"
-    $env:STW_CONNECTORS_FILE = $ConnectorsFile
-    $env:STW_NEW_CONNECTOR = $ConnectorJson
-    $PrevEap = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $UpdateConnectorsJs = 'import { readFileSync, writeFileSync } from "node:fs"; const p = process.env.STW_CONNECTORS_FILE; const list = JSON.parse(readFileSync(p, "utf8")); const entry = JSON.parse(process.env.STW_NEW_CONNECTOR); if (!Array.isArray(list) || list.some(c => c.id === entry.id)) throw new Error("Duplicate or invalid connector config"); list.push(entry); writeFileSync(p, JSON.stringify(list, null, 2) + "\n");'
-        $UpdateConnectorsJs | & $NodeBin --input-type=module 2>&1 | ForEach-Object { Write-Host $_ }
-        if ($LASTEXITCODE -ne 0) { throw "Failed to register mssql connector." }
-    } finally {
-        $ErrorActionPreference = $PrevEap
-        Remove-Item Env:STW_CONNECTORS_FILE, Env:STW_NEW_CONNECTOR -ErrorAction SilentlyContinue
-    }
-    Protect-SecretFile $ConnectorsFile
+    Register-DbConnector -ConnectorJson $ConnectorJson -NodeBin $NodeBin
 }
 
 function Install-IisProxy {
@@ -947,6 +1055,8 @@ $UseLetsEncrypt = $false
 $AcmeEmail = ""
 $EnableNodeConnector = $false
 $NodeLauncherPath = ""
+$InstallPostgres = $false
+$PostgresInfo = $null
 $InstallMssql = $false
 $MssqlInfo = $null
 $InstallAiAssistant = $false
@@ -1075,17 +1185,22 @@ if ($UpgradeMode) {
     if (-not $MigrateEsite) {
         Write-Host ""
         Write-Host "Select database to install/configure:"
-        Write-Host "  1) Microsoft SQL Server (Express/Developer) [default]"
-        Write-Host "  2) None (configure connectors manually later)"
+        Write-Host "  1) PostgreSQL [default]"
+        Write-Host "  2) Microsoft SQL Server (Express/Developer)"
+        Write-Host "  3) None (configure connectors manually later)"
         $DbChoice = Read-Host "Choice [1]"
         if (-not $DbChoice) { $DbChoice = "1" }
         switch ($DbChoice) {
             "1" {
+                $InstallPostgres = $true
+                $PostgresInfo = Install-PostgresServer
+            }
+            "2" {
                 $InstallMssql = $true
                 $MssqlOpts = Prompt-MssqlOptions
                 $MssqlInfo = Install-MssqlServer $MssqlOpts
             }
-            "2" {}
+            "3" {}
             default { throw "Invalid database selection: $DbChoice" }
         }
     }
@@ -1124,7 +1239,7 @@ try {
     Expand-Archive -Path $ZipFile -DestinationPath $UnpackedDir -Force
 
     if ($UpgradeMode) {
-        foreach ($Dir in @("dist", "stwComponents", "stwContents", "stwElements", "stwStyles")) {
+        foreach ($Dir in @("dist", "stwComponents", "stwContents", "stwElements", "stwScripts", "stwStyles")) {
             Remove-Item (Join-Path $InstallDir $Dir) -Recurse -Force -ErrorAction SilentlyContinue
         }
         Copy-Item (Join-Path $UnpackedDir "stwSpinner.js") $InstallDir -Force
@@ -1156,12 +1271,18 @@ try {
     }
 
     $DataDir = Join-Path $InstallDir ".data"
-    New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+    $SampleDir = Join-Path $InstallDir ".sample"
+    New-Item -ItemType Directory -Path $DataDir, $SampleDir -Force | Out-Null
     foreach ($Seed in @("connectors.json", "users.json", "webbase.wbol")) {
         $Target = Join-Path $DataDir $Seed
         $Source = Join-Path $UnpackedDir ".data\$Seed"
         if (-not (Test-Path $Target) -and (Test-Path $Source)) {
             Copy-Item $Source $Target -Force
+        }
+        $SampleTarget = Join-Path $SampleDir $Seed
+        $SampleSource = Join-Path $UnpackedDir ".sample\$Seed"
+        if (-not (Test-Path $SampleTarget) -and (Test-Path $SampleSource)) {
+            Copy-Item $SampleSource $SampleTarget -Force
         }
     }
 } finally {
@@ -1232,26 +1353,33 @@ STW_ASSISTANT_MODEL=$AiModel
     }
     Protect-SecretFile $EnvFile
 
+    if ($InstallPostgres) {
+        Setup-PostgresDatabase -PostgresInfo $PostgresInfo -NodeBin $NodeBin
+    }
     if ($InstallMssql) {
         Setup-MssqlDatabase -MssqlInfo $MssqlInfo -NodeBin $NodeBin
     }
 
-    # Set initial root password
+    # Set initial root password in both starter and sample users.json
     Push-Location $InstallDir
-    $env:USERS = Join-Path $InstallDir ".data\users.json"
     $env:STW_INITIAL_ROOT_PASSWORD = $RootPassword
     $PrevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
         $SetRootPasswordJs = 'import { STWSecurity } from "./stwComponents/stwSecurity.js"; await STWSecurity.updateUser("root", { password: process.env.STW_INITIAL_ROOT_PASSWORD });'
-        $SetRootPasswordJs | & $NodeBin --input-type=module 2>&1 | ForEach-Object { Write-Host $_ }
-        if ($LASTEXITCODE -ne 0) { throw "Failed to set initial root password." }
+        foreach ($UsersFile in @((Join-Path $InstallDir ".data\users.json"), (Join-Path $InstallDir ".sample\users.json"))) {
+            if (Test-Path $UsersFile) {
+                $env:USERS = $UsersFile
+                $SetRootPasswordJs | & $NodeBin --input-type=module 2>&1 | ForEach-Object { Write-Host $_ }
+                if ($LASTEXITCODE -ne 0) { throw "Failed to set initial root password in $UsersFile." }
+                Protect-SecretFile $UsersFile
+            }
+        }
     } finally {
         $ErrorActionPreference = $PrevEap
         Remove-Item Env:USERS, Env:STW_INITIAL_ROOT_PASSWORD -ErrorAction SilentlyContinue
         Pop-Location
     }
-    Protect-SecretFile (Join-Path $InstallDir ".data\users.json")
 
     if ($UseIis) {
         Install-IisProxy -HostName $HostName -Port $WebspinnerPort -MaxUploadMb $MaxUploadSize -UseLetsEncrypt:$UseLetsEncrypt -AcmeEmail $AcmeEmail

@@ -234,9 +234,14 @@ class STWLayout {
 				throw new SyntaxError(`Syntax error at ${layoutPosition(wbll, expression.index)}: unexpected ${JSON.stringify(expression.groups.error)}`);
 			const pattern = expression.filter((value, i2) => value !== void 0 && i2);
 			if (pattern[0]) {
-				if (["<", ">"].includes(pattern[0].at(0) ?? ""))
-					code.push(`WBLL.$mc(${(pattern[0].at(0) === "<" ? -1 : 1) * pattern[0].length}, ${expression.index}, runtime)`);
-				else {
+				if (["<", ">"].includes(pattern[0].at(0) ?? "")) {
+					const steps = (pattern[0].at(0) === "<" ? -1 : 1) * pattern[0].length;
+					const move = `$mc(${steps}, ${expression.index}, runtime)`;
+					if (code.length && /^WBLL\.[aAboO]\(/.test(code[code.length - 1]))
+						code[code.length - 1] = `${code[code.length - 1]}.${move}`;
+					else
+						code.push(`WBLL.${move}`);
+				} else {
 					const argument = pattern[1] == null ? "null" : pattern[0] === "j"
 						? JSON.stringify(pattern[1].replace(/\\'(?=\))/g, "'"))
 						: JSON.stringify(pattern[1]);
@@ -246,7 +251,7 @@ class STWLayout {
 						: Boolean(pattern[0].match(/(p|q)/));
 					if (canChainAttr || code.length && code[code.length - 1].match(/^WBLL\.[aAb]/) && pattern[0].match(/^[defintvxyzt]/) && !closed) {
 						code[code.length - 1] = code[code.length - 1] + `.${fragment}`;
-						closed = pattern[0].match(/^[defintvxyzt]/) !== null;
+						closed = closed || pattern[0].match(/^[defintvxyzt]/) !== null;
 					} else {
 						code.push("WBLL." + fragment);
 						closed = false;
@@ -481,6 +486,11 @@ class RootSymbol {
 		attrs = WBPL(attrs ?? "", runtime.Placeholders);
 		for (const [key, value] of parseHtmlAttrs(attrs))
 			mergeAttr(this.attrs, key, value);
+		return this;
+	}
+
+	$mc(steps, index, runtime) {
+		$mc(steps, index, runtime);
 		return this;
 	}
 
@@ -734,7 +744,7 @@ class LabelSymbol extends BaseSymbol {
 		this.text = this.args[0] || (args == null ? runtime.Fields[runtime.FldIndex] ?? "" : "");
 		if (runtime.RenderIn === "thead" && this.args[1] != null) {
 			const orderBy = this.args[1] || runtime.Fields[runtime.FldIndex] || "";
-			const active = String(runtime.Placeholders?.get("@orderby") || "").trim();
+			const active = String(runtime.Placeholders?.get("@stworderby") || "").trim();
 			const match = /^(.*?)\s+(asc|desc)$/i.exec(active);
 			const activeDir = orderBy && match && match[1].trim().toLowerCase() === String(orderBy).trim().toLowerCase()
 				? match[2].toLowerCase()

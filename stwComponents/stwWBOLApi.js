@@ -11,14 +11,14 @@
  *   - POST/DELETE /wbol/:uuid/block reserves/releases one editor per session.
  *   - POST /wbol/:uuid/verify confirms language review at a supplied modified timestamp.
  *   - GET /wbol/content-types lists registered content subtypes for developers.
- *   - POST /wbol creates a child from `{ parentId, element }`.
+ *   - POST/PUT /wbol creates a child from `{ parentId, element }`.
  *   - POST /wbol/save saves the local webbase for root or LeadDeveloper.
  *   - GET /wbol/:uuid/export exports a complete WBOL subtree; POST
  *     /wbol/:uuid/import imports a webbaselet and POST /wbol/:uuid/copy copies
  *     a subtree to a supplied parent. These routes require root or LeadDeveloper.
  *   - POST /wbol/:uuid/move moves an element to Portal, Area, Page, or a
  *     content option; content-option moves retain the source in the webbase.
- *   - PATCH /wbol/:uuid updates an element and can move it among structural
+ *   - PATCH/PUT /wbol/:uuid updates an element and can move it among structural
  *     parents with `parentId` and optional `position`. Localized string values
  *     update `?locale=` (default: the element root's authoring language);
  *     localized maps accept any valid BCP 47 locale.
@@ -33,15 +33,17 @@
  *   - GET/PUT /wbol/:portalUuid/connectors reads or replaces portal connector
  *     values for `root` or `leaddeveloper`.
  *
- * User administration under /wbol/users requires `root` or `administrator`.
- * Custom role administration under /wbol/roles requires `root` or
- * `leaddeveloper`; GET /wbol/roles/visibility lists all roles for developers.
- * LeadDeveloper users may manage `developer`, `seo` and `ai_agent` assignments through
- * /wbol/users/:user/developer, /wbol/users/:user/seo and /wbol/users/:user/ai_agent. Connector configuration under /wbol/connectors
- * requires `root` or `leaddeveloper`, except Node and Filesystem connectors require `root` to
- * create, change or remove. Developers can list names via
- * GET /wbol/connectors/names.
- * GET/PATCH /wbol/configuration reads or updates the active environment file
+ * User administration under /wbol/users (GET, POST, PUT, PATCH, DELETE) requires
+ * `root` or `administrator` (LeadDeveloper may create `ai_agent` accounts).
+ * Custom role administration under /wbol/roles (GET, POST, PUT, PATCH, DELETE)
+ * requires `root` or `leaddeveloper`; GET /wbol/roles/visibility lists all roles
+ * for developers. LeadDeveloper users may manage `developer`, `seo` and `ai_agent`
+ * assignments through /wbol/users/:user/developer, /wbol/users/:user/seo and
+ * /wbol/users/:user/ai_agent. Connector configuration under /wbol/connectors
+ * (GET, POST, PUT, PATCH, DELETE) requires `root` or `leaddeveloper`, except Node
+ * and Filesystem connectors require `root` to create, change or remove. Developers
+ * can list names via GET /wbol/connectors/names.
+ * GET/PUT/PATCH /wbol/configuration reads or updates the active environment file
  * and requires the `root` role. Changes take effect after restart.
  * Request bodies are limited to 2 MiB.
  *
@@ -63,10 +65,12 @@ import { STWArea } from "../stwElements/stwArea.js";
 import { STWPage } from "../stwElements/stwPage.js";
 import { STWPortal } from "../stwElements/stwPortal.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
-import { STWConnectors, assertConnectorId, connectorLanguages, parseConnectorConnection } from "./stwConnectors.js";
+import { STWConnectors, assertConnectorId, normalizeConnectorLanguage, parseConnectorConnection } from "./stwConnectors.js";
 import { STWSecurity, assertRoleCombinationAllowed, isAiAgentSession } from "./stwSecurity.js";
 import { addPeer, deletePeer, listPeers, updatePeer } from "./stwAgentPeers.js";
-import { readBooleanSetting } from "./stwConfig.js";
+import { envGet, readBooleanSetting } from "./stwConfig.js";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { canDevelopElement, isDeployed, isProtectedWebbaselet, webbaseletKind } from "./stwWebbaselets.js";
 import {
 	LinkedWebbaseletConflictError,
@@ -542,7 +546,7 @@ async function handleWbolApi(request, session) {
 			const visibilitySession = { portal, roles: roles.length ? roles : session.roles };
 			return jsonResponse(filterAccessibleTree(element, session, visibilitySession, true, portal, fragmentSizes));
 		}
-		if (method === "POST" && !id) {
+		if ((method === "POST" || method === "PUT") && !id) {
 			if (!hasDeveloperRole) return jsonResponse({ error: "Forbidden" }, 403);
 			const body = await readJson(request);
 			if (typeof body.parentId !== "string" || !isRecord(body.element)) {
@@ -580,7 +584,7 @@ async function handleWbolApi(request, session) {
 			if (fragmentSizes?.has(element.uuid)) created.size = requireFragmentSize(fragmentSizes, element);
 			return jsonResponse(created, 201);
 		}
-		if (method === "PATCH" && id) {
+		if ((method === "PATCH" || method === "PUT") && id) {
 			let element = STWIndex.get(id);
 			if (!(element instanceof STWElement)) return jsonResponse({ error: "Element not found" }, 404);
 			if (isProtectedWebbaselet(element)) return jsonResponse({ error: "Webbaselet is read-only" }, 403);
@@ -758,7 +762,7 @@ async function handleWbolApi(request, session) {
 		return jsonResponse(
 			{ error: "Method not allowed" },
 			405,
-			{ Allow: "GET, POST, PATCH, DELETE" }
+			{ Allow: "GET, POST, PUT, PATCH, DELETE" }
 		);
 	} catch (error) {
 		if (error instanceof AdminApiError) return jsonResponse({ error: error.message }, error.status);
@@ -1563,7 +1567,8 @@ async function handleElementRequirementsRoute(request, element, portal, session,
 }
 
 async function handleElementBindConnectorRoute(request, element, portal, session) {
-	if (request.method.toUpperCase() !== "POST") return methodNotAllowed("POST");
+	const method = request.method.toUpperCase();
+	if (method !== "POST" && method !== "PUT") return methodNotAllowed("POST, PUT");
 	try {
 		const url = new URL(request.url);
 		const body = await readJson(request);
@@ -1650,7 +1655,7 @@ async function handleElementBindConnectorRoute(request, element, portal, session
 
 async function handlePortalRolesRoute(request, portal, session) {
 	const method = request.method.toUpperCase();
-	if (method !== "GET" && method !== "POST") return methodNotAllowed("GET, POST");
+	if (!["GET", "POST", "PUT"].includes(method)) return methodNotAllowed("GET, POST, PUT");
 	try {
 		if (method === "GET") return jsonResponse(await STWSecurity.listRoles());
 		const body = await readJson(request);
@@ -1867,21 +1872,26 @@ function jsonResponse(body, status = 200, headers) {
 		headers: { "Content-Type": "application/json; charset=utf-8", ...Object.fromEntries(new Headers(headers)) }
 	});
 }
+let restartHandler = null;
+function registerRestartHandler(handler) {
+	restartHandler = typeof handler === "function" ? handler : null;
+}
+
 const leadAssignableRoles = ["developer", "seo", "ai_agent"];
 async function handleWbolAdminApi(request, session, segments) {
 	const [resource, rawId, action] = segments;
-	if (!["users", "roles", "connectors", "configuration", "agent-peers"].includes(resource || "")) return null;
+	if (!["users", "roles", "connectors", "configuration", "agent-peers", "server"].includes(resource || "")) return null;
 	const isRoot = session.roles.includes("root");
 	const isAdmin = session.roles.includes("administrator");
 	const isLeadDeveloper = session.roles.includes("leaddeveloper");
 	const isDeveloper = session.roles.includes("developer");
 	const isLeadRoleRoute = resource === "users" && segments.length === 3 &&
 		leadAssignableRoles.includes(action);
-	const isLeadUserCreate = resource === "users" && rawId === void 0 && request.method.toUpperCase() === "POST";
+	const isLeadUserCreate = resource === "users" && rawId === void 0 && ["POST", "PUT"].includes(request.method.toUpperCase());
 	const connectorNames = resource === "connectors" && rawId === "names" && action === void 0 && request.method === "GET";
 	const visibilityRoles = resource === "roles" && rawId === "visibility" && action === void 0 && request.method === "GET";
 	const agentPeersRead = resource === "agent-peers" && rawId === void 0 && request.method.toUpperCase() === "GET";
-	const authorized = resource === "configuration"
+	const authorized = resource === "configuration" || resource === "server"
 		? isRoot
 		: connectorNames || visibilityRoles || agentPeersRead
 			? isRoot || isLeadDeveloper || isDeveloper
@@ -1907,6 +1917,10 @@ async function handleWbolAdminApi(request, session, segments) {
 			if (segments.length !== 1) return jsonResponse({ error: "Not found" }, 404);
 			return await configurationRoute(request, method);
 		}
+		if (resource === "server") {
+			if (action !== void 0) return jsonResponse({ error: "Not found" }, 404);
+			return await serverRoute(request, method, id);
+		}
 		if (resource === "agent-peers") {
 			if (action !== void 0) return jsonResponse({ error: "Not found" }, 404);
 			return await agentPeersRoute(request, method, id);
@@ -1927,13 +1941,13 @@ async function handleWbolAdminApi(request, session, segments) {
 		if (connectorNames) {
 			const configurations = await STWConnectors.getConfigurations();
 			const choices = [
-				{ id: "json", name: "json", language: "text" },
-				{ id: "node", name: "node", language: "text" },
-				{ id: "wbol", name: "wbol", language: "text" },
+				{ id: "json", name: "json", language: "json" },
+				{ id: "node", name: "node", language: "javascript" },
+				{ id: "wbol", name: "wbol", language: "jsonata" },
 				...configurations.map(({ id, name, language }) => ({ id, name, language }))
 			];
 			if (readBooleanSetting("ALLOW_AI")) {
-				choices.push({ id: "assistant", name: "assistant", language: "text" });
+				choices.push({ id: "assistant", name: "assistant", language: "jsonata" });
 			}
 			return jsonResponse(choices);
 		}
@@ -1973,17 +1987,108 @@ async function configurationRoute(request, method) {
 		}
 		return jsonResponse(configuration, 200, { "Cache-Control": "no-store" });
 	}
-	if (method === "PATCH") {
+	if (method === "PATCH" || method === "PUT") {
 		const body = await readAdminJson(request);
 		if (!isRecord(body) || !Object.keys(body).length) throw new TypeError("Expected configuration settings");
 		await STWSecurity.updateConfiguration(body);
 		return jsonResponse({ updated: true }, 200, { "Cache-Control": "no-store" });
 	}
-	return methodNotAllowed("GET, PATCH");
+	return methodNotAllowed("GET, PUT, PATCH");
+}
+function getServerState() {
+	const dataDir = "./.data";
+	const sampleDir = existsSync("./.data/.sample/webbase.wbol")
+		? "./.data/.sample"
+		: existsSync("./.sample/webbase.wbol")
+			? "./.sample"
+			: null;
+	const webbase = envGet("WEBBASE") || "./.data/webbase.wbol";
+	const connectors = envGet("CONNECTORS") || "./.data/connectors.json";
+	const users = envGet("USERS") || "./.data/users.json";
+	const resolvedWebbase = resolve(webbase);
+	const active = resolvedWebbase === resolve(dataDir, "webbase.wbol")
+		? "data"
+		: sampleDir && resolvedWebbase === resolve(sampleDir, "webbase.wbol")
+			? "sample"
+			: "custom";
+	return {
+		active,
+		dataDir,
+		sampleDir,
+		webbase,
+		connectors,
+		users
+	};
+}
+function scheduleRestart() {
+	if (!restartHandler) {
+		return jsonResponse({ error: "Restart is not available in this runtime" }, 503, { "Cache-Control": "no-store" });
+	}
+	setTimeout(() => {
+		Promise.resolve(restartHandler()).catch((error) => {
+			console.error("Restart failed:", error);
+			process.exit(42);
+		});
+	}, 150);
+	return null;
+}
+async function serverRoute(request, method, id) {
+	if (!id) {
+		if (method === "GET") {
+			return jsonResponse(getServerState(), 200, { "Cache-Control": "no-store" });
+		}
+		if (method === "PATCH" || method === "PUT") {
+			const body = await readAdminJson(request);
+			const target = typeof body?.webbase === "string" ? body.webbase.trim() : "";
+			const state = getServerState();
+			if (target !== "data" && target !== "sample") {
+				throw new AdminApiError(400, "Webbase must be data or sample");
+			}
+			if (target === "sample" && !state.sampleDir) {
+				throw new AdminApiError(400, "Sample webbase (.sample) is not available");
+			}
+			if (target === state.active) {
+				throw new AdminApiError(400, "Selected webbase is already active");
+			}
+			if (!restartHandler) {
+				return jsonResponse({ error: "Restart is not available in this runtime" }, 503, { "Cache-Control": "no-store" });
+			}
+			const targetDir = target === "sample" ? state.sampleDir : state.dataDir;
+			await STWSecurity.updateConfiguration({
+				WEBBASE: `${targetDir}/webbase.wbol`,
+				CONNECTORS: `${targetDir}/connectors.json`,
+				USERS: `${targetDir}/users.json`
+			});
+			const unavailable = scheduleRestart();
+			if (unavailable) return unavailable;
+			return jsonResponse({ active: target, restarting: true }, 202, { "Cache-Control": "no-store" });
+		}
+		return methodNotAllowed("GET, PUT, PATCH");
+	}
+	if (id === "webbases") {
+		if (method !== "GET") return methodNotAllowed("GET");
+		const state = getServerState();
+		const options = [{ id: "data", name: "Portal (.data)" }];
+		if (state.sampleDir) options.push({ id: "sample", name: "ACME Corp (.sample)" });
+		if (state.active === "custom") options.push({ id: "custom", name: "Custom" });
+		return jsonResponse(options, 200, { "Cache-Control": "no-store" });
+	}
+	if (id === "restart") {
+		if (method !== "POST") return methodNotAllowed("POST");
+		const unavailable = scheduleRestart();
+		if (unavailable) return unavailable;
+		return jsonResponse({ restarting: true }, 202, { "Cache-Control": "no-store" });
+	}
+	return jsonResponse({ error: "Not found" }, 404);
 }
 async function usersRoute(request, method, id, session) {
 	if (method === "GET" && !id) return jsonResponse(await STWSecurity.listUsers());
-	if (method === "POST" && !id) {
+	if (method === "GET" && id) {
+		const user = (await STWSecurity.listUsers()).find((entry) => entry.user === id);
+		if (!user) throw new AdminApiError(404, "User not found");
+		return jsonResponse(user);
+	}
+	if ((method === "POST" || method === "PUT") && !id) {
 		const body = await readAdminJson(request);
 		if (!isRecord(body)) {
 			throw new AdminApiError(400, "Expected user object");
@@ -2013,7 +2118,7 @@ async function usersRoute(request, method, id, session) {
 		await STWSecurity.createUser(user, name, password, roles, email, externalId);
 		return jsonResponse({ user, name, roles: roles.join(","), email, ...(externalId ? { externalId } : {}) }, 201);
 	}
-	if (method === "PATCH" && id) {
+	if ((method === "PATCH" || method === "PUT") && id) {
 		const body = await readAdminJson(request);
 		if (!isRecord(body)) throw new AdminApiError(400, "Expected a JSON object");
 		for (const key of Object.keys(body)) {
@@ -2041,7 +2146,7 @@ async function usersRoute(request, method, id, session) {
 		await STWSecurity.deleteUser(id);
 		return secureResponse(null, { status: 204 });
 	}
-	return methodNotAllowed("GET, POST, PATCH, DELETE");
+	return methodNotAllowed(id ? "GET, PUT, PATCH, DELETE" : "GET, POST, PUT");
 }
 async function userRoleRoute(request, method, id, role) {
 	if (!id) return jsonResponse({ error: "User not found" }, 404);
@@ -2049,7 +2154,7 @@ async function userRoleRoute(request, method, id, role) {
 	if (!user) throw new AdminApiError(404, "User not found");
 	const roles = new Set(user.roles.split(",").map((role) => role.trim()).filter(Boolean));
 	if (method === "GET") return jsonResponse({ user: id, role, enabled: roles.has(role) });
-	if (method !== "PATCH") return methodNotAllowed("GET, PATCH");
+	if (method !== "PATCH" && method !== "PUT") return methodNotAllowed("GET, PUT, PATCH");
 	const body = await readAdminJson(request);
 	if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.enabled !== "boolean") {
 		throw new AdminApiError(400, "Expected { enabled: boolean }");
@@ -2064,9 +2169,14 @@ async function rolesRoute(request, method, id, session) {
 	if (method === "GET" && !id) {
 		return jsonResponse(await STWSecurity.listCustomRoles(portal));
 	}
-	if (["POST", "PATCH", "DELETE"].includes(method) && blockedByOther(portal, session))
+	if (method === "GET" && id) {
+		const roles = await STWSecurity.listCustomRoles(portal);
+		if (!roles.includes(id)) throw new AdminApiError(404, "Role not found");
+		return jsonResponse({ role: id });
+	}
+	if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && blockedByOther(portal, session))
 		throw new AdminApiError(409, "Webbase is blocked by another session");
-	if (method === "POST" && !id) {
+	if ((method === "POST" || method === "PUT") && !id) {
 		const body = await readAdminJson(request);
 		if (!isRecord(body)) throw new AdminApiError(400, "Expected a JSON object");
 		const role = requireNonEmptyString(body.role, "role");
@@ -2074,9 +2184,19 @@ async function rolesRoute(request, method, id, session) {
 		broadcastStudioTreeChange();
 		return jsonResponse({ role }, 201);
 	}
-	if (method === "PATCH" && id) {
+	if ((method === "PATCH" || method === "PUT") && id) {
 		const body = await readAdminJson(request);
 		if (!isRecord(body)) throw new AdminApiError(400, "Expected a JSON object");
+		const customRoles = await STWSecurity.listCustomRoles(portal);
+		if (method === "PUT" && !customRoles.includes(id)) {
+			if (body.role !== void 0 && body.role !== id) {
+				throw new AdminApiError(400, "Role ID in body must match the resource path");
+			}
+			const role = requireNonEmptyString(body.role ?? id, "role");
+			await STWSecurity.createRole(role, portal);
+			broadcastStudioTreeChange();
+			return jsonResponse({ role }, 201);
+		}
 		const newRole = requireNonEmptyString(body.role, "role");
 		assertRoleNotUsedByProtectedWebbaselet(id);
 		await STWSecurity.renameRole(id, newRole, portal);
@@ -2095,7 +2215,7 @@ async function rolesRoute(request, method, id, session) {
 		broadcastStudioTreeChange();
 		return secureResponse(null, { status: 204 });
 	}
-	return methodNotAllowed("GET, POST, PATCH, DELETE");
+	return methodNotAllowed(id ? "GET, PUT, PATCH, DELETE" : "GET, POST, PUT");
 }
 function assertRoleNotUsedByProtectedWebbaselet(role) {
 	for (const element of STWIndex.values()) {
@@ -2111,7 +2231,12 @@ async function connectorsRoute(request, method, id, isRoot) {
 	if (method === "GET" && !id) {
 		return jsonResponse((await STWConnectors.getConfigurations()).map(redactConnector));
 	}
-	if (method === "POST" && !id) {
+	if (method === "GET" && id) {
+		const found = (await STWConnectors.getConfigurations()).find((item) => item.id === id);
+		if (!found) throw new AdminApiError(404, "Connector not found");
+		return jsonResponse(redactConnector(found));
+	}
+	if ((method === "POST" || method === "PUT") && !id) {
 		const body = await readAdminJson(request);
 		if (!isRecord(body)) throw new AdminApiError(400, "Expected a connector object");
 		validateConnectorFields(body);
@@ -2128,18 +2253,32 @@ async function connectorsRoute(request, method, id, isRoot) {
 		}
 		configurations.push(connector);
 		await STWConnectors.saveConfigurations(configurations);
+		broadcastStudioTreeChange();
 		return jsonResponse(redactConnector(connector), 201);
 	}
-	if (method === "PATCH" && id) {
+	if ((method === "PATCH" || method === "PUT") && id) {
 		const body = await readAdminJson(request);
 		if (!isRecord(body)) throw new AdminApiError(400, "Expected a JSON object");
 		validateConnectorFields(body);
 		if (body.id !== void 0 && body.id !== id) {
-			throw new AdminApiError(400, "Connector ID cannot be changed through PATCH");
+			throw new AdminApiError(400, `Connector ID cannot be changed through ${method}`);
 		}
 		const configurations = await STWConnectors.getConfigurations();
 		const index = configurations.findIndex((item) => item.id === id);
-		if (index < 0) throw new AdminApiError(404, "Connector not found");
+		if (index < 0) {
+			if (method !== "PUT") throw new AdminApiError(404, "Connector not found");
+			if (!isRoot && /^node:\/\//i.test(String(body.connection ?? "").trim()))
+				throw new AdminApiError(403, "Only root can configure Node connectors");
+			if (!isRoot && /^file:\/\//i.test(String(body.connection ?? "").trim()))
+				throw new AdminApiError(403, "Only root can configure Filesystem connectors");
+			const connector = validateConnector({
+				...body, id, name: body.name === void 0 || body.name === "" ? id : body.name
+			}, { explicitPassword: typeof body.password === "string" && body.password.length > 0 });
+			configurations.push(connector);
+			await STWConnectors.saveConfigurations(configurations);
+			broadcastStudioTreeChange();
+			return jsonResponse(redactConnector(connector), 201);
+		}
 		const old = configurations[index];
 		const oldIsNode = /^node:\/\//i.test(String(old.connection ?? "").trim());
 		const newIsNode = body.connection !== void 0 && /^node:\/\//i.test(String(body.connection).trim());
@@ -2167,6 +2306,7 @@ async function connectorsRoute(request, method, id, isRoot) {
 		const updated = validateConnector(merged, { explicitPassword });
 		configurations[index] = updated;
 		await STWConnectors.saveConfigurations(configurations);
+		broadcastStudioTreeChange();
 		return jsonResponse(redactConnector(updated));
 	}
 	if (method === "DELETE" && id) {
@@ -2182,9 +2322,10 @@ async function connectorsRoute(request, method, id, isRoot) {
 		}
 		configurations.splice(index, 1);
 		await STWConnectors.saveConfigurations(configurations);
+		broadcastStudioTreeChange();
 		return secureResponse(null, { status: 204 });
 	}
-	return methodNotAllowed("GET, POST, PATCH, DELETE");
+	return methodNotAllowed(id ? "GET, PUT, PATCH, DELETE" : "GET, POST, PUT");
 }
 
 async function reconnectConnectorsRoute(method) {
@@ -2205,11 +2346,16 @@ async function reconnectConnectorsRoute(method) {
 
 async function agentPeersRoute(request, method, id) {
 	if (method === "GET" && !id) return jsonResponse(await listPeers(), 200, { "Cache-Control": "no-store" });
-	if (method === "POST" && !id) {
+	if (method === "GET" && id) {
+		const peer = (await listPeers()).find((entry) => entry.id === id);
+		if (!peer) throw new AdminApiError(404, "Peer not found");
+		return jsonResponse(peer, 200, { "Cache-Control": "no-store" });
+	}
+	if ((method === "POST" || method === "PUT") && !id) {
 		const body = await readAdminJson(request);
 		return jsonResponse(await addPeer(body), 201, { "Cache-Control": "no-store" });
 	}
-	if (method === "PATCH" && id) {
+	if ((method === "PATCH" || method === "PUT") && id) {
 		const body = await readAdminJson(request);
 		return jsonResponse(await updatePeer(id, body), 200, { "Cache-Control": "no-store" });
 	}
@@ -2217,14 +2363,17 @@ async function agentPeersRoute(request, method, id) {
 		await deletePeer(id);
 		return secureResponse(null, { status: 204 });
 	}
-	return methodNotAllowed(id ? "PATCH, DELETE" : "GET, POST");
+	return methodNotAllowed(id ? "GET, PUT, PATCH, DELETE" : "GET, POST, PUT");
 }
 
 async function validateRoles(value) {
-	if (!Array.isArray(value) || !value.every((role) => typeof role === "string" && role.length > 0)) {
-		throw new AdminApiError(400, "roles must be an array of role names");
+	const normalized = typeof value === "string"
+		? value.split(",").map((role) => role.trim()).filter(Boolean)
+		: value;
+	if (!Array.isArray(normalized) || !normalized.every((role) => typeof role === "string" && role.length > 0)) {
+		throw new AdminApiError(400, "roles must be an array or comma-separated list of role names");
 	}
-	const roles = assertRoleCombinationAllowed(value);
+	const roles = assertRoleCombinationAllowed(normalized);
 	for (const role of roles) {
 		if (!await STWSecurity.isKnownRole(role)) throw new AdminApiError(400, `Unknown role: ${role}`);
 	}
@@ -2294,9 +2443,11 @@ function validateConnector(value, { explicitPassword = false } = {}) {
 	const id = requireNonEmptyString(value.id, "id");
 	assertConnectorId(id);
 	const name = requireNonEmptyString(value.name, "name");
-	const language = value.language === void 0 ? "text" : requireNonEmptyString(value.language, "language");
-	if (!connectorLanguages.has(language)) {
-		throw new AdminApiError(400, `Unsupported connector language: ${language}`);
+	let language;
+	try {
+		language = normalizeConnectorLanguage(value.language === void 0 ? void 0 : requireString(value.language, "language"));
+	} catch (error) {
+		throw new AdminApiError(400, error instanceof Error ? error.message : String(error));
 	}
 	if (value.connection === void 0) {
 		throw new AdminApiError(400, "Connector requires connection");
@@ -2463,7 +2614,7 @@ function redactConnector(configuration) {
 	return {
 		...safe,
 		...(hasOAuthConfiguration ? { oauth } : {}),
-		language: configuration.language ?? "text",
+		language: configuration.language || "text",
 		hasPassword: (typeof password === "string" && password.length > 0) || (typeof configuration.passwordEnv === "string" && configuration.passwordEnv.length > 0),
 		...(hasOAuthConfiguration ? { hasOAuthClientSecret: Boolean(oauth.clientSecretEnv) } : {})
 	};
@@ -2498,5 +2649,6 @@ class AdminApiError extends Error {
 }
 export {
 	handleWbolApi,
+	registerRestartHandler,
 	releaseSessionBlocks
 };

@@ -15,7 +15,7 @@ Key points
 
 Typical features
 - Authentication: sign in, sign out, password recovery, session handling
-- User & role management: create/update users, assign roles, audit events
+- User & role management: declarative user details, password change, and comma-separated role assignment forms (refreshing the Users table in place)
 - Messaging: modal/message boxes, toast notifications, system alerts
 - Common UI & utilities: shared components, localization helpers, validation routines
 - Data contracts: standard schemas and endpoints for consistent integration
@@ -25,9 +25,9 @@ Typical features
 
 Spin the Web Studio (`stwStudio.wbol`) is a project-managed webbaselet that
 provides browser-based tools for working with a running portal. It includes a
-Webbase tree and explorer, editors for portal elements, connector and role
-management, preview and interactive controls, and an optional local AI
-assistant.
+Webbase tree and explorer, editors for portal elements, unified keyed WBLL
+forms for connector and role management (`stwinsert`/`stwupdate`/`stwdelete`),
+preview and interactive controls, and an optional local AI assistant.
 
 Open or close Studio with `Alt+F12` when developer access is enabled. Studio
 uses the `/wbol` API to edit the active in-memory Webbase; those edits are not

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<webbaselet xmlns="https://spintheweb.org/schemas/wbol.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd ../public/schemas/wbol.xsd  https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd" uuid="a1SbDf6uzrOfBICdIgscZx4" mainpage="p0pW96J9Jr3ZXfO7Adwq3zZ" inheritContents="false" version="1.0" langs="en">
+<webbaselet xmlns="https://spintheweb.org/schemas/wbol.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://spintheweb.org/schemas/wbol.xsd /schemas/wbol.xsd" uuid="a1SbDf6uzrOfBICdIgscZx4" mainpage="p0pW96J9Jr3ZXfO7Adwq3zZ" inheritContents="false" version="1.0" langs="en">
 	<name>
 		<text xml:lang="en" slug="stws"><![CDATA[STW Studio]]></text>
 	</name>
@@ -139,7 +139,7 @@ function _stwStudioSyncUrl(loaded = false) {
 			const destination = new URL(url);
 			if (destination.origin !== window.location.origin || _isStudioUrl(destination) ||
 				/^\/stw\/language\//.test(destination.pathname))
-				throw new Error("The portal language change did not return to a portal page.");
+				throw new Error(_stwStudioMsg("lang.redirectError"));
 			sessionStorage.setItem(stwStudioReturnUrlKey, url);
 			stwStudioLanguageSwitchPending = false;
 			window.location.reload();
@@ -398,7 +398,7 @@ async function _stwStudioSaveFile() {
 		const endpoint = "/wbol/studio-files?file=" + encodeURIComponent(selected.dataset.stwFile);
 		const result = await _stwStudioFetch(endpoint, "PUT", { contents, revision: draft.revision });
 		draft.revision = result.revision;
-		draft.status = draft.contents === contents ? "Saved." : "Saved; newer edits are not saved.";
+		draft.status = draft.contents === contents ? _stwStudioMsg("status.saved") : _stwStudioMsg("status.fileSaved");
 	} catch (error) {
 		draft.status = error instanceof Error ? error.message : String(error);
 		console.error("Could not save Studio file:", error);
@@ -416,17 +416,17 @@ async function _stwStudioSaveFile() {
 }
 
 async function _stwStudioRevealElement(uuid, verify = null, expand = false) {
-	if (!uuid) throw new Error("The target element is not available.");
+	if (!uuid) throw new Error(_stwStudioMsg("tree.targetUnavailable"));
 	const tabs = document.getElementById("c0noSBwtDMLHBsBzHQTRC5W");
 	const list = tabs?.querySelector(":scope > section > dl");
 	const structure = list?.querySelector('dt[data-ref="c0eBz1gqITmDJFQJBPWWqsk"]');
-	if (!structure) throw new Error("The Webbase structure tab is unavailable.");
+	if (!structure) throw new Error(_stwStudioMsg("tree.tabUnavailable"));
 	if (!structure.classList.contains("stwSelected") || list.querySelector(":scope > dd")?.hidden)
 		structure.click();
 	let tree = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
 	if (!tree) {
 		if (!_stwStudioConnected())
-			throw new Error("The Studio connection is unavailable.");
+			throw new Error(_stwStudioMsg("conn.unavailable"));
 		tree = await new Promise((resolve, reject) => {
 			const observer = new MutationObserver(() => {
 				const found = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
@@ -438,21 +438,21 @@ async function _stwStudioRevealElement(uuid, verify = null, expand = false) {
 			});
 			const timeout = setTimeout(() => {
 				observer.disconnect();
-				reject(new Error("The Webbase structure could not be loaded."));
+				reject(new Error(_stwStudioMsg("tree.loadError")));
 			}, 10000);
 			observer.observe(tabs, { childList: true, subtree: true });
 		});
 	}
 	if (verify) verify();
 	if (!structure.classList.contains("stwSelected") || list.querySelector(":scope > dd")?.hidden)
-		throw new Error("The Webbase structure tab is no longer open.");
+		throw new Error(_stwStudioMsg("tree.tabClosed"));
 	const accordionPanel = tree.closest("dd");
 	if (accordionPanel && window.getComputedStyle(accordionPanel).display === "none")
 		accordionPanel.previousElementSibling.click();
 	const anchor = [...tree.querySelectorAll("a[data-uuid]")].find(item => item.dataset.uuid === uuid);
 	if (!anchor) return false;
 	const row = anchor.closest("li")?.firstElementChild;
-	if (!row) throw new Error("The element could not be selected in the Webbase structure.");
+	if (!row) throw new Error(_stwStudioMsg("tree.selectError"));
 	for (let node = row.parentElement.parentElement; node && node !== tree; node = node.parentElement) {
 		if (node.tagName !== "UL") continue;
 		node.style.display = "block";
@@ -472,10 +472,10 @@ async function _stwStudioRevealPage() {
 	try {
 		const preview = _stwStudioFrame()?.contentWindow;
 		const pageId = preview?.stwCurrentPageId;
-		if (!pageId) throw new Error("The current preview page is not available yet.");
+		if (!pageId) throw new Error(_stwStudioMsg("preview.pageUnavailable"));
 		const revealed = await _stwStudioRevealElement(pageId, () => {
 			if (_stwStudioFrame()?.contentWindow !== preview || preview.stwCurrentPageId !== pageId)
-				throw new Error("The preview page changed. Try again.");
+				throw new Error(_stwStudioMsg("preview.pageChanged"));
 		}, true);
 		if (!revealed) console.warn("The current page is not available in the Webbase structure.");
 	} catch (error) {
@@ -514,7 +514,7 @@ const stwStudioSearchGenerations = new WeakMap();
 
 function _stwStudioShowSearchResults(article, ids, language) {
 	const list = article.querySelector('[data-stw-search-results], #c6azZKX5H52nsRwuWuGqYCW');
-	if (!list) throw new Error("The search results list is not available.");
+	if (!list) throw new Error(_stwStudioMsg("search.resultsUnavailable"));
 	const encoded = btoa(encodeURIComponent(JSON.stringify(ids)))
 		.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 	const uuid = crypto.randomUUID ? crypto.randomUUID() :
@@ -580,16 +580,16 @@ let stwStudioCreating = false;
 async function _stwStudioCreate(type) {
 	if (stwStudioCreating) return;
 	try {
-		if (!["Area", "Page", "Content"].includes(type)) throw new Error("Unknown element type.");
+		if (!["Area", "Page", "Content"].includes(type)) throw new Error(_stwStudioMsg("tree.unknownType"));
 		if (!stwCanStudio) {
 			console.warn("Studio access is unavailable.");
 			return;
 		}
 		if (!_stwStudioConnected())
-			throw new Error("The Studio editor connection is unavailable.");
+			throw new Error(_stwStudioMsg("conn.editorUnavailable"));
 		const tree = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
 		let node = tree?.querySelector("div.stwSelected")?.closest("li");
-		if (!node) throw new Error("Select an element in the Webbase structure first.");
+		if (!node) throw new Error(_stwStudioMsg("tree.selectFirst"));
 		let parent;
 		while (node && tree.contains(node)) {
 			const anchor = node.firstElementChild?.querySelector("a[data-uuid][data-stw-type]");
@@ -600,7 +600,7 @@ async function _stwStudioCreate(type) {
 			}
 			node = node.parentElement?.closest("li");
 		}
-		if (!parent) throw new Error(`No valid parent was found for the new ${type.toLowerCase()}.`);
+		if (!parent) throw new Error(_stwStudioMsg("tree.noValidParent", { type: type.toLowerCase() }));
 		stwStudioCreating = true;
 		const element = {
 			type,
@@ -609,7 +609,7 @@ async function _stwStudioCreate(type) {
 		};
 		const created = await _stwStudioFetch("/wbol", "POST", { parentId: parent, element });
 		if (typeof created.uuid !== "string" || !created.uuid)
-			throw new Error("The element was created, but the server did not return its identifier.");
+			throw new Error(_stwStudioMsg("tree.missingCreatedId"));
 		_stwRefreshStudioTree();
 		await _stwSendEditorRequest("/stws/edit/edit", created.uuid);
 	} catch (error) {
@@ -744,6 +744,8 @@ new MutationObserver(records => {
 }).observe(document.body, { childList: true, subtree: true });
 
 let stwStudioWBLLMode;
+let stwStudioJSONataMode;
+let stwStudioXPathMode;
 const stwStudioWBLLSymbols = [
 	["a", "Link"], ["A", "External link"], ["b", "Button"], ["c", "Checkbox"],
 	["d", "Select with blank"], ["D", "Select"], ["e", "Input"], ["f", "Field"],
@@ -806,6 +808,104 @@ function _stwStudioWBLLMode() {
 }
 window.stwStudioWBLLMode = _stwStudioWBLLMode;
 
+function _stwStudioJSONataMode() {
+	if (stwStudioJSONataMode) return stwStudioJSONataMode;
+	const TextMode = ace.require("ace/mode/text").Mode;
+	const TextHighlightRules = ace.require("ace/mode/text_highlight_rules").TextHighlightRules;
+	class JSONataHighlightRules extends TextHighlightRules {
+		constructor() {
+			super();
+			this.$rules = {
+				start: [
+					{ token: "comment", regex: "/\\*", next: "comment" },
+					{ token: "string", regex: '"(?:\\\\.|[^"\\\\])*"' },
+					{ token: "string", regex: "'(?:\\\\.|[^'\\\\])*'" },
+					{ token: "constant.language", regex: "@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]" },
+					{ token: "variable.language", regex: "\\$[a-zA-Z_][a-zA-Z0-9_]*|\\$" },
+					{ token: "keyword", regex: "\\b(?:and|or|in|function|true|false|null)\\b" },
+					{ token: "keyword.operator", regex: ":=|~>|\\.\\." },
+					{ token: "constant.numeric", regex: "\\b\\d+(?:\\.\\d+)?\\b" },
+					{ token: "text", regex: "\\s+" }
+				],
+				comment: [
+					{ token: "comment", regex: "\\*/", next: "start" },
+					{ token: "comment", regex: "." }
+				]
+			};
+			this.normalizeRules();
+		}
+	}
+	class JSONataMode extends TextMode {
+		constructor() {
+			super();
+			this.HighlightRules = JSONataHighlightRules;
+			this.$id = "ace/mode/jsonata";
+		}
+	}
+	stwStudioJSONataMode = new JSONataMode();
+	return stwStudioJSONataMode;
+}
+
+function _stwStudioXPathMode() {
+	if (stwStudioXPathMode) return stwStudioXPathMode;
+	const TextMode = ace.require("ace/mode/text").Mode;
+	const TextHighlightRules = ace.require("ace/mode/text_highlight_rules").TextHighlightRules;
+	class XPathHighlightRules extends TextHighlightRules {
+		constructor() {
+			super();
+			this.$rules = {
+				start: [
+					{ token: "comment", regex: "\\(:", next: "comment" },
+					{ token: "string", regex: '"[^"]*"' },
+					{ token: "string", regex: "'[^']*'" },
+					{ token: "constant.language", regex: "@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]" },
+					{ token: "keyword", regex: "\\b(?:ancestor|ancestor-or-self|attribute|child|descendant|descendant-or-self|following|following-sibling|namespace|parent|preceding|preceding-sibling|self)::" },
+					{ token: "variable.language", regex: "\\$[a-zA-Z_][a-zA-Z0-9_.-]*" },
+					{ token: "variable.parameter", regex: "@[a-zA-Z_*][a-zA-Z0-9_.:-]*" },
+					{ token: "keyword", regex: "\\b(?:and|or|div|mod|not|true|false|if|then|else|for|in|return|some|every|satisfies|map|array)\\b" },
+					{ token: "support.function", regex: "\\b[a-zA-Z_][a-zA-Z0-9_.-]*(?=\\s*\\()" },
+					{ token: "constant.numeric", regex: "\\b\\d+(?:\\.\\d+)?\\b" },
+					{ token: "text", regex: "\\s+" }
+				],
+				comment: [
+					{ token: "comment", regex: ":\\)", next: "start" },
+					{ token: "comment", regex: "." }
+				]
+			};
+			this.normalizeRules();
+		}
+	}
+	class XPathMode extends TextMode {
+		constructor() {
+			super();
+			this.HighlightRules = XPathHighlightRules;
+			this.$id = "ace/mode/xpath";
+		}
+	}
+	stwStudioXPathMode = new XPathMode();
+	return stwStudioXPathMode;
+}
+
+window.stwAceModes = {
+	wbll: _stwStudioWBLLMode,
+	jsonata: _stwStudioJSONataMode,
+	xpath: _stwStudioXPathMode
+};
+
+function _stwStudioLayoutLanguage(typeValue, slugValue) {
+	if (!["Text", "Resource", "Shortcut"].includes(typeValue)) return "wbll";
+	const ext = String(slugValue || "").trim().toLowerCase().match(/(\.[a-z0-9]+)$/)?.[1] || "";
+	if (ext === ".js" || ext === ".mjs") return "javascript";
+	if (ext === ".css") return "css";
+	if (ext === ".json") return "json";
+	if (ext === ".html" || ext === ".htm") return "html";
+	if (ext === ".xml" || ext === ".svg") return "xml";
+	if (ext === ".md") return "markdown";
+	if (ext === ".yaml" || ext === ".yml") return "yaml";
+	if (ext === ".sql") return "sql";
+	return typeValue === "Resource" ? "html" : "text";
+}
+
 function _stwStudioAceCompletionParent(editor, parent) {
 	if (!editor.completer) return;
 	editor.completer.parentNode = parent;
@@ -816,6 +916,7 @@ function _stwStudioSetupWBLL(textarea, editor) {
 	const command = (textarea.name === "query" || textarea.name === "command") && textarea.dataset.stwEditor === "wbll";
 	if (textarea.name !== "layout" && !command) return;
 	const type = textarea.form?.querySelector('select[name="type"]');
+	const slug = textarea.form?.querySelector('input[name="slug"]');
 	if (!type && !command) return;
 	const completer = {
 		getCompletions(current, session, position, prefix, callback) {
@@ -839,8 +940,10 @@ function _stwStudioSetupWBLL(textarea, editor) {
 	};
 	let languageToolsLoaded = false;
 	const update = () => {
-		const wbll = command || !["Text", "Resource", "Shortcut"].includes(type.value);
-		editor.session.setMode(wbll ? _stwStudioWBLLMode() : "ace/mode/javascript");
+		const lang = command ? "wbll" : _stwStudioLayoutLanguage(type.value, slug?.value || "");
+		const wbll = lang === "wbll";
+		textarea.dataset.stwEditor = lang;
+		void window.stwSetEditorLanguage(textarea, lang);
 		if (!wbll) {
 			if (languageToolsLoaded) editor.setOption("enableBasicAutocompletion", false);
 			return;
@@ -859,6 +962,8 @@ function _stwStudioSetupWBLL(textarea, editor) {
 		});
 	};
 	type?.addEventListener("change", update);
+	slug?.addEventListener("input", update);
+	slug?.addEventListener("change", update);
 	update();
 }
 
@@ -1030,7 +1135,7 @@ async function _stwSendEditorRequest(resource, uuid) {
 		if (!block || typeof block.blocked !== "string" ||
 			typeof block.token !== "string" || !block.token || typeof block.focusId !== "string" || !block.focusId ||
 			typeof block.readonly !== "boolean")
-			throw new Error("Invalid block response from Webspinner.");
+			throw new Error(_stwStudioMsg("editor.invalidBlock"));
 		token = block.token;
 		stwStudioBlocks.set(token, uuid);
 		stwStudioInFlightBlocks.set(token, Date.now());
@@ -1244,7 +1349,7 @@ async function _stwStudioCreateShortcut(anchor, placement) {
 			element
 		});
 		if (typeof created.uuid !== "string" || !created.uuid)
-			throw new Error("The shortcut was created, but the server did not return its identifier.");
+			throw new Error(_stwStudioMsg("tree.missingShortcutId"));
 		if (destination.beforeId || destination.afterId) {
 			const moveDestination = { ...destination };
 			delete moveDestination.dropClass;
@@ -1462,7 +1567,7 @@ async function _stwStudioOptionsInit() {
 				let item;
 				for (const index of path.split(".").map(Number)) {
 					item = items[index];
-					if (!item) throw new Error("The selected option is no longer available.");
+					if (!item) throw new Error(_stwStudioMsg("option.unavailable"));
 					items = item.options || [];
 				}
 				return item;
@@ -1545,7 +1650,7 @@ async function _stwStudioOptionsInit() {
 					item: structuredClone(item || { name: {}, ref: "", parameters: "", ...(menus ? { options: [] } : {}) }),
 					isNew: !item,
 					apply(draft, remove = false) {
-						if (!tree.isConnected) throw new Error("The option tree is no longer available.");
+						if (!tree.isConnected) throw new Error(_stwStudioMsg("option.treeUnavailable"));
 						if (item) {
 							if (remove) {
 								cancelMove();
@@ -1941,7 +2046,7 @@ async function _stwStudioOpenElementPicker(options) {
 		return;
 	}
 	if (!_stwStudioConnected()) {
-		_stwStudioMessage("The Studio connection is unavailable.", "error");
+		_stwStudioMessage(_stwStudioMsg("conn.unavailable"), "error");
 		return;
 	}
 	const token = crypto.randomUUID();
@@ -2594,7 +2699,7 @@ function _stwStudioOpenQueryBuilder(queryTextarea) {
 		return;
 	}
 	if (!_stwStudioConnected()) {
-		_stwStudioMessage("The Studio connection is unavailable.", "error");
+		_stwStudioMessage(_stwStudioMsg("conn.unavailable"), "error");
 		return;
 	}
 	const connectorSelect = form.elements.namedItem("connector");
@@ -2723,7 +2828,7 @@ function _stwStudioQBRefreshSchema(token) {
 	const context = stwStudioQueryBuilders.get(token);
 	if (!context?.article?.isConnected) return;
 	if (!_stwStudioConnected()) {
-		_stwStudioMessage("The Studio connection is unavailable.", "error");
+		_stwStudioMessage(_stwStudioMsg("conn.unavailable"), "error");
 		return;
 	}
 	const dd = context.article.querySelector('dt[data-ref="c7ItKXDErNNXNIMchSzFaxi"] + dd');
@@ -2743,7 +2848,7 @@ async function _stwStudioQBRun(token) {
 	if (!context?.article?.isConnected) return;
 	const command = _stwStudioQBGetCommand(context);
 	if (!context.connector) {
-		_stwStudioQBSetStatus(context, "Select a connector in the Content editor first.", true);
+		_stwStudioQBSetStatus(context, _stwStudioMsg("query.noConnector"), true);
 		return;
 	}
 	if (!command.trim()) {
@@ -2895,7 +3000,7 @@ function _stwStudioQueryBuilderInit(token) {
 		const icon = _stwStudioCloneTemplate("qb-heading-icon", article);
 		const title = context.connector
 			? `${context.connectorLabel || context.connector} (${context.language})`
-			: "Query (No connector selected)";
+			: _stwStudioMsg("query.titleNoConnector");
 		heading.replaceChildren(...(icon ? [icon, " "] : []), title, ...(expandIcon ? [" ", expandIcon] : []), ...(closeIcon ? [" ", closeIcon] : []));
 	}
 
@@ -3285,7 +3390,11 @@ async function _stwStudioVisibilityInit() {
 function _stwStudioApplyBlockStates() {
 	_stwStudioMetadataInit();
 	_stwStudioPrepareAceEditors();
-	if (stwStudioTreeRefreshPending) _stwRefreshStudioTree();
+	const pendingTree = stwStudioTreeRefreshPending ? document.getElementById("c4dbQEFRScZngYaMWKoW8em") : null;
+	if (pendingTree && _stwStudioConnected()) {
+		stwStudioTreeRefreshPending = false;
+		_stwStudioSend("c4dbQEFRScZngYaMWKoW8em", window.location.search);
+	}
 	_stwStudioUpdateTreeVisibility();
 	const tree = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
 	if (stwStudioPendingPreviewPath && _stwStudioFrame()) {
@@ -3567,7 +3676,7 @@ async function _stwStudioUpdateTreeVisibility() {
 		const states = new Map();
 		const visit = node => {
 			if (!Number.isInteger(node.visibility) || node.visibility < 0 || node.visibility > 3)
-				throw new Error("Invalid visibility state in the webbase tree.");
+				throw new Error(_stwStudioMsg("tree.invalidVisibility"));
 			states.set(node.uuid, node.visibility);
 			for (const child of node.children || []) visit(child);
 		};
@@ -3609,13 +3718,20 @@ async function _stwStudioUpdateTreeVisibility() {
 
 function _stwRefreshStudioTree() {
 	for (const refresh of stwStudioOptionPanels) refresh();
-	if (!document.getElementById("c4dbQEFRScZngYaMWKoW8em")) return;
+	const tree = document.getElementById("c4dbQEFRScZngYaMWKoW8em");
+	const connList = document.getElementById("c3Gqrbh4m2zi4TLz40zUWSI");
+	const roleList = document.getElementById("c3pl7PUEW2xK77bnaqpjzfn");
+	if (!tree && !connList && !roleList) return;
 	if (!_stwStudioConnected()) {
 		_stwStudioMessage(_stwStudioMsg("tree.refreshUnavailable"), "error");
 		return;
 	}
-	stwStudioTreeRefreshPending = false;
-	_stwStudioSend("c4dbQEFRScZngYaMWKoW8em", window.location.search);
+	if (tree) {
+		stwStudioTreeRefreshPending = false;
+		_stwStudioSend("c4dbQEFRScZngYaMWKoW8em", window.location.search);
+	}
+	if (connList) _stwStudioSend("c3Gqrbh4m2zi4TLz40zUWSI", "");
+	if (roleList) _stwStudioSend("c3pl7PUEW2xK77bnaqpjzfn", "");
 }
 
 function _stwStudioSelectTreeAnchor(anchor) {
@@ -3654,7 +3770,7 @@ function _stwStudioImport(anchor) {
 		const file = input.files?.[0];
 		if (!file) return;
 		try {
-			if (file.size > 2 * 1024 * 1024) throw new Error("The WBOL file is too large.");
+			if (file.size > 2 * 1024 * 1024) throw new Error(_stwStudioMsg("tree.fileTooLarge"));
 			const wbol = await file.text();
 			const result = await _stwStudioFetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/import`, "POST", { wbol });
 			_stwStudioWarnSlugConflicts(result);
@@ -3727,10 +3843,10 @@ function _stwStudioTreeMenuClick(event) {
 async function _stwStudioOpenTreeMenu(anchor, position) {
 	const generation = ++stwStudioTreeMenuGeneration;
 	try {
-		if (!_stwStudioConnected()) throw new Error("The Studio connection is unavailable.");
+		if (!_stwStudioConnected()) throw new Error(_stwStudioMsg("conn.unavailable"));
 		const session = await _stwStudioFetch("/wbol/session");
 		if (generation !== stwStudioTreeMenuGeneration) return;
-		if (!anchor.isConnected) throw new Error("The selected element is no longer available.");
+		if (!anchor.isConnected) throw new Error(_stwStudioMsg("tree.elementUnavailable"));
 		_stwStudioSelectTreeAnchor(anchor);
 		stwStudioTreeMenuTarget = { uuid: anchor.dataset.uuid, roles: session.roles };
 		stwOpenModalMenu("c1h3f8WvEtz7e1RaMga8egc", position);
@@ -3851,7 +3967,7 @@ document.addEventListener("keydown", async event => {
 	event.preventDefault();
 	try {
 		const session = await _stwStudioFetch("/wbol/session");
-		if (!anchor.isConnected) throw new Error("The selected element is no longer available.");
+		if (!anchor.isConnected) throw new Error(_stwStudioMsg("tree.elementUnavailable"));
 		if (!_stwStudioTreeActionsEnabled(anchor, session.roles)[action]) return;
 		_stwStudioSelectTreeAnchor(anchor);
 		await _stwStudioTreeAction(action, anchor);
@@ -3997,6 +4113,21 @@ function _stwStudioAssistantIsHidden() {
 	}
 }
 
+function _stwStudioSetAssistantHidden(hidden) {
+	const next = Boolean(hidden);
+	const right = document.getElementById("rightPanel");
+	if (right) right.classList.toggle("stwStudioAssistantHidden", next);
+	const button = document.getElementById("c0noSBwtDMLHBsBzHQTRC5W")
+		?.querySelector(".stwStudioAssistantToggle")
+		?.querySelector("button");
+	if (button) button.setAttribute("aria-pressed", String(!next));
+	try {
+		localStorage.setItem(stwStudioAssistantHiddenKey, String(next));
+	} catch {
+	}
+	return next;
+}
+
 function _stwStudioPrepareActivities(allowAI) {
 	if (allowAI !== "true") return;
 	const activities = document.getElementById("c0noSBwtDMLHBsBzHQTRC5W");
@@ -4013,12 +4144,7 @@ function _stwStudioPrepareActivities(allowAI) {
 	right.classList.toggle("stwStudioAssistantHidden", initialHidden);
 	button.setAttribute("aria-pressed", String(!initialHidden));
 	button.addEventListener("click", () => {
-		const hidden = right.classList.toggle("stwStudioAssistantHidden");
-		button.setAttribute("aria-pressed", String(!hidden));
-		try {
-			localStorage.setItem(stwStudioAssistantHiddenKey, String(hidden));
-		} catch {
-		}
+		_stwStudioSetAssistantHidden(!right.classList.contains("stwStudioAssistantHidden"));
 	});
 	if (anchor) anchor.after(item);
 	else rail.append(item);
@@ -4196,6 +4322,7 @@ function _stwHandleNavClick(event) {
 		window.parent.postMessage({ type: "stwStudio:navigate", url: target.href }, window.location.origin);
 		return;
 	}
+	if (a.getAttribute("aria-haspopup") === "dialog" || a.hasAttribute("onclick")) return;
 	const relativeHref = href.replace(window.location.origin, "");
 	if (!relativeHref.startsWith("/")) return;
 
@@ -4958,6 +5085,7 @@ function _stwStudioAssistantInit() {
 		else if (action === "refresh-schemas") void refreshSchemas();
 		else if (action === "clear-error") { state.error = ""; renderThread(); }
 		else if (action === "toggle-scope") { state.scopeOpen = !state.scopeOpen; renderScope(); }
+		else if (action === "close") _stwStudioSetAssistantHidden(true);
 	});
 
 	const leftPanel = document.getElementById("leftPanel");
@@ -4979,7 +5107,10 @@ function _stwStudioAssistantInit() {
 }
 
 document.addEventListener("click", _stwHandleNavClick, true);]]></text></layout>
-		</content><content uuid="c06chOzkLRQmflBFrVTIpT2" origin="a1SbDf6uzrOfBICdIgscZx4" type="resource">
+		<metadata><text xml:lang="en">{
+	"purpose": "Client-side Studio runtime script powering editors, trees, preview, and AI assistant.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c06chOzkLRQmflBFrVTIpT2" origin="a1SbDf6uzrOfBICdIgscZx4" type="resource">
 			<name><text xml:lang="en" slug="style.css"><![CDATA[Studio style]]></text></name>
 			<layout><text xml:lang="en"><![CDATA[.stwStudioPreview article.stwStudioDimmed {
 	opacity: 0.35;
@@ -6885,17 +7016,23 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	width: calc(var(--depth, 0) * 0.75rem);
 }
 ]]></text></layout>
-		</content><content uuid="c6StwMsg9K2pN4vR8xL3qW1" origin="a1SbDf6uzrOfBICdIgscZx4" type="resource">
+		<metadata><text xml:lang="en">{
+	"purpose": "Studio stylesheet defining layout, dialogs, editors, and assistant chrome.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c6StwMsg9K2pN4vR8xL3qW1" origin="a1SbDf6uzrOfBICdIgscZx4" type="resource">
 			<name><text xml:lang="en" slug="messages.json"><![CDATA[Studio messages]]></text></name>
 			<layout><text xml:lang="en"><![CDATA[{
 	"lang.unavailable": "The portal language change is unavailable.",
 	"lang.invalid": "Invalid portal language change.",
+	"lang.redirectError": "The portal language change did not return to a portal page.",
 	"lang.switchConfirm": "Switching language refreshes Studio and closes open editors and files. Unsaved changes will be lost. Continue?",
 	"preview.invalidUrl": "Enter a valid preview URL.",
 	"preview.invalidProtocol": "Enter an HTTP or HTTPS preview URL.",
 	"preview.noStudioInPreview": "Studio cannot be opened inside the portal preview.",
 	"preview.sameOriginOnly": "The portal preview only supports URLs on this site.",
 	"preview.unavailable": "The Studio preview is unavailable.",
+	"preview.pageUnavailable": "The current preview page is not available yet.",
+	"preview.pageChanged": "The preview page changed. Try again.",
 	"preview.pathUnavailable": "The preview path is unavailable.",
 	"preview.portalTabUnavailable": "The Portal Frame tab is unavailable.",
 	"preview.focusError": "Could not focus the preview content.",
@@ -6906,13 +7043,16 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	"status.webbaseSaved": "Webbase saved.",
 	"status.loadingFile": "Loading file…",
 	"status.savingFile": "Saving file…",
+	"status.fileSaved": "Saved; newer edits are not saved.",
 	"status.searching": "Searching...",
+	"search.resultsUnavailable": "The search results list is not available.",
 	"status.optionsSaved": "Options saved.",
 	"status.optionsLoadError": "Could not load options.",
 	"status.visibilitySaved": "Visibility saved.",
 	"status.visibilityLoadError": "Could not load visibility.",
 	"status.moveCancelled": "Move cancelled because the tree changed.",
 	"editor.unavailable": "The element editor is unavailable.",
+	"editor.invalidBlock": "Invalid block response from Webspinner.",
 	"editor.imageLoadError": "Could not load image.",
 	"editor.wbllCompletionError": "Could not load WBLL completion: {message}",
 	"editor.expandError": "Could not expand editor: {message}",
@@ -6941,11 +7081,14 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	"option.hasVisibilityOverrides": "Has visibility overrides",
 	"option.shortcutHasChildren": "Remove child elements to use as shortcut",
 	"option.unavailable": "The selected option is no longer available.",
+	"option.treeUnavailable": "The option tree is no longer available.",
 	"option.chooseSlugPath": "Choose a specific path for this slug.",
 	"option.selectTarget": "Select option target",
 	"option.keyboardMoveHint": "Option selected. Alt+Up/Down places before/after; Alt+Right moves inside. Escape cancels.",
 	"option.viewOption": "View option...",
 	"query.valueFor": "Value for {name}",
+	"query.noConnector": "Select a connector in the Content editor first.",
+	"query.titleNoConnector": "Query (No connector selected)",
 	"section.header": "Header",
 	"section.leftPanel": "Left panel",
 	"section.main": "Main",
@@ -6962,6 +7105,18 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	"lock.own": "Locked by this session",
 	"lock.other": "Locked by another session",
 	"tree.refreshUnavailable": "The Studio tree could not be refreshed because the connection is unavailable.",
+	"tree.targetUnavailable": "The target element is not available.",
+	"tree.tabUnavailable": "The Webbase structure tab is unavailable.",
+	"tree.loadError": "The Webbase structure could not be loaded.",
+	"tree.tabClosed": "The Webbase structure tab is no longer open.",
+	"tree.selectError": "The element could not be selected in the Webbase structure.",
+	"tree.unknownType": "Unknown element type.",
+	"tree.selectFirst": "Select an element in the Webbase structure first.",
+	"tree.noValidParent": "No valid parent was found for the new {type}.",
+	"tree.missingCreatedId": "The element was created, but the server did not return its identifier.",
+	"tree.missingShortcutId": "The shortcut was created, but the server did not return its identifier.",
+	"tree.invalidVisibility": "Invalid visibility state in the webbase tree.",
+	"tree.fileTooLarge": "The WBOL file is too large.",
 	"tree.slugConflicts": "The operation created ambiguous sibling paths for these slugs:\n",
 	"tree.exportConfirm": "The exported file may refer to elements outside this subtree, including by slug. These references will be preserved and may require changes in the destination. Continue?",
 	"tree.moveAmbiguousConfirm": "Moving may create ambiguous paths if a sibling has the same slug. Continue?",
@@ -6997,7 +7152,10 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	"ai.copied": "Copied",
 	"ai.copy": "Copy"
 }]]></text></layout>
-		</content><content uuid="c6StwTpl4N8mK2vR9xP5qL1" origin="a1SbDf6uzrOfBICdIgscZx4" type="resource">
+		<metadata><text xml:lang="en">{
+	"purpose": "English UI message catalog loaded by the Studio script.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c6StwTpl4N8mK2vR9xP5qL1" origin="a1SbDf6uzrOfBICdIgscZx4" type="resource">
 			<name><text xml:lang="en" slug="templates.html"><![CDATA[Studio templates]]></text></name>
 			<layout><text xml:lang="en"><![CDATA[<template id="stwTplFileTab"><dt><i class="fa-light fa-fw" aria-hidden="true"></i><span class="stwTabLabel"></span><i class="fa-light fa-xmark" title="Close"></i></dt></template>
 <template id="stwTplAceFullscreen"><dialog class="stwStudioAceFullscreen"><article><h1><i class="fa-light fa-fw fa-code" aria-hidden="true"></i> <span data-stw-ace-heading></span> <i class="fa-light fa-expand stwDialogExpand" role="button" tabindex="0" title="Expand dialog" aria-label="Expand dialog" data-stw-label-expand="Expand dialog" data-stw-label-restore="Restore dialog" onclick="stwToggleDialogExpand(event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();stwToggleDialogExpand(event)}"></i> <i class="fa-light fa-xmark" role="button" tabindex="0" title="Close dialog" aria-label="Close dialog" onclick="this.closest('dialog').close()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.closest('dialog').close()}"></i></h1><section data-stw-ace-body></section><footer class="stwStudioEditorFooter"><button type="button" data-stw-ace-cancel>Cancel</button><button type="button" data-stw-ace-ok>OK</button></footer></article></dialog></template>
@@ -7011,7 +7169,10 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 <template id="stwTplAssistantToggle"><dt class="stwStudioAssistantToggle"><button type="button" title="Show or hide AI Assistant" aria-label="Show or hide AI Assistant" aria-controls="c2qbIP9n0eN3sladhfm26yB"><i class="fa-light fa-2x fa-sparkles" aria-hidden="true"></i></button></dt></template>
 <a id="stwStudioExportLink" hidden></a>
 <input type="file" id="stwStudioImportInput" accept=".wbol,application/xml,text/xml" hidden>]]></text></layout>
-		</content><page uuid="p0pW96J9Jr3ZXfO7Adwq3zZ" origin="a1SbDf6uzrOfBICdIgscZx4">
+		<metadata><text xml:lang="en">{
+	"purpose": "Declarative HTML template fragments cloned by the Studio script.",
+	"domain": "studio"
+}</text></metadata></content><page uuid="p0pW96J9Jr3ZXfO7Adwq3zZ" origin="a1SbDf6uzrOfBICdIgscZx4">
 			<name><text xml:lang="en" slug="studio">Studio</text></name>
 			<children>
 			<content uuid="c0noSBwtDMLHBsBzHQTRC5W" origin="a1SbDf6uzrOfBICdIgscZx4" type="tabs" section="leftPanel" sequence="2">
@@ -7035,21 +7196,25 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 						</option>
 					</options>
 				<metadata><text xml:lang="en">{
+	"purpose": "Vertical Studio activity bar switching between Structure, Search, Explorer, and Settings.",
+	"domain": "studio",
 	"modified": "2026-12-13T11:40:27.102Z"
-}</text></metadata></content><content uuid="c0eBz1gqITmDJFQJBPWWqsk" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion" sequence="0">
+}</text></metadata></content><content uuid="c0eBz1gqITmDJFQJBPWWqsk" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion">
 					<name><text xml:lang="en" slug="structure">Structure</text></name>
 					<query connector="wbol" parameters="/session"><![CDATA[{"can_save": ("root" in roles or "leaddeveloper" in roles) ? " " : ""}]]></query>
-					<layout><text xml:lang="en">\s('header='WEBBASE &lt;span style="float:right"&gt;(webspinner v@@stwversion)&lt;/span&gt;'')</text></layout>
+					<layout><text xml:lang="en">\s('header='WEBBASE &lt;span class="stwStudioRight"&gt;(webspinner v@@stwversion)&lt;/span&gt;'')</text></layout>
 					<options><option ref="c4dbQEFRScZngYaMWKoW8em"><text xml:lang="en"><![CDATA[<span class='stwStudioHeaderIcons'><span class='fa-stack stwStudioFilterStack' role='button' tabindex='0' aria-pressed='false' title='Hide sectionless contents' aria-label='Hide sectionless contents' data-stw-label-hide='Hide sectionless contents' data-stw-label-show='Show sectionless contents' onclick='event.stopPropagation();const h=this.getAttribute("aria-pressed")!=="true",l=h?this.dataset.stwLabelShow:this.dataset.stwLabelHide;this.setAttribute("aria-pressed",h);this.title=l;this.setAttribute("aria-label",l);this.lastElementChild.classList.toggle("fa-slash",h);this.closest("dl").querySelectorAll("#c4dbQEFRScZngYaMWKoW8em [data-stw-sectionless]").forEach(e=>e.closest("li").hidden=h)' onkeydown='_stwStudioIconKey(event)'><i class='fa-light fa-rectangle fa-stack-1x' aria-hidden='true'></i><i class='fa-light fa-stack-1x' aria-hidden='true'></i></span>{<i class='fa-light fa-floppy-disk stwStudioIconBtn' role='button' tabindex='0' title='Save webbase' aria-label='Save webbase' onclick='_stwStudioSaveWebbase(event)' onkeydown='_stwStudioIconKey(event)'></i>@@can_save}</span>]]></text></option><option ref="c3yHmo0bcieKXdrs7oi5WU1"><text xml:lang="en"/></option></options>
 				<metadata><text xml:lang="en">{
+	"purpose": "Structure accordion hosting the webbase tree and visibility preview filter.",
+	"domain": "studio",
 	"modified": "2026-12-15T18:26:11.782Z"
-}</text></metadata></content><content uuid="c4dbQEFRScZngYaMWKoW8em" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree stwStudioWebbaseTree" sequence="0">
+}</text></metadata></content><content uuid="c4dbQEFRScZngYaMWKoW8em" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree stwStudioWebbaseTree">
 					<name><text xml:lang="en" slug="webbase">Webbase</text></name>
 					<query connector="wbol" parameters="/"><![CDATA[(
 $lang := "@@stwlanguage";
 $defaultlang := "@@stwdefaultlanguage";
 $escape := function($value) {
-	$replace($replace($replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"), "'", "&#39;")
+	$replace($replace($replace($replace($replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"), "'", "&#39;"), '"', "&quot;"), "'", "&#39;")
 };
 $seq := function($value) {
 	$exists($value) and $match($string($value), /^-?\d+(?:\.\d+)?$/) ? $number($value) : 0
@@ -7137,28 +7302,35 @@ $tree := function($node, $parentpath) {(
 $tree($, "/"))]]></query>
 					<layout><text xml:lang="en"><![CDATA[\s('closable="false"')v(';;"<span class='stwStudioTreeBadges'>{<span data-stw-lock class='fa-light fa-fw fa-lock-open' aria-label='Locked by this session'></span>@@lock_own}{<span data-stw-lock class='fa-light fa-fw fa-lock' aria-label='Locked by another session'></span>@@lock_other}{<span data-stw-lock hidden></span>@@lock_none}{<span class='fa-light fa-fw fa-language' title='Language review needed' aria-label='Language review needed'></span>@@review_flag}{<span data-stw-visibility data-stw-section='@@cvis_section' class='fa-stack stwStudioSectionStack' title='{Header@@sec_header}{Left panel@@sec_leftpanel}{Main@@sec_main}{Right panel@@sec_rightpanel}{Footer@@sec_footer}{Modal@@sec_modal}{Modeless@@sec_modeless}{Message@@sec_message}{No section@@sec_none}{(Hidden@@cvis_0}{(Visible@@cvis_1}{(Hidden by inheritance@@cvis_2}{(Visible by inheritance@@cvis_3}' aria-label='{Header@@sec_header}{Left panel@@sec_leftpanel}{Main@@sec_main}{Right panel@@sec_rightpanel}{Footer@@sec_footer}{Modal@@sec_modal}{Modeless@@sec_modeless}{Message@@sec_message}{No section@@sec_none}{(Hidden@@cvis_0}{(Visible@@cvis_1}{(Hidden by inheritance@@cvis_2}{(Visible by inheritance@@cvis_3}'><i class='@@cvis_weight @@cvis_sec_icon fa-stack-1x' aria-hidden='true'></i><i class='@@cvis_weight@@cvis_slash fa-stack-1x' aria-hidden='true'></i></span>}{<span data-stw-visibility data-stw-vis-icon='@@evis_0_icon' class='fa-stack stwStudioSectionStack' title='Hidden' aria-label='Hidden'><i class='fa-light @@evis_0_icon fa-stack-1x' aria-hidden='true'></i><i class='fa-light fa-slash fa-stack-1x' aria-hidden='true'></i></span>}{<span data-stw-visibility data-stw-vis-icon='@@evis_1_icon' class='fa-stack stwStudioSectionStack' title='Visible' aria-label='Visible'><i class='fa-light @@evis_1_icon fa-stack-1x' aria-hidden='true'></i><i class='fa-light fa-stack-1x' aria-hidden='true'></i></span>}{<span data-stw-visibility data-stw-vis-icon='@@evis_2_icon' class='fa-stack stwStudioSectionStack' title='Hidden by inheritance' aria-label='Hidden by inheritance'><i class='fa-thin @@evis_2_icon fa-stack-1x' aria-hidden='true'></i><i class='fa-thin fa-slash fa-stack-1x' aria-hidden='true'></i></span>}{<span data-stw-visibility data-stw-vis-icon='@@evis_3_icon' class='fa-stack stwStudioSectionStack' title='Visible by inheritance' aria-label='Visible by inheritance'><i class='fa-thin @@evis_3_icon fa-stack-1x' aria-hidden='true'></i><i class='fa-thin fa-stack-1x' aria-hidden='true'></i></span>}<i class='fa-light fa-fw fa-ellipsis stwStudioMenuIcon' role='button' tabindex='0' title='Element actions' aria-label='Element actions' aria-haspopup='dialog' onclick='_stwStudioTreeMenuClick(event)' onkeydown='_stwStudioIconKey(event)'></i></span>{<span class='stwStudioShortcutIcon' title='Shortcut' aria-label='Shortcut'><span class='fa-light fa-fw fa-@@shortcut_icon'></span><span class='fa-solid fa-arrow-up-right stwStudioShortcutArrow' aria-hidden='true'></span></span>}{<span class='fa-light fa-fw fa-@@normal_icon'></span>}"')t(' ')apf\a('data-stw-name data-stw-editor data-stw-editor-url="@@editorurl" data-uuid="@@uuid" data-stw-type="@@type" data-stw-preview-path="@@previewpath" data-stw-options="@@optiontarget" data-stw-shortcut="@@shortcut" data-stw-readonly="@@readonly" data-stw-linked-root="@@linkedroot" data-stw-approved="@@approved" data-stw-reference-writable="@@referencewritable" data-stw-unsaved="@@unsaved" data-stw-review="@@review" data-stw-modified="@@modified" data-stw-size="@@size" @@sectionless draggable="true" title="Edit element. Drag to move. Keyboard: Ctrl+Shift+M to select; Alt+Up/Down/Right to place; Escape to cancel." onclick="_stwStudioEditTreeElement(event)"')]]></text></layout>
 				<metadata><text xml:lang="en">{
+	"purpose": "Interactive WBOL hierarchy tree with lock, review, and visibility badges.",
+	"domain": "studio",
 	"modified": "2026-12-15T07:21:41.314Z"
 }</text></metadata></content><content uuid="c3yHmo0bcieKXdrs7oi5WU1" origin="a1SbDf6uzrOfBICdIgscZx4" type="list" class="stwList stwStudioVisibilityRoles">
 					<name>
 						<text xml:lang="en" slug="visibility"><![CDATA[Visibility preview]]></text>
 					</name>
 					<query connector="wbol" parameters="/roles/visibility"><![CDATA[$map($, function($role) {
-						{"displayRole": $replace($replace($replace($role, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "role": $role}
+						{"displayRole": $replace($replace($replace($replace($replace($string($role), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"), "'", "&#39;"), "role": $role}
 					})]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('rows="500" nodata="No roles found"')
 t('<i class="fa-light fa-fw fa-user-tag" aria-hidden="true"></i> ')f\t('class="stwStudioRight"')c('previewRole;;')\a('id="stwVisibilityRole-@@role" data-stw-preview-role="@@role" aria-label="Preview visibility for @@role" onclick="event.stopImmediatePropagation()" onchange="_stwStudioPreviewRolesChanged(this)"')
 j('_stwStudioVisibilityRolesInit()')]]></text>
 					</layout>
-				</content><content uuid="c4JnzAZnRwCNpZoigzyw4Z4" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion" sequence="0">
+				<metadata><text xml:lang="en">{
+	"purpose": "Role filter checklist controlling Studio tree visibility preview.",
+	"domain": "authorization"
+}</text></metadata></content><content uuid="c4JnzAZnRwCNpZoigzyw4Z4" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion">
 					<name>
 						<text xml:lang="en" slug="search-panel"><![CDATA[Search]]></text>
 					</name>
 					<layout><text xml:lang="en">\s('header="SEARCH"')</text></layout>
 					<options><option ref="c64HscPpcM9pByUEWIVTocq"><text xml:lang="en"> </text></option><option ref="c3yHmo0bcieKXdrs7oi5WU1"><text xml:lang="en"/></option></options>
 				<metadata><text xml:lang="en">{
+	"purpose": "Search accordion hosting the element search form and role filter.",
+	"domain": "studio",
 	"modified": "2026-12-10T10:59:04.228Z"
-}</text></metadata></content><content uuid="c64HscPpcM9pByUEWIVTocq" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwStudioSearch" sequence="0">
+}</text></metadata></content><content uuid="c64HscPpcM9pByUEWIVTocq" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwStudioSearch">
 			<name><text xml:lang="en" slug="search">Search form</text></name>
 			<layout><text xml:lang="en"><![CDATA[\s('closable="false"')
 \A('data-stw-search-row')
@@ -7168,6 +7340,8 @@ t('<i class="fa-light fa-fw fa-font stwStudioSearchIcon" role="button" tabindex=
 \n('data-stw-search-status-row')t('')\a('data-stw-search-status role="status"')
 \n('data-stw-search-results-row')o('c6azZKX5H52nsRwuWuGqYCW')p('stwSearchLocale;@@stwlanguage')\a('data-stw-search-results')]]></text></layout>
 		<metadata><text xml:lang="en">{
+	"purpose": "Element search form supporting case, whole-word, and regular-expression queries.",
+	"domain": "studio",
 	"modified": "2026-12-05T05:23:58.888Z"
 }</text></metadata></content><content uuid="c6azZKX5H52nsRwuWuGqYCW" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
 			<name>
@@ -7175,7 +7349,7 @@ t('<i class="fa-light fa-fw fa-font stwStudioSearchIcon" role="button" tabindex=
 			</name>
 			<query connector="wbol" parameters="/search-results?ids=@stwsearchids&amp;locale=@stwsearchlocale"><![CDATA[(
 				$escape := function($value) {
-					$replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
+					$replace($replace($replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"), "'", "&#39;")
 				};
 				$.(
 					{
@@ -7192,34 +7366,34 @@ t('<i class="fa-light fa-fw fa-font stwStudioSearchIcon" role="button" tabindex=
 \s('rows="@@stwrows" nodata="Nothing found" header="@@stwrows results"')
 v(';;"<i class='fa-light fa-fw fa-@@icon' aria-hidden='true'></i>"')t(' ')apv(';;"@@name{ <span class='stwStudioSearchPath'>(@@pathname)</span>}"')\a('data-stw-editor onclick="event.preventDefault();_stwSendEditorRequest('@@url','@@uuid' )"')]]></text>
 			</layout>
-		</content><content uuid="c0ovmInBnNHda84cEVIm735" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree">
+		<metadata><text xml:lang="en">{
+	"purpose": "List displaying element search results with editor links.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c0ovmInBnNHda84cEVIm735" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree">
 					<name>
 						<text xml:lang="en" slug="explorer"><![CDATA[Explorer]]></text>
 					</name>
 					<query connector="wbol" parameters="/studio-files/tree">$</query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('header="&emsp;EXPLORER"')
+						<text xml:lang="en"><![CDATA[\s('header="EXPLORER"')
 ft(' ')f\a('data-stw-file="@@file" data-stw-kind="@@kind" {role="@@role" tabindex="0" onclick="_stwStudioOpenFile(this)" onkeydown="_stwStudioIconKey(event)"}')]]></text>
 					</layout>
 				<metadata><text xml:lang="en">{
+	"purpose": "Public directory file explorer tree for LeadDeveloper and root users.",
+	"domain": "studio",
 	"modified": "2026-12-10T10:59:21.135Z"
 }</text></metadata><visibility><role id="developer" visibility="false"/><role id="leaddeveloper" visibility="true"/></visibility></content><content uuid="c54PFaiY9SbYGiO8RQXSiSt" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion">
 			<name>
 				<text xml:lang="en" slug="settings"><![CDATA[Settings]]></text>
 			</name>
 			<layout>
-				<text xml:lang="en"><![CDATA[\s('header="&emsp;SETTINGS"')]]></text>
+				<text xml:lang="en"><![CDATA[\s('header="SETTINGS"')]]></text>
 			</layout>
-			<options>
-				<option ref="c3Gqrbh4m2zi4TLz40zUWSI">
-					<text xml:lang="en"><![CDATA[Connectors <a href='/stws/edit/connector-new' class='stwStudioRight' title='New connector' aria-label='New connector' aria-haspopup='dialog' onclick='_stwStudioOpenSettingsDialog(event)'><i class='fa-thin fa-plus' aria-hidden='true'></i></a>]]></text>
-				</option>
-				<option ref="c3pl7PUEW2xK77bnaqpjzfn">
-					<text xml:lang="en"><![CDATA[Roles <a href='/stws/edit/role-new' class='stwStudioRight' title='New role' aria-label='New role' aria-haspopup='dialog' onclick='_stwStudioOpenSettingsDialog(event)'><i class='fa-thin fa-plus' aria-hidden='true'></i></a>]]></text>
-				</option>
-			</options>
+			<options><option ref="c3Gqrbh4m2zi4TLz40zUWSI"><text xml:lang="en">Connectors &lt;a href='/stws/edit/connector' class='stwStudioRight' title='New connector' aria-label='New connector' aria-haspopup='dialog' onclick='_stwStudioOpenSettingsDialog(event)'&gt;&lt;i class='fa-thin fa-plus' aria-hidden='true'&gt;&lt;/i&gt;&lt;/a&gt;</text></option><option ref="c3pl7PUEW2xK77bnaqpjzfn"><text xml:lang="en">Roles &lt;a href='/stws/edit/role-details' class='stwStudioRight' title='New role' aria-label='New role' aria-haspopup='dialog' onclick='_stwStudioOpenSettingsDialog(event)'&gt;&lt;i class='fa-thin fa-plus' aria-hidden='true'&gt;&lt;/i&gt;&lt;/a&gt;</text></option><option ref="c7StwServerSet000000001"><text xml:lang="en">Server</text><visibility><role id="root" visibility="true"/><role id="leaddeveloper" visibility="false"/><role id="developer" visibility="false"/></visibility></option></options>
 		<metadata><text xml:lang="en">{
-	"modified": "2026-12-10T06:26:15.851Z"
+	"purpose": "Settings accordion hosting Connectors, Roles, and root-only Server panels.",
+	"domain": "configuration",
+	"modified": "2026-12-26T17:52:40.500Z"
 }</text></metadata><visibility><role id="developer" visibility="false"/><role id="leaddeveloper" visibility="true"/></visibility></content><content uuid="c4io3MxccFKaoFZjpLcOChD" origin="a1SbDf6uzrOfBICdIgscZx4" type="tabs" section="main">
 					<name>
 						<text xml:lang="en" slug="main"><![CDATA[Main]]></text>
@@ -7232,7 +7406,10 @@ ft(' ')f\a('data-stw-file="@@file" data-stw-kind="@@kind" {role="@@role" tabinde
 							<text xml:lang="en"><![CDATA[Portal]]></text>
 						</option>
 					</options>
-				</content><content uuid="c5LrmoXEnd3PMqGINzsj42E" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwStudioPortalPreview">
+				<metadata><text xml:lang="en">{
+	"purpose": "Main Studio tabs container hosting the Portal preview and open file tabs.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c5LrmoXEnd3PMqGINzsj42E" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwStudioPortalPreview">
 					<name>
 						<text xml:lang="en" slug="portal"><![CDATA[Portal]]></text>
 					</name>
@@ -7245,7 +7422,10 @@ O('about:blank')\a('id="stwStudioPreview" title="Portal preview"')
 j('void stwStudioReady.then(() => _stwStudioInitializePreview()).catch(error => console.error("Could not initialize Studio preview:", error))')
 ]]></text>
 					</layout>
-				</content><content uuid="c4LNY6NsS6HkRyxEIuXZ0om" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwStudioFileView">
+				<metadata><text xml:lang="en">{
+	"purpose": "Embedded portal preview iframe with navigation toolbar.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c4LNY6NsS6HkRyxEIuXZ0om" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwStudioFileView">
 					<name>
 						<text xml:lang="en" slug="file-editor"><![CDATA[File editor]]></text>
 					</name>
@@ -7256,7 +7436,10 @@ t(' ')\a('id="c7StudioFileStatus000001" role="status"')
 m('javascript;contents;')\a('aria-label="File contents" readonly')
 j('_stwStudioFileEditor()')]]></text>
 					</layout>
-				</content><content uuid="c2QBDIGGfw5lyqE2xyYuIiQ" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwStudioFileView">
+				<metadata><text xml:lang="en">{
+	"purpose": "In-tab code/text editor for public directory files.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c2QBDIGGfw5lyqE2xyYuIiQ" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwStudioFileView">
 					<name>
 						<text xml:lang="en" slug="image-viewer"><![CDATA[Image viewer]]></text>
 					</name>
@@ -7265,11 +7448,17 @@ j('_stwStudioFileEditor()')]]></text>
 i('@url')\a('alt="Image preview" onerror="_stwStudioImageError(this)"')
 t(' ')\a('role="status"')]]></text>
 					</layout>
-				</content><content uuid="c75TeuM2mX8shrmHxLIQpXW" ref="c2qbIP9n0eN3sladhfm26yB" origin="a1SbDf6uzrOfBICdIgscZx4" type="shortcut" section="rightPanel" class="stwStudioAssistant">
+				<metadata><text xml:lang="en">{
+	"purpose": "In-tab preview viewer for image assets in the public directory.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c75TeuM2mX8shrmHxLIQpXW" ref="c2qbIP9n0eN3sladhfm26yB" origin="a1SbDf6uzrOfBICdIgscZx4" type="shortcut" section="rightPanel" class="stwStudioAssistant">
 			<name>
 				<text xml:lang="en" slug="assistant-panel"><![CDATA[AI Assistant]]></text>
 			</name>
-		</content></children>
+		<metadata><text xml:lang="en">{
+	"purpose": "Right-panel shortcut mounting the AI Assistant inside Studio.",
+	"domain": "studio"
+}</text></metadata></content></children>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-17T12:44:55.445Z"
 }</text></metadata></page><area uuid="a5wXwkYIpPIMpKrI67gZJ23" origin="a1SbDf6uzrOfBICdIgscZx4">
@@ -7301,7 +7490,10 @@ t(' ')\a('role="status"')]]></text>
 						<option/>
 						<option ref="#stw-tree-delete"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-trash" aria-hidden="true"></i><span>Delete</span><span class="stwStudioTreeShortcut" data-key="Delete" aria-hidden="true">Del</span>]]></text></option>
 					</options>
-				</content><content uuid="c53AEf9ESKYotBRV6P8HnWA" origin="a1SbDf6uzrOfBICdIgscZx4" type="menus" section="modal" class="stwMenus stwStudioTreeMenu stwStudioOptionMenu">
+				<metadata><text xml:lang="en">{
+	"purpose": "Context menu for Webbase tree element actions.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c53AEf9ESKYotBRV6P8HnWA" origin="a1SbDf6uzrOfBICdIgscZx4" type="menus" section="modal" class="stwMenus stwStudioTreeMenu stwStudioOptionMenu">
 					<name>
 						<text xml:lang="en" slug="option-actions"><![CDATA[Option actions]]></text>
 					</name>
@@ -7318,7 +7510,10 @@ t(' ')\a('role="status"')]]></text>
 						<option/>
 						<option ref="#stw-option-delete"><text xml:lang="en"><![CDATA[<i class="fa-light fa-fw fa-trash" aria-hidden="true"></i><span>Delete</span><span class="stwStudioTreeShortcut" data-key="Delete" aria-hidden="true">Del</span>]]></text></option>
 					</options>
-				</content><content uuid="c2wTDvvpusYceXR3MtZdGZQ" origin="a1SbDf6uzrOfBICdIgscZx4" type="tabs" section="modeless">
+				<metadata><text xml:lang="en">{
+	"purpose": "Context menu for content option tree actions.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c2wTDvvpusYceXR3MtZdGZQ" origin="a1SbDf6uzrOfBICdIgscZx4" type="tabs" section="modeless">
 					<name>
 						<text xml:lang="en" slug="edit"><![CDATA[Element editor]]></text>
 					</name>
@@ -7330,14 +7525,12 @@ t(' ')\a('role="status"')]]></text>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('caption="<i class='fa-light fa-@@editoricon'></i> <span data-stw-name>@@name</span>" header="@@hasoptions,@@hasconnectors"')j('_stwStudioPrepareEditors()')]]></text>
 					</layout>
-					<options>
-						<option ref="c2UgXF7MnH6ySMO2VMNMv27"><text xml:lang="en"><![CDATA[General]]></text></option>
-						<option ref="c7kASxh0FT5MOR18eP6R0V2"><text xml:lang="en"><![CDATA[Visibility]]></text></option>
-						<option ref="c5p40ZViRTkdkK17cIEfZkm"><text xml:lang="en"><![CDATA[Options]]></text></option>
-						<option ref="c3K5qDV2B2M7YXc4kUzTwll"><text xml:lang="en"><![CDATA[Metadata]]></text></option>
-						<option ref="c7ConnBind8K2mP4qR6vT9x"><text xml:lang="en"><![CDATA[Connector bindings]]></text></option>
-					</options>
-				</content><content uuid="c2UgXF7MnH6ySMO2VMNMv27" origin="a1SbDf6uzrOfBICdIgscZx4" type="form">
+					<options><option ref="c2UgXF7MnH6ySMO2VMNMv27"><text xml:lang="en">General</text></option><option ref="c5p40ZViRTkdkK17cIEfZkm"><text xml:lang="en">Options</text></option><option ref="c7kASxh0FT5MOR18eP6R0V2"><text xml:lang="en">Visibility</text></option><option ref="c3K5qDV2B2M7YXc4kUzTwll"><text xml:lang="en">Metadata</text></option><option ref="c7ConnBind8K2mP4qR6vT9x"><text xml:lang="en">Connector bindings</text></option></options>
+				<metadata><text xml:lang="en">{
+	"purpose": "Modeless element editor tabs dialog (General, Options, Visibility, Metadata, Connector bindings).",
+	"domain": "studio",
+	"modified": "2026-12-26T08:26:53.967Z"
+}</text></metadata></content><content uuid="c2UgXF7MnH6ySMO2VMNMv27" origin="a1SbDf6uzrOfBICdIgscZx4" type="form">
 					<name>
 						<text xml:lang="en" slug="edit-general"><![CDATA[General form selector]]></text>
 					</name>
@@ -7349,62 +7542,67 @@ t(' ')\a('role="status"')]]></text>
 					<layout>
 						<text xml:lang="en"><![CDATA[o('@@generalref')p('uuid;@uuid')p('stwBlockToken;@stwblocktoken')]]></text>
 					</layout>
-				</content><content uuid="c7ConnBind8K2mP4qR6vT9x" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioConnectorBindings">
+				<metadata><text xml:lang="en">{
+	"purpose": "Selector delegating the General editor tab to the form matching the element type.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c7ConnBind8K2mP4qR6vT9x" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioConnectorBindings">
 					<name>
 						<text xml:lang="en" slug="connector-bindings"><![CDATA[Connector bindings]]></text>
 					</name>
-					<query connector="wbol" parameters="/@uuid/requirements"><![CDATA[(
-						$count(slots) = 0 ? [] : (
-							$canCfg := canConfigure = true;
-							$hasSql := $count(availableConnectors) > 0;
-							$defaultConn := availableConnectors[0].id ?: "";
-							$esc := function($v) {
-								$replace($replace($replace($replace($string($v), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;")
-							};
-							$map(slots, function($info) {
-								(
-									$chosen := $info.target ? $info.target : $defaultConn;
-									$missing := $join($info.missingTables, ", ");
-									$existing := $join($info.existingTables, ", ");
-									$hasMissing := $count($info.missingTables) > 0;
-									$isReady := $boolean($info.ready);
-									$isBoundMissing := $not($isReady) and $boolean($info.bound);
-									$isUnbound := $not($isReady) and $not($info.bound);
-									{
-										"uuid": elementUuid,
-										"slot": $info.slot,
-										"slot_esc": $esc($info.slot),
-										"ready_bound": $isReady ? $esc($info.boundTo) : "",
-										"ready_dialect": $isReady ? $esc($info.dialect ?: $info.kind) : "",
-										"missing_bound": $isBoundMissing ? $esc($info.boundTo) : "",
-										"missing_status": $isBoundMissing ? $esc($missing) : "",
-										"is_unbound": $isUnbound ? ")" : "",
-										"description": $info.description ? $esc($info.description) : "",
-										"target": $chosen,
-										"executeddl": $hasMissing ? "true" : "false",
-										"controlsclass": ($canCfg and $hasSql) ? "" : "stwHide",
-										"no_sql": ($canCfg and $not($hasSql)) ? " " : "",
-										"conn_error": ($canCfg and $info.connectionError) ? $esc($info.connectionError) : "",
-										"detail_missing": ($canCfg and $not($info.connectionError) and $hasMissing) ? $esc($missing) : "",
-										"detail_existing": ($canCfg and $not($info.connectionError) and $not($hasMissing) and $count($info.existingTables) > 0) ? $esc($existing) : "",
-										"ddl_dialect": ($canCfg and $info.ddl) ? $esc($info.dialect ?: "SQL") : "",
-										"ddl_code": ($canCfg and $info.ddl) ? $esc($info.ddl) : ""
-									}
-								)
-							})
-						)
-					)]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\nv(';;"<strong>@@slot_esc</strong> {(Bound to @@ready_bound (@@ready_dialect) — ready)}{(Bound to @@missing_bound — missing: @@missing_status)}{(Unbound@@is_unbound}"')\a('')
+					<query connector="wbol" parameters="/@uuid/requirements">(
+	$count(slots) = 0 ? [] : (
+		$canCfg := canConfigure = true;
+		$hasSql := $count(availableConnectors) &gt; 0;
+		$defaultConn := availableConnectors[0].id ?: "";
+		$esc := function($v) {
+			$replace($replace($replace($replace($string($v), "&amp;", "&amp;amp;"), "&lt;", "&amp;lt;"), "&gt;", "&amp;gt;"), '"', "&amp;quot;")
+		};
+		$map(slots, function($info) {
+			(
+				$chosen := $info.target ? $info.target : $defaultConn;
+				$missing := $join($info.missingTables, ", ");
+				$existing := $join($info.existingTables, ", ");
+				$hasMissing := $count($info.missingTables) &gt; 0;
+				$isReady := $boolean($info.ready);
+				$isBoundMissing := $not($isReady) and $boolean($info.bound);
+				$isUnbound := $not($isReady) and $not($info.bound);
+				{
+					"uuid": elementUuid,
+					"slot": $info.slot,
+					"slot_esc": $esc($info.slot),
+					"ready_bound": $isReady ? $esc($info.boundTo) : "",
+					"ready_dialect": $isReady ? $esc($info.dialect ?: $info.kind) : "",
+					"missing_bound": $isBoundMissing ? $esc($info.boundTo) : "",
+					"missing_status": $isBoundMissing ? $esc($missing) : "",
+					"is_unbound": $isUnbound ? ")" : "",
+					"description": $info.description ? $esc($info.description) : "",
+					"target": $chosen,
+					"executeddl": $hasMissing ? "true" : "false",
+					"controlsclass": ($canCfg and $hasSql) ? "" : "stwHide",
+					"no_sql": ($canCfg and $not($hasSql)) ? " " : "",
+					"conn_error": ($canCfg and $info.connectionError) ? $esc($info.connectionError) : "",
+					"detail_missing": ($canCfg and $not($info.connectionError) and $hasMissing) ? $esc($missing) : "",
+					"detail_existing": ($canCfg and $not($info.connectionError) and $not($hasMissing) and $count($info.existingTables) &gt; 0) ? $esc($existing) : "",
+					"ddl_dialect": ($canCfg and $info.ddl) ? $esc($info.dialect ?: "SQL") : "",
+					"ddl_code": ($canCfg and $info.ddl) ? $esc($info.ddl) : ""
+				}
+			)
+		})
+	)
+)</query>
+					<layout><text xml:lang="en">\nv(';;"&lt;strong&gt;@@slot_esc&lt;/strong&gt; {(Bound to @@ready_bound (@@ready_dialect) — ready)}{(Bound to @@missing_bound — missing: @@missing_status)}{(Unbound@@is_unbound}"')\a('')
 \nv(';;@@description')\a('')
 \nh('uuid;@@uuid')h('slot;@@slot')h('executeDdl;@@executeddl')
 L('Connector')\a('class="@@controlsclass"')D('connector;@@target;wbol;/@uuid/requirements?format=options')\a('class="@@controlsclass"')
 b('.;stwsubmit;wbol;/@@uuid/bind-connector')\a('class="@@controlsclass"')t('Bind Connector')
-\nv(';;"{<p>No PostgreSQL connectors configured yet. Create one in Connectors first.</p>@@no_sql}"')\a('')
-\nv(';;"{<p class='stwSpecial'>@@conn_error</p>}{<p>Missing tables or views: <code>@@detail_missing</code></p>}{<p>Tables and views ready: <code>@@detail_existing</code></p>}"')\a('')
-\nv(';;"{<details><summary>Preview @@ddl_dialect DDL</summary><pre>@@ddl_code</pre></details>}"')\a('')]]></text>
-					</layout>
-				</content><content uuid="c6ElemPick3N8mQ5wS2kV9p" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioElementPickerDialog">
+\nv(';;"{&lt;p&gt;No PostgreSQL connectors configured yet. Create one in Connectors first.&lt;/p&gt;@@no_sql}"')\a('')
+\nv(';;"{&lt;p class='stwSpecial'&gt;@@conn_error&lt;/p&gt;}{&lt;p&gt;Missing tables or views: &lt;code&gt;@@detail_missing&lt;/code&gt;&lt;/p&gt;}{&lt;p&gt;Tables and views ready: &lt;code&gt;@@detail_existing&lt;/code&gt;&lt;/p&gt;}"')\a('')
+\nv(';;"{&lt;details&gt;&lt;summary&gt;Preview @@ddl_dialect DDL&lt;/summary&gt;&lt;pre&gt;@@ddl_code&lt;/pre&gt;&lt;/details&gt;}"')\a('')</text></layout>
+				<metadata><text xml:lang="en">{
+	"purpose": "Form binding declared area connector requirements to configured PostgreSQL connectors.",
+	"domain": "configuration",
+	"modified": "2026-12-26T17:49:50.329Z"
+}</text></metadata></content><content uuid="c6ElemPick3N8mQ5wS2kV9p" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioElementPickerDialog">
 					<name>
 						<text xml:lang="en" slug="element-picker"><![CDATA[Select element]]></text>
 					</name>
@@ -7422,7 +7620,10 @@ e('search;filter;')\a('placeholder="Filter by name, path or UUID…" aria-label=
 o('c6ElemPickTree8K2mP4qR6')p('stwPickerToken;@stwpickertoken')p('pickerLanguage;@pickerlanguage')
 j('_stwStudioElementPickerInit("@stwpickertoken")')]]></text>
 					</layout>
-				</content><content uuid="c6ElemPickTree8K2mP4qR6" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree stwStudioWebbaseTree stwStudioElementPickerTree">
+				<metadata><text xml:lang="en">{
+	"purpose": "Modal dialog for picking a target element from the webbase tree.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c6ElemPickTree8K2mP4qR6" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree stwStudioWebbaseTree stwStudioElementPickerTree">
 					<name>
 						<text xml:lang="en" slug="element-picker-tree"><![CDATA[Element picker tree]]></text>
 					</name>
@@ -7430,7 +7631,7 @@ j('_stwStudioElementPickerInit("@stwpickertoken")')]]></text>
 						$lang := $stwplaceholder("\@pickerlanguage") ?: ($stwplaceholder("\@\@stwlanguage") ?: "en");
 						$defaultlang := $exists(langs) ? langs[0] : "en";
 						$escape := function($value) {
-							$replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
+							$replace($replace($replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"), "'", "&#39;")
 						};
 						$tree := function($node, $parentPath) {(
 							$slug := $lookup($node.slug, $lang) ?: $lookup($node.slug, $defaultlang) ?: "";
@@ -7462,7 +7663,10 @@ j('_stwStudioElementPickerInit("@stwpickertoken")')]]></text>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('closable="false"')v(';;"{<span class='stwStudioShortcutIcon' title='Shortcut' aria-label='Shortcut'><span class='fa-light fa-fw fa-@@shortcut_icon' aria-hidden='true'></span><span class='fa-solid fa-arrow-up-right stwStudioShortcutArrow' aria-hidden='true'></span></span>}{<span class='fa-light fa-fw fa-@@normal_icon' aria-hidden='true'></span>}"')t(' ')v(';;"@@displayname{<span class='stwStudioSearchPath'> (@@escpath)</span>}"')\a('class="stwStudioPickerNode" data-picker-uuid="@@uuid" data-picker-type="@@type" data-picker-subtype="@@subtype" data-picker-ref="@@ref" data-picker-pathname="@@pathname" data-picker-plain="@@plainname" data-picker-display="@@display" data-picker-search="@@searchtext" title="@@display" role="button" tabindex="0" onclick="_stwStudioPickerNodeClick(event, this)"')]]></text>
 					</layout>
-				</content><content uuid="c3K5qDV2B2M7YXc4kUzTwll" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm stwStudioMetadata" sequence="0">
+				<metadata><text xml:lang="en">{
+	"purpose": "Filterable element tree rendered inside the element picker modal.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c3K5qDV2B2M7YXc4kUzTwll" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm stwStudioMetadata">
 					<name><text xml:lang="en" slug="edit-metadata">Element metadata</text></name>
 					<query connector="wbol" parameters="/@uuid"><![CDATA[$merge([$, {"metadatalocked": locked or metadataReadonly = true, "footer_disabled": (locked or metadataReadonly = true) ? "disabled" : "", "metadataencoded": $encodeUrlComponent(metadata ? metadata : "")}])]]></query>
 					<layout><text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@metadatalocked} footer="<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-stw-editor-action='stwsave'{ @@footer_disabled} onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' data-stw-editor-action='stwupdate'{ @@footer_disabled} onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"')
@@ -7478,6 +7682,8 @@ t('')\a('class="stwStudioManifest" data-stw-metadata-manifest data-stw-readonly=
 b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')
 j('_stwStudioMetadataInit()')]]></text></layout>
 				<metadata><text xml:lang="en">{
+	"purpose": "Element metadata tab editing structured manifest properties.",
+	"domain": "studio",
 	"modified": "2026-12-17T23:57:10.540Z"
 }</text></metadata></content><content uuid="c3b2jk7exuuvHmcEWoQwMNP" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
 					<name>
@@ -7487,7 +7693,10 @@ j('_stwStudioMetadataInit()')]]></text></layout>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@locked} footer="<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-stw-editor-action='stwsave'{ @@footer_disabled} onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' data-stw-editor-action='stwupdate'{ @@footer_disabled} onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Homepage')\a('data-stw-readonly-ref="@@mainpage" data-stw-picker-language="@@stwlanguage"')e(';mainpage;@@mainpage')\a('data-stw-element-picker="page" data-stw-picker-title="Select homepage" data-stw-picker-language="@@stwlanguage" placeholder="Click to select homepage"')l('Languages')e(';langs;@@langs')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')]]></text>
 					</layout>
-				</content><content uuid="c5lX478nFb2AGAYczVv6GeL" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm" sequence="0">
+				<metadata><text xml:lang="en">{
+	"purpose": "Portal element general properties editor form.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c5lX478nFb2AGAYczVv6GeL" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
 					<name>
 						<text xml:lang="en" slug="area-editor-form"><![CDATA[Area general]]></text>
 					</name>
@@ -7503,6 +7712,8 @@ b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')
 
 j('_stwStudioPrepareEditors()')]]></text></layout>
 				<metadata><text xml:lang="en">{
+	"purpose": "Area element general properties editor form.",
+	"domain": "studio",
 	"modified": "2026-12-09T16:41:25.385Z"
 }</text></metadata></content><content uuid="c4cyqOoqrUdFXnKqKNKH3WG" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
 					<name>
@@ -7512,7 +7723,10 @@ j('_stwStudioPrepareEditors()')]]></text></layout>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('key="uuid" {disabled=@@locked} footer="<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-stw-editor-action='stwsave'{ @@footer_disabled} onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' data-stw-editor-action='stwupdate'{ @@footer_disabled} onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"')h('uuid;@@uuid')\a('data-stw-block-token="@stwblocktoken"')l('Name')e(';name;@@name')l('Slug')e(';slug;@@slug')l('Template')e(';template;@@template')l('Shortcut target')\a('data-stw-readonly-ref="@@ref" data-stw-picker-language="@@stwlanguage"')e(';ref;@@ref')\a('data-stw-element-picker="page-shortcut" data-stw-picker-title="Select target page" data-stw-picker-language="@@stwlanguage" data-stw-picker-exclude="@@uuid" data-stw-picker-clear="true" data-stw-has-children="@@haschildren" placeholder="Optional: mount another page here"')b(';stwupdate;wbol;/@@uuid')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')]]></text>
 					</layout>
-				</content><content uuid="c2jRaNVKsjvqdp0ojbtcsUv" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm" sequence="0">
+				<metadata><text xml:lang="en">{
+	"purpose": "Page element general properties editor form.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c2jRaNVKsjvqdp0ojbtcsUv" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioEditorForm">
 					<name>
 						<text xml:lang="en" slug="content-editor-form"><![CDATA[Content general]]></text>
 					</name>
@@ -7528,6 +7742,8 @@ l('Command')m('text;query;@@query')\n
 l('Layout')m('javascript;layout;@@layout')\n('hidden')
 b(';stwupdate;wbol;/@@uuid?layoutRefs=slugs')\a('hidden')t('Save')j('_stwStudioPrepareEditors()')</text></layout>
 				<metadata><text xml:lang="en">{
+	"purpose": "Content element general properties editor form.",
+	"domain": "studio",
 	"modified": "2026-12-24T05:55:03.171Z"
 }</text></metadata></content><content uuid="c5p40ZViRTkdkK17cIEfZkm" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwStudioOptions">
 					<name>
@@ -7540,7 +7756,10 @@ t(' ')\a('class="fa-light fa-fw fa-plus stwStudioMenuIcon" role="button" tabinde
 o('c3PZDwmWucheVDadShqbZno')p('uuid;@uuid')p('stwBlockToken;@stwblocktoken')
 t('<template data-stw-tpl="option-header-actions"><span class="stwStudioEditorActions"></span></template><template data-stw-tpl="option-list"><ul></ul></template><template data-stw-tpl="option-item"><li><div><span class="stwStudioEditorActions"><span class="fa-light fa-fw fa-gear stwStudioOptionBadge" data-option-param-badge hidden></span><span class="fa-light fa-fw fa-user-tag stwStudioOptionBadge" data-option-vis-badge hidden></span></span><span class="stwStudioOptionIndent" data-option-indent></span><i class="fa-light fa-angle-down" data-option-toggle aria-hidden="true" hidden></i><span data-option-icon aria-hidden="true"></span> </div></li></template>')]]></text>
 					</layout>
-				</content><content uuid="c3PZDwmWucheVDadShqbZno" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree stwStudioOptionsTree stwStudioWebbaseTree">
+				<metadata><text xml:lang="en">{
+	"purpose": "Options tab wrapper hosting the options tree and add-option toolbar.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c3PZDwmWucheVDadShqbZno" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree stwStudioOptionsTree stwStudioWebbaseTree">
 					<name>
 						<text xml:lang="en" slug="options-tree"><![CDATA[Options]]></text>
 					</name>
@@ -7550,7 +7769,10 @@ t('<template data-stw-tpl="option-header-actions"><span class="stwStudioEditorAc
 j('_stwStudioOptionsInit()')
 t(' ')\a('class="fa-light fa-fw fa-ellipsis stwStudioMenuIcon" role="button" tabindex="-1" aria-disabled="true" data-option-action="menu" title="Option actions" aria-label="Option actions" aria-haspopup="dialog" onkeydown="_stwStudioIconKey(event)"')]]></text>
 					</layout>
-				</content><content uuid="c4xi1AA0QCbKOqCDyFm5qfV" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioOptionEditor">
+				<metadata><text xml:lang="en">{
+	"purpose": "Hierarchical options tree inside the element editor.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c4xi1AA0QCbKOqCDyFm5qfV" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioOptionEditor">
 					<name>
 						<text xml:lang="en" slug="option"><![CDATA[Edit option]]></text>
 					</name>
@@ -7562,12 +7784,15 @@ l('Parameters')e(';parameters;')\a('placeholder="Query string"')
 \n('data-option-visibility')o('c4mcxQRh8MZKR4i5Sl6mUOP')p('stwOptionEditor;@stwoptioneditor')
 j('_stwStudioOptionEditorInit("@stwoptioneditor")')]]></text>
 					</layout>
-				</content><content uuid="c4mcxQRh8MZKR4i5Sl6mUOP" origin="a1SbDf6uzrOfBICdIgscZx4" type="table" class="stwTable stwStudioOptionVisibility">
+				<metadata><text xml:lang="en">{
+	"purpose": "Modal form for editing a single option entry and its visibility.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c4mcxQRh8MZKR4i5Sl6mUOP" origin="a1SbDf6uzrOfBICdIgscZx4" type="table" class="stwTable stwStudioOptionVisibility">
 					<name>
 						<text xml:lang="en" slug="option-visibility"><![CDATA[Option visibility]]></text>
 					</name>
 					<query connector="wbol" parameters="/roles/visibility"><![CDATA[$map($, function($role) {
-						{"displayRole": $replace($replace($replace($role, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "role": $role}
+						{"displayRole": $replace($replace($replace($replace($replace($string($role), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"), "'", "&#39;"), "role": $role}
 					})]]></query>
 					<layout>
 						<text xml:lang="en"><![CDATA[\s('rows="1000" nodata="No roles found" key="role"')
@@ -7575,11 +7800,14 @@ l('Role')t('<i class="fa-light fa-fw fa-user-tag" aria-hidden="true"></i> ')f
 l('Visibility')C('visibility;;')\a('disabled data-stw-option-role="@@role" data-option-editor="@stwoptioneditor" aria-label="Visibility for @@role"')
 j('_stwStudioOptionVisibilityInit("@stwoptioneditor")')]]></text>
 					</layout>
-				</content><content uuid="c1HtWsQlMPhwi4Z9GjxVJLl" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioQueryBuilder" sequence="0">
+				<metadata><text xml:lang="en">{
+	"purpose": "Role visibility matrix table inside the option editor modal.",
+	"domain": "authorization"
+}</text></metadata></content><content uuid="c1HtWsQlMPhwi4Z9GjxVJLl" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioQueryBuilder">
 					<name>
 						<text xml:lang="en" slug="query-builder"><![CDATA[Query]]></text>
 					</name>
-					<layout><text xml:lang="en">\s('caption="Query!" expandable')
+					<layout><text xml:lang="en">\s('caption="Query" expandable')
 \A('class="stwStudioQBToolbar"')
 t('&lt;button type="button" data-qb-action="run" title="Execute query (Ctrl+Enter / F5)"&gt;&lt;i class="fa-light fa-play" aria-hidden="true"&gt;&lt;/i&gt; Run&lt;/button&gt;&lt;button type="button" data-qb-action="refresh-schema" title="Reload connector schema"&gt;&lt;i class="fa-light fa-arrows-rotate" aria-hidden="true"&gt;&lt;/i&gt; Schema&lt;/button&gt;&lt;button type="button" data-qb-action="wbpl" aria-pressed="false" title="Toggle WBPL preview (read-only)"&gt;&lt;i class="fa-light fa-eye" aria-hidden="true"&gt;&lt;/i&gt; WBPL&lt;/button&gt;')
 t(' ')\a('class="stwStudioQBStatus" data-qb-status role="status"')
@@ -7593,6 +7821,8 @@ b(';stwnone')\a('type="button" data-qb-action="ok"')t('OK')
 t('&lt;template data-stw-tpl="qb-heading-icon"&gt;&lt;i class="fa-light fa-fw fa-database" aria-hidden="true"&gt;&lt;/i&gt;&lt;/template&gt;&lt;template data-stw-tpl="stwTplLoading"&gt;&lt;i class="fa-light fa-loader fa-spin stwLoading" aria-hidden="true"&gt;&lt;/i&gt;&lt;/template&gt;')
 j('_stwStudioQueryBuilderInit("@stwquerytoken")')</text></layout>
 				<metadata><text xml:lang="en">{
+	"purpose": "Modal Query Builder dialog for testing connector queries and browsing schemas.",
+	"domain": "studio",
 	"modified": "2026-12-24T11:50:42.552Z"
 }</text></metadata></content><content uuid="c2c5mLHYDOA3a0KERQ22K5Y" origin="a1SbDf6uzrOfBICdIgscZx4" type="accordion" class="stwAccordion">
 					<name>
@@ -7609,7 +7839,10 @@ j('_stwStudioQueryBuilderInit("@stwquerytoken")')</text></layout>
 							<text xml:lang="en"><![CDATA[Placeholders<span class="stwStudioQBCount"></span>]]></text>
 						</option>
 					</options>
-				</content><content uuid="c7kS9zdwgr5zoU6CKmmHOOw" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact">
+				<metadata><text xml:lang="en">{
+	"purpose": "Accordion sidebar in the Query Builder hosting schema and placeholder panels.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c7kS9zdwgr5zoU6CKmmHOOw" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact">
 					<name>
 						<text xml:lang="en" slug="query-builder-placeholders"><![CDATA[Placeholders]]></text>
 					</name>
@@ -7618,22 +7851,29 @@ j('_stwStudioQueryBuilderInit("@stwquerytoken")')</text></layout>
 t('<template data-stw-tpl="qb-ph-empty"><p class="stwStudioQBEmpty">No placeholders used in command.</p></template><template data-stw-tpl="qb-ph-row"><label class="stwStudioQBPhRow"><span class="stwStudioQBPhName"></span><input type="text" placeholder="Value"></label></template>')
 j('_stwStudioQBPlaceholdersReady("@stwquerytoken")')]]></text>
 					</layout>
-				</content><content uuid="c0IxXghoLfc509b8Xf7F69G" origin="a1SbDf6uzrOfBICdIgscZx4" type="table" class="stwTable" sequence="0">
+				<metadata><text xml:lang="en">{
+	"purpose": "Dynamic placeholder inputs panel inside the Query Builder.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c0IxXghoLfc509b8Xf7F69G" origin="a1SbDf6uzrOfBICdIgscZx4" type="table" class="stwTable">
 					<name><text xml:lang="en" slug="query-builder-results">Query results</text></name>
 					<query connector="wbol" parameters="/query-builder/run?stwqb=@stwqb">$</query>
 					<layout><text xml:lang="en">\s('rows="100" nodata="Run the command to preview the resulting record set."')</text></layout>
 				<metadata><text xml:lang="en">{
+	"purpose": "Table rendering preview rows executed from the Query Builder.",
+	"domain": "studio",
 	"modified": "2026-12-04T00:58:42.294Z"
-}</text></metadata></content><content uuid="c7kASxh0FT5MOR18eP6R0V2" origin="a1SbDf6uzrOfBICdIgscZx4" type="table" class="stwTable stwStudioVisibility" sequence="0">
+}</text></metadata></content><content uuid="c7kASxh0FT5MOR18eP6R0V2" origin="a1SbDf6uzrOfBICdIgscZx4" type="table" class="stwTable stwStudioVisibility">
 					<name><text xml:lang="en" slug="visibility-roles">Element visibility</text></name>
 					<query connector="wbol" parameters="/roles/visibility"><![CDATA[$map($, function($role) {
-						{"displayRole": $replace($replace($replace($role, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "role": $role}
+						{"displayRole": $replace($replace($replace($replace($replace($string($role), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"), "'", "&#39;"), "role": $role}
 					})]]></query>
 					<layout><text xml:lang="en"><![CDATA[\s('rows="1000" nodata="No roles found" key="role" footer="<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' data-stw-visibility-apply disabled>Save</button><button type='button' data-stw-visibility-save disabled>OK</button>"')
 l('Role')t('<i class="fa-light fa-fw fa-user-tag" aria-hidden="true"></i> ')f
 l('Visibility')C('visibility;;')\a('disabled data-stw-role="@@role" data-stw-uuid="@uuid" aria-label="Visibility for @@role"')
 j('_stwStudioVisibilityInit()')]]></text></layout>
 				<metadata><text xml:lang="en">{
+	"purpose": "Role-based visibility matrix table inside the element editor.",
+	"domain": "authorization",
 	"modified": "2026-12-03T23:41:30.115Z"
 }</text></metadata></content><content uuid="c7ItKXDErNNXNIMchSzFaxi" origin="a1SbDf6uzrOfBICdIgscZx4" type="tree" class="stwTree">
 					<name>
@@ -7644,115 +7884,166 @@ j('_stwStudioVisibilityInit()')]]></text></layout>
 						<text xml:lang="en"><![CDATA[\s('nodata="No schema available"')
 ft(' ')f\a('data-qb-insert="@@insert" data-qb-kind="@@kind" title="@@meta" {role="@@role" tabindex="0" ondblclick="_stwStudioQBInsert(this)" onkeydown="_stwStudioQBSchemaKey(event,this)"}')]]></text>
 					</layout>
-				</content><content uuid="c3Gqrbh4m2zi4TLz40zUWSI" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
+				<metadata><text xml:lang="en">{
+	"purpose": "Connector schema browser tree inside the Query Builder.",
+	"domain": "studio"
+}</text></metadata></content><content uuid="c3Gqrbh4m2zi4TLz40zUWSI" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
 					<name>
 						<text xml:lang="en" slug="connector-list"><![CDATA[Connector list]]></text>
 					</name>
-					<query connector="wbol" parameters="/connectors"><![CDATA[(
-						$escape := function($value) {
-							$replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
-						};
-						$map($, function($item) {
-							{"displayName": $escape($item.name), "id": $item.id}
-						})
-					)]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('nodata="No connectors configured" rows="1000"')
-t('<i class="fa-light fa-fw fa-database" aria-hidden="true"></i> ')a('/stws/edit/connector')p('connector;@@id')f\a('onclick="_stwStudioOpenSettingsDialog(event)" aria-haspopup="dialog"')
-]]></text>
-					</layout>
-				</content><content uuid="c2u2Flw6W2U9xibuP0SGltA" origin="a1SbDf6uzrOfBICdIgscZx4" type="tabs" section="modal">
+					<query connector="wbol" parameters="/connectors">(
+	$escape := function($value) {
+		$replace($replace($replace($replace($replace($string($value), "&amp;", "&amp;amp;"), "&lt;", "&amp;lt;"), "&gt;", "&amp;gt;"), '"', "&amp;quot;"), "'", "&amp;#39;")
+	};
+	$map($, function($item) {
+		{"displayName": $escape($item.name), "id": $item.id}
+	})
+)</query>
+					<layout><text xml:lang="en">\s('nodata="No connectors configured" rows="1000"')
+t('&lt;i class="fa-light fa-fw fa-database" aria-hidden="true"&gt;&lt;/i&gt; ')a('c2u2Flw6W2U9xibuP0SGltA')p('connector;@@id')\a('onclick="_stwStudioOpenSettingsDialog(event)" aria-haspopup="dialog"')f
+</text></layout>
+				<metadata><text xml:lang="en">{
+	"purpose": "Lists configured connectors in Studio Settings and opens the keyed connector dialog.",
+	"domain": "configuration",
+	"modified": "2026-12-26T17:51:37.673Z"
+}</text></metadata></content><content uuid="c2u2Flw6W2U9xibuP0SGltA" origin="a1SbDf6uzrOfBICdIgscZx4" type="tabs" section="modal">
 					<name>
-						<text xml:lang="en" slug="connector"><![CDATA[Edit connector]]></text>
+						<text xml:lang="en" slug="connector"><![CDATA[Connector]]></text>
 					</name>
 					<query connector="json"><![CDATA[{}]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Edit connector"')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="Connector"')]]></text>
 					</layout>
 					<options>
 						<option ref="c5ConnGen3M7kP2wR8vN4xQ"><text xml:lang="en"><![CDATA[General]]></text></option>
 						<option ref="c6ConnOau9H4tL7zB3mY5pK"><text xml:lang="en"><![CDATA[OAuth]]></text></option>
 					</options>
-				</content><content uuid="c5ConnGen3M7kP2wR8vN4xQ" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioSettingsDialog">
+					<metadata><text xml:lang="en">{
+	"purpose": "Modal tabs dialog for creating, editing, and deleting a connector configuration.",
+	"domain": "configuration",
+	"modified": "2026-12-27T16:29:18.196Z"
+}</text></metadata>
+				</content><content uuid="c5ConnGen3M7kP2wR8vN4xQ" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioSettingsDialog" sequence="0">
 					<name>
-						<text xml:lang="en" slug="connector-general"><![CDATA[Edit connector general]]></text>
+						<text xml:lang="en" slug="connector-general"><![CDATA[Connector general]]></text>
 					</name>
-					<query connector="wbol" parameters="/connectors"><![CDATA[(
-						$selected := "@connector";
-						$filter($, function($item) { $item.id = $selected }).{
-							"id": id, "name": name, "description": description ? description : "", "language": language ? language : "text",
-							"connection": connection ? connection : "",
-							"passwordEnv": passwordEnv ? passwordEnv : "",
-							"etagField": etagField ? etagField : "",
-							"has_password": hasPassword ? " " : ""
-						}
-					)]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('footer="<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwdelete][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>Delete</button><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"')h('id;@@id')l('Name')e(';name;@@name')\rl('Description')e(';description;@@description')\a('placeholder="e.g. SAP ECC 6.0, Dynamics 365, HubSpot CRM"')\rl('Language')D('language;@@language;1;text;html;css;javascript;json;wbll;sql')\rl('Connection')e(';connection;@@connection')\a('placeholder="scheme://user\\@host/db;option=value"')\rl('Password env')e(';passwordEnv;@@passwordenv')\a('placeholder="ENV_VAR_NAME"')\rl('Password')w('password')\a('placeholder="{Leave blank to keep current@@has_password}"')\rl('ETag field')e(';etagField;@@etagfield')b('.;stwupdate;wbol;/connectors/@@id')\a('hidden')t('OK')b('.;stwdelete;wbol;/connectors/@@id')\a('hidden')t('Delete')]]></text>
-					</layout>
-				</content><content uuid="c6ConnOau9H4tL7zB3mY5pK" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioSettingsDialog">
+					<query connector="wbol" parameters="/connectors">(
+	$selected := "@connector";
+	$filter($, function($item) { $item.id = $selected }).{
+		"id": id, "name": name, "description": description ? description : "", "language": language ? language : "text",
+		"conn": connection ? connection : "",
+		"passwordEnv": passwordEnv ? passwordEnv : "",
+		"etagField": etagField ? etagField : "",
+		"has_password": hasPassword ? " " : "",
+		"id_readonly": "readonly"
+	}
+)</query>
+					<layout><text xml:lang="en">\s('key="id"')
+
+l('ID')e(';id;@@id')\a('required @@id_readonly')\n
+l('Name')e(';name;@@name')\n
+l('Description')e(';description;@@description')\a('placeholder="e.g. SAP ECC 6.0, Dynamics 365, HubSpot CRM"')\n
+l('Language')e(';language;@@language;1;sql;jsonata;xpath;json;javascript;graphql;dax;ldap;text')\a('placeholder="text"')\n
+l('Connection')e(';connection;@@conn')\a('placeholder="scheme://user\@host/db;option=value"')\n
+l('Password env')e(';passwordEnv;@@passwordenv')\a('placeholder="ENV_VAR_NAME"')\n
+l('Password')w('password')\a('placeholder="{Leave blank to keep current@@has_password}"')\n
+l('ETag field')e(';etagField;@@etagfield')\n
+
+b('c2u2Flw6W2U9xibuP0SGltA;stwinsert;wbol;/connectors')p('connector;@@stwkeyvalue')t('Create')
+b('.;stwupdate;wbol;/connectors/@@id')t('Save')
+b('c3Gqrbh4m2zi4TLz40zUWSI;stwdelete;wbol;/connectors/@@id')t('Delete')</text></layout>
+					<metadata><text xml:lang="en">{
+	"purpose": "Single keyed WBLL form for creating, updating, and deleting connector general settings.",
+	"domain": "configuration",
+	"modified": "2026-12-27T16:27:43.368Z"
+}</text></metadata>
+				</content><content uuid="c6ConnOau9H4tL7zB3mY5pK" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact stwStudioSettingsDialog" sequence="0">
 					<name>
-						<text xml:lang="en" slug="connector-oauth"><![CDATA[Edit connector OAuth]]></text>
+						<text xml:lang="en" slug="connector-oauth"><![CDATA[Connector OAuth]]></text>
 					</name>
-					<query connector="wbol" parameters="/connectors"><![CDATA[(
-						$selected := "@connector";
-						$filter($, function($item) { $item.id = $selected }).{
-							"id": id,
-							"oauthTokenUrl": oauth.tokenUrl ? oauth.tokenUrl : "",
-							"oauthClientId": oauth.clientId ? oauth.clientId : "",
-							"oauthClientSecretEnv": oauth.clientSecretEnv ? oauth.clientSecretEnv : "",
-							"oauthClientAuthMethod": oauth.clientAuthMethod ? oauth.clientAuthMethod : "client_secret_post",
-							"oauthScope": oauth.scope ? oauth.scope : "",
-							"oauthResource": oauth.resource ? oauth.resource : "",
-							"oauthCsrfTokenUrl": oauth.csrfTokenUrl ? oauth.csrfTokenUrl : ""
-						}
-					)]]></query>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('footer="<span role='status'></span><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();_stwStudioSaveForm(this.closest(`article`))'>Save</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"')h('id;@@id')l('Token URL')e(';oauthTokenUrl;@@oauthtokenurl')\rl('Client ID')e(';oauthClientId;@@oauthclientid')\rl('Client secret env')e(';oauthClientSecretEnv;@@oauthclientsecretenv')\a('placeholder="ENV_VAR_NAME"')\rl('Client authentication')D('oauthClientAuthMethod;@@oauthclientauthmethod;2;Form body;client_secret_post;HTTP Basic;client_secret_basic')\rl('Scope')e(';oauthScope;@@oauthscope')\rl('Resource')e(';oauthResource;@@oauthresource')\rl('CSRF token URL')e(';oauthCsrfTokenUrl;@@oauthcsrftokenurl')b('.;stwupdate;wbol;/connectors/@@id')\a('hidden')t('OK')]]></text>
-					</layout>
-				</content><content uuid="c71NWK9R5GFesJODcw6kjls" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioSettingsDialog">
-					<name>
-						<text xml:lang="en" slug="connector-new"><![CDATA[New connector]]></text>
-					</name>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="New connector" footer="<button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwsubmit][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"')l('ID')e(';id;')\a('required')\rl('Name')e(';name;')\rl('Description')e(';description;')\a('placeholder="e.g. SAP ECC 6.0, Dynamics 365, HubSpot CRM"')\rl('Language')D('language;text;1;text;html;css;javascript;json;wbll;sql')\rl('Connection')e(';connection;')\a('placeholder="scheme://user\\@host/db;option=value"')\rl('Password env')e(';passwordEnv;')\a('placeholder="ENV_VAR_NAME"')\rl('Password')w('password')\rl('OAuth token URL')e(';oauthTokenUrl;')\rl('OAuth client ID')e(';oauthClientId;')\rl('OAuth client secret env')e(';oauthClientSecretEnv;')\a('placeholder="ENV_VAR_NAME"')\rl('OAuth client authentication')D('oauthClientAuthMethod;client_secret_post;2;Form body;client_secret_post;HTTP Basic;client_secret_basic')\rl('OAuth scope')e(';oauthScope;')\rl('OAuth resource')e(';oauthResource;')\rl('OAuth CSRF token URL')e(';oauthCsrfTokenUrl;')\rl('ETag field')e(';etagField;')b('.;stwsubmit;wbol;/connectors')\a('hidden')t('OK')]]></text>
-					</layout>
+					<query connector="wbol" parameters="/connectors">(
+	$selected := "@connector";
+	$filter($, function($item) { $item.id = $selected }).{
+		"id": id,
+		"oauthTokenUrl": oauth.tokenUrl ? oauth.tokenUrl : "",
+		"oauthClientId": oauth.clientId ? oauth.clientId : "",
+		"oauthClientSecretEnv": oauth.clientSecretEnv ? oauth.clientSecretEnv : "",
+		"oauthClientAuthMethod": oauth.clientAuthMethod ? oauth.clientAuthMethod : "client_secret_post",
+		"oauthScope": oauth.scope ? oauth.scope : "",
+		"oauthResource": oauth.resource ? oauth.resource : "",
+		"oauthCsrfTokenUrl": oauth.csrfTokenUrl ? oauth.csrfTokenUrl : ""
+	}
+)</query>
+					<layout><text xml:lang="en">\s('key="id" nodata="Create and save the connector in General first before configuring OAuth."')
+h('id;@@id')
+l('Token URL')e(';oauthTokenUrl;@@oauthtokenurl')\n
+l('Client ID')e(';oauthClientId;@@oauthclientid')\n
+l('Client secret env')e(';oauthClientSecretEnv;@@oauthclientsecretenv')\a('placeholder="ENV_VAR_NAME"')\n
+l('Client authentication')D('oauthClientAuthMethod;@@oauthclientauthmethod;2;client_secret_post;Form body;client_secret_basic;HTTP Basic')\n
+l('Scope')e(';oauthScope;@@oauthscope')\n
+l('Resource')e(';oauthResource;@@oauthresource')\n
+l('CSRF token URL')e(';oauthCsrfTokenUrl;@@oauthcsrftokenurl')\n
+
+b('.;stwupdate;wbol;/connectors/@@id')t('Save')</text></layout>
+					<metadata><text xml:lang="en">{
+	"purpose": "OAuth configuration tab for an existing connector.",
+	"domain": "configuration",
+	"modified": "2026-12-27T16:29:06.230Z"
+}</text></metadata>
 				</content><content uuid="c3pl7PUEW2xK77bnaqpjzfn" origin="a1SbDf6uzrOfBICdIgscZx4" type="list">
 					<name>
 						<text xml:lang="en" slug="role-list"><![CDATA[Role list]]></text>
 					</name>
 					<query connector="wbol" parameters="/roles"><![CDATA[$map($, function($role) {
-						{"displayRole": $replace($replace($replace($role, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "role": $role}
+						{"displayRole": $replace($replace($replace($replace($replace($string($role), "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;"), "'", "&#39;"), "role": $role}
 					})]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('nodata="No custom roles defined" rows="1000"')t('<i class="fa-light fa-fw fa-user-tag" aria-hidden="true"></i> ')a('/stws/edit/role-details')p('role;@@role')f\a('onclick="_stwStudioOpenSettingsDialog(event)" aria-haspopup="dialog"')]]></text>
+						<text xml:lang="en"><![CDATA[\s('nodata="No custom roles defined" rows="1000"')t('<i class="fa-light fa-fw fa-user-tag" aria-hidden="true"></i> ')a('c49pTqCkWHltosOtawL5XDz')p('role;@@role')\a('onclick="_stwStudioOpenSettingsDialog(event)" aria-haspopup="dialog"')f]]></text>
 					</layout>
+					<metadata><text xml:lang="en">{
+	"purpose": "Lists custom portal roles in Studio Settings and opens the keyed role dialog.",
+	"domain": "authorization"
+}</text></metadata>
 				</content><content uuid="c49pTqCkWHltosOtawL5XDz" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioSettingsDialog">
 					<name>
-						<text xml:lang="en" slug="role-details"><![CDATA[Edit role]]></text>
+						<text xml:lang="en" slug="role-details"><![CDATA[Role]]></text>
 					</name>
 					<query connector="wbol" parameters="/roles"><![CDATA[(
 						$selected := "@role";
 						$filter($, function($role) { $role = $selected }).{ "original": $, "role": $ }
 					)]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Edit role" footer="<button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwdelete][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>Delete</button><button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwupdate][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"')h('original;@@original')l('Role')e(';role;@@role')b('.;stwupdate;wbol;/roles/@@original')\a('hidden')t('OK')b('.;stwdelete;wbol;/roles/@@original')\a('hidden')t('Delete')]]></text>
+						<text xml:lang="en"><![CDATA[\s('key="original" caption="Role"')h('original;@@original')l('Role')e(';role;@@role')\a('required')\nb('.;stwinsert;wbol;/roles')p('role;@@stwkeyvalue')t('Create')b('.;stwupdate;wbol;/roles/@@original')p('role;@@stwkeyvalue')t('Save')b('c3pl7PUEW2xK77bnaqpjzfn;stwdelete;wbol;/roles/@@original')t('Delete')]]></text>
 					</layout>
-				</content><content uuid="c0c7hbU3tfFe3kpmVyFeRD7" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioSettingsDialog">
-					<name>
-						<text xml:lang="en" slug="role-new"><![CDATA[New role]]></text>
-					</name>
-					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="New role" footer="<button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwsubmit][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>OK</button>"')l('Role')e(';role;')\a('required')b('.;stwsubmit;wbol;/roles')\a('hidden')t('OK')]]></text>
-					</layout>
+					<metadata><text xml:lang="en">{
+	"purpose": "Single keyed WBLL modal form for creating, renaming, and deleting a custom role.",
+	"domain": "authorization"
+}</text></metadata>
 				</content><content uuid="c6iNTo65Z8mDZrQOED3O4tf" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="modal" class="stwForm stwCompact stwStudioSettingsDialog">
 					<name>
 						<text xml:lang="en" slug="webbaselet-link"><![CDATA[Link webbaselet]]></text>
 					</name>
 					<query connector="wbol" parameters="/"><![CDATA[{"uuid": uuid}]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('caption="Link webbaselet" footer="<button type='button' onclick='event.preventDefault();event.stopPropagation();this.closest(`dialog`)?.close()'>Cancel</button><button type='button' onclick='event.preventDefault();event.stopPropagation();const f=this.closest(`article`).querySelector(`form`),b=f?.querySelector(`button[value=stwsubmit][data-stw-action-token]`);if(b&&!b.disabled)f.requestSubmit(b)'>Link</button>"')h('uuid;@@uuid')l('HTTPS URL')e('url;src;')\a('required placeholder="https://example.org/module.wbol"')b('.;stwsubmit;wbol;/@@uuid/link')\a('hidden')t('Link')]]></text>
+						<text xml:lang="en"><![CDATA[\s('caption="Link webbaselet"')h('uuid;@@uuid')l('HTTPS URL')e('url;src;')\a('required placeholder="https://example.org/module.wbol"')\nb('.;stwsubmit;wbol;/@@uuid/link')t('Link')]]></text>
 					</layout>
+					<metadata><text xml:lang="en">{
+	"purpose": "Modal form for linking an external webbaselet by HTTPS URL.",
+	"domain": "platform"
+}</text></metadata>
+				</content><content uuid="c7StwServerSet000000001" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwForm stwCompact">
+					<name>
+						<text xml:lang="en" slug="server-settings"><![CDATA[Server]]></text>
+					</name>
+					<visibility><role id="root" visibility="true"/><role id="leaddeveloper" visibility="false"/><role id="developer" visibility="false"/></visibility>
+					<query connector="wbol" parameters="/server">$</query>
+					<layout><text xml:lang="en">l('Webbase')D('webbase;@@active;wbol;/server/webbases')\n
+b('.;stwupdate;wbol;/server')t('Switch &amp;amp; Restart')
+b('.;stwsubmit;wbol;/server/restart')t('Restart Webspinner')</text></layout>
+					<metadata><text xml:lang="en">{
+	"purpose": "Root-only server control panel for switching the active webbase and restarting Webspinner.",
+	"domain": "administration"
+}</text></metadata>
 				</content></children>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-24T11:45:32.086Z"
@@ -7761,12 +8052,14 @@ t('<i class="fa-light fa-fw fa-database" aria-hidden="true"></i> ')a('/stws/edit
 				<text xml:lang="en" slug="ai-assistant"><![CDATA[AI Assistant]]></text>
 			</name>
 			<children>
-			<content uuid="c2qbIP9n0eN3sladhfm26yB" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwStudioAssistant" sequence="0" verified="false">
+			<content uuid="c2qbIP9n0eN3sladhfm26yB" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwStudioAssistant">
 					<name>
 						<text xml:lang="en" slug="assistant"><![CDATA[AI Assistant]]></text>
 					</name>
-					<layout><text xml:lang="en">\s('visible="@@stwallow_ai"')t('&lt;div class="stwAiShell stwStudioAssistantRoot" data-stw-assistant-root&gt;&lt;header class="stwAiHeader"&gt;&lt;span class="stwAiTitle"&gt;&lt;span&gt;AI ASSISTANT&lt;/span&gt;&lt;/span&gt;&lt;div class="stwAiHeaderActions"&gt;&lt;button type="button" class="stwAiIconBtn" data-ai-action="toggle-scope" title="Inspect webbase.wbol &amp;amp; connector schemas" aria-expanded="false"&gt;&lt;i class="fa-light fa-database" aria-hidden="true"&gt;&lt;/i&gt;&lt;span class="stwAiScopeCount" data-ai-scope-count&gt;&lt;/span&gt;&lt;/button&gt;&lt;button type="button" class="stwAiIconBtn" data-ai-action="reset" title="New conversation" aria-label="New conversation"&gt;&lt;i class="fa-light fa-pen-to-square" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;/header&gt;&lt;div class="stwAiScopePanel" data-ai-scope-panel hidden&gt;&lt;div class="stwAiScopeHead"&gt;&lt;span&gt;&lt;i class="fa-light fa-shield-check" aria-hidden="true"&gt;&lt;/i&gt; &lt;strong&gt;webbase.wbol&lt;/strong&gt; &amp;amp; schemas only (no data)&lt;/span&gt;&lt;button type="button" class="stwAiMiniBtn" data-ai-action="refresh-schemas" title="Reload connector schemas"&gt;&lt;i class="fa-light fa-arrows-rotate" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;div class="stwAiScopeBody" data-ai-scope-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="stwAiThread" data-ai-thread role="log" aria-live="polite"&gt;&lt;/div&gt;&lt;div class="stwAiComposer"&gt;&lt;label class="stwAiConsent" data-ai-consent-row&gt;&lt;input type="checkbox" data-ai-consent&gt;&lt;span&gt;Share &lt;code&gt;webbase.wbol&lt;/code&gt; &amp;amp; connector schemas with local model&lt;/span&gt;&lt;/label&gt;&lt;div class="stwAiContextBar"&gt;&lt;span class="stwAiSelectedSlot" data-ai-selected&gt;&lt;span class="stwAiNoSelection" data-ai-no-selection&gt;No webbase element selected&lt;/span&gt;&lt;span class="stwAiChip" data-ai-chip hidden&gt;&lt;i class="fa-light fa-fw" data-ai-chip-icon aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-chip-name&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="stwAiScopePill" title="Restricted strictly to webbase.wbol and connector schemas"&gt;webbase.wbol&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiInputBox"&gt;&lt;textarea class="stwAiInput" data-ai-input rows="2" placeholder="Ask about webbase.wbol, schemas, WBLL, or request an edit…"&gt;&lt;/textarea&gt;&lt;button type="button" class="stwAiSendBtn" data-ai-action="send" title="Send (Enter)" aria-label="Send message"&gt;&lt;i class="fa-light fa-arrow-up" data-ai-icon-send aria-hidden="true"&gt;&lt;/i&gt;&lt;i class="fa-light fa-stop" data-ai-icon-stop aria-hidden="true" hidden&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;template data-stw-tpl="ai-scope-summary"&gt;&lt;div class="stwAiScopeSummary"&gt;&lt;span data-ai-scope-before&gt;&lt;/span&gt;&lt;code&gt;webbase.wbol&lt;/code&gt;&lt;span data-ai-scope-after&gt;&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-no-connectors"&gt;&lt;div class="stwAiScopeSummary"&gt;No connectors configured.&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-scope-item"&gt;&lt;div class="stwAiScopeItem"&gt;&lt;i class="fa-light fa-fw fa-plug" aria-hidden="true"&gt;&lt;/i&gt;&lt;strong data-ai-conn-id&gt;&lt;/strong&gt;&lt;span class="stwAiScopeMeta" data-ai-conn-meta&gt;&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-scope-err"&gt;&lt;span class="stwAiErrText"&gt;&lt;/span&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-disabled"&gt;&lt;div class="stwAiEmpty"&gt;&lt;i class="fa-light fa-2x fa-sparkles" aria-hidden="true"&gt;&lt;/i&gt;&lt;h3&gt;AI Assistant disabled&lt;/h3&gt;&lt;p data-ai-disabled-body&gt;Set ALLOW_AI=true in Webspinner configuration to enable the local Studio assistant.&lt;/p&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-hero"&gt;&lt;div class="stwAiEmpty"&gt;&lt;div class="stwAiHeroIcon"&gt;&lt;i class="fa-light fa-sparkles" aria-hidden="true"&gt;&lt;/i&gt;&lt;/div&gt;&lt;h3&gt;Webbase Assistant&lt;/h3&gt;&lt;p&gt;Works strictly on &lt;code&gt;webbase.wbol&lt;/code&gt; using your contents and connector schemas — never row data.&lt;/p&gt;&lt;div class="stwAiStarters"&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="Summarize the structure and contents of webbase.wbol"&gt;Summarize webbase.wbol structure&lt;/button&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="List the configured connectors and their available tables/schemas"&gt;Inspect connector schemas&lt;/button&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="Review the selected element and suggest improvements"&gt;Review selected element&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-msg-user"&gt;&lt;div class="stwAiMsg stwAiMsgUser"&gt;&lt;div class="stwAiMsgContext" data-ai-msg-context hidden&gt;&lt;i class="fa-light fa-at" aria-hidden="true"&gt;&lt;/i&gt; &lt;span data-ai-msg-context-name&gt;&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiMsgBody" data-ai-msg-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-msg-assistant"&gt;&lt;div class="stwAiMsg stwAiMsgAssistant"&gt;&lt;div class="stwAiAppliedBadge" data-ai-applied-badge hidden&gt;&lt;i class="fa-light fa-circle-check" aria-hidden="true"&gt;&lt;/i&gt; Saved to webbase.wbol&lt;/div&gt;&lt;div class="stwAiMsgBody" data-ai-msg-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-proposal"&gt;&lt;div class="stwAiProposal"&gt;&lt;div class="stwAiProposalHead"&gt;&lt;i class="fa-light fa-file-pen" aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-proposal-heading&gt;&lt;/span&gt;&lt;span data-ai-proposal-ref&gt;&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiProposalDiffs" data-ai-proposal-diffs&gt;&lt;/div&gt;&lt;div class="stwAiProposalActions"&gt;&lt;button type="button" class="stwAiBtnPrimary" data-ai-action="apply"&gt;&lt;i class="fa-light fa-check" aria-hidden="true"&gt;&lt;/i&gt; Apply&lt;/button&gt;&lt;button type="button" class="stwAiBtnGhost" data-ai-action="reject"&gt;Dismiss&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-diff"&gt;&lt;div class="stwAiDiff"&gt;&lt;div class="stwAiDiffField" data-ai-diff-field&gt;&lt;/div&gt;&lt;pre class="stwAiDiffDel" data-ai-diff-del hidden&gt;&lt;/pre&gt;&lt;pre class="stwAiDiffAdd" data-ai-diff-add hidden&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-thinking"&gt;&lt;div class="stwAiThinking"&gt;&lt;i class="fa-light fa-loader fa-spin" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;Thinking… (Esc to stop)&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-error"&gt;&lt;div class="stwAiError"&gt;&lt;i class="fa-light fa-triangle-exclamation" aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-error-text&gt;&lt;/span&gt;&lt;button type="button" data-ai-action="clear-error" aria-label="Dismiss error"&gt;&amp;times;&lt;/button&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-elem-ref"&gt;&lt;a href="#" class="stwAiElemRef"&gt;&lt;i class="fa-light fa-fw" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;&lt;/span&gt;&lt;/a&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-code-block"&gt;&lt;div class="stwAiCodeBlock"&gt;&lt;div class="stwAiCodeHead"&gt;&lt;span class="stwAiCodeLang"&gt;&lt;/span&gt;&lt;button type="button" class="stwAiCopyBtn" title="Copy code"&gt;&lt;i class="fa-light fa-copy" data-ai-copy-icon aria-hidden="true"&gt;&lt;/i&gt;&lt;i class="fa-light fa-check" data-ai-copied-icon aria-hidden="true" hidden&gt;&lt;/i&gt; &lt;span data-ai-copy-label&gt;Copy&lt;/span&gt;&lt;/button&gt;&lt;/div&gt;&lt;pre&gt;&lt;code&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-p"&gt;&lt;p&gt;&lt;/p&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-br"&gt;&lt;br&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-h3"&gt;&lt;h3&gt;&lt;/h3&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-h4"&gt;&lt;h4&gt;&lt;/h4&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-ul"&gt;&lt;ul&gt;&lt;/ul&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-ol"&gt;&lt;ol&gt;&lt;/ol&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-li"&gt;&lt;li&gt;&lt;/li&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-code"&gt;&lt;code&gt;&lt;/code&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-strong"&gt;&lt;strong&gt;&lt;/strong&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-em"&gt;&lt;em&gt;&lt;/em&gt;&lt;/template&gt;&lt;/div&gt;')j('_stwStudioAssistantInit()')</text></layout>
+					<layout><text xml:lang="en">\s('visible="@@stwallow_ai"')t('&lt;div class="stwAiShell stwStudioAssistantRoot" data-stw-assistant-root&gt;&lt;header class="stwAiHeader"&gt;&lt;span class="stwAiTitle"&gt;&lt;span&gt;AI ASSISTANT&lt;/span&gt;&lt;/span&gt;&lt;div class="stwAiHeaderActions"&gt;&lt;button type="button" class="stwAiIconBtn" data-ai-action="toggle-scope" title="Inspect webbase.wbol &amp;amp; connector schemas" aria-expanded="false"&gt;&lt;i class="fa-light fa-database" aria-hidden="true"&gt;&lt;/i&gt;&lt;span class="stwAiScopeCount" data-ai-scope-count&gt;&lt;/span&gt;&lt;/button&gt;&lt;button type="button" class="stwAiIconBtn" data-ai-action="reset" title="New conversation" aria-label="New conversation"&gt;&lt;i class="fa-light fa-pen-to-square" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;&lt;button type="button" class="stwAiIconBtn" data-ai-action="close" title="Close AI Assistant" aria-label="Close AI Assistant"&gt;&lt;i class="fa-light fa-xmark" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;/header&gt;&lt;div class="stwAiScopePanel" data-ai-scope-panel hidden&gt;&lt;div class="stwAiScopeHead"&gt;&lt;span&gt;&lt;i class="fa-light fa-shield-check" aria-hidden="true"&gt;&lt;/i&gt; &lt;strong&gt;webbase.wbol&lt;/strong&gt; &amp;amp; schemas only (no data)&lt;/span&gt;&lt;button type="button" class="stwAiMiniBtn" data-ai-action="refresh-schemas" title="Reload connector schemas"&gt;&lt;i class="fa-light fa-arrows-rotate" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;div class="stwAiScopeBody" data-ai-scope-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="stwAiThread" data-ai-thread role="log" aria-live="polite"&gt;&lt;/div&gt;&lt;div class="stwAiComposer"&gt;&lt;label class="stwAiConsent" data-ai-consent-row&gt;&lt;input type="checkbox" data-ai-consent&gt;&lt;span&gt;Share &lt;code&gt;webbase.wbol&lt;/code&gt; &amp;amp; connector schemas with local model&lt;/span&gt;&lt;/label&gt;&lt;div class="stwAiContextBar"&gt;&lt;span class="stwAiSelectedSlot" data-ai-selected&gt;&lt;span class="stwAiNoSelection" data-ai-no-selection&gt;No webbase element selected&lt;/span&gt;&lt;span class="stwAiChip" data-ai-chip hidden&gt;&lt;i class="fa-light fa-fw" data-ai-chip-icon aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-chip-name&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="stwAiScopePill" title="Restricted strictly to webbase.wbol and connector schemas"&gt;webbase.wbol&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiInputBox"&gt;&lt;textarea class="stwAiInput" data-ai-input rows="2" placeholder="Ask about webbase.wbol, schemas, WBLL, or request an edit…"&gt;&lt;/textarea&gt;&lt;button type="button" class="stwAiSendBtn" data-ai-action="send" title="Send (Enter)" aria-label="Send message"&gt;&lt;i class="fa-light fa-arrow-up" data-ai-icon-send aria-hidden="true"&gt;&lt;/i&gt;&lt;i class="fa-light fa-stop" data-ai-icon-stop aria-hidden="true" hidden&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;template data-stw-tpl="ai-scope-summary"&gt;&lt;div class="stwAiScopeSummary"&gt;&lt;span data-ai-scope-before&gt;&lt;/span&gt;&lt;code&gt;webbase.wbol&lt;/code&gt;&lt;span data-ai-scope-after&gt;&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-no-connectors"&gt;&lt;div class="stwAiScopeSummary"&gt;No connectors configured.&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-scope-item"&gt;&lt;div class="stwAiScopeItem"&gt;&lt;i class="fa-light fa-fw fa-plug" aria-hidden="true"&gt;&lt;/i&gt;&lt;strong data-ai-conn-id&gt;&lt;/strong&gt;&lt;span class="stwAiScopeMeta" data-ai-conn-meta&gt;&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-scope-err"&gt;&lt;span class="stwAiErrText"&gt;&lt;/span&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-disabled"&gt;&lt;div class="stwAiEmpty"&gt;&lt;i class="fa-light fa-2x fa-sparkles" aria-hidden="true"&gt;&lt;/i&gt;&lt;h3&gt;AI Assistant disabled&lt;/h3&gt;&lt;p data-ai-disabled-body&gt;Set ALLOW_AI=true in Webspinner configuration to enable the local Studio assistant.&lt;/p&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-hero"&gt;&lt;div class="stwAiEmpty"&gt;&lt;div class="stwAiHeroIcon"&gt;&lt;i class="fa-light fa-sparkles" aria-hidden="true"&gt;&lt;/i&gt;&lt;/div&gt;&lt;h3&gt;Webbase Assistant&lt;/h3&gt;&lt;p&gt;Works strictly on &lt;code&gt;webbase.wbol&lt;/code&gt; using your contents and connector schemas — never row data.&lt;/p&gt;&lt;div class="stwAiStarters"&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="Summarize the structure and contents of webbase.wbol"&gt;Summarize webbase.wbol structure&lt;/button&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="List the configured connectors and their available tables/schemas"&gt;Inspect connector schemas&lt;/button&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="Review the selected element and suggest improvements"&gt;Review selected element&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-msg-user"&gt;&lt;div class="stwAiMsg stwAiMsgUser"&gt;&lt;div class="stwAiMsgContext" data-ai-msg-context hidden&gt;&lt;i class="fa-light fa-at" aria-hidden="true"&gt;&lt;/i&gt; &lt;span data-ai-msg-context-name&gt;&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiMsgBody" data-ai-msg-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-msg-assistant"&gt;&lt;div class="stwAiMsg stwAiMsgAssistant"&gt;&lt;div class="stwAiAppliedBadge" data-ai-applied-badge hidden&gt;&lt;i class="fa-light fa-circle-check" aria-hidden="true"&gt;&lt;/i&gt; Saved to webbase.wbol&lt;/div&gt;&lt;div class="stwAiMsgBody" data-ai-msg-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-proposal"&gt;&lt;div class="stwAiProposal"&gt;&lt;div class="stwAiProposalHead"&gt;&lt;i class="fa-light fa-file-pen" aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-proposal-heading&gt;&lt;/span&gt;&lt;span data-ai-proposal-ref&gt;&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiProposalDiffs" data-ai-proposal-diffs&gt;&lt;/div&gt;&lt;div class="stwAiProposalActions"&gt;&lt;button type="button" class="stwAiBtnPrimary" data-ai-action="apply"&gt;&lt;i class="fa-light fa-check" aria-hidden="true"&gt;&lt;/i&gt; Apply&lt;/button&gt;&lt;button type="button" class="stwAiBtnGhost" data-ai-action="reject"&gt;Dismiss&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-diff"&gt;&lt;div class="stwAiDiff"&gt;&lt;div class="stwAiDiffField" data-ai-diff-field&gt;&lt;/div&gt;&lt;pre class="stwAiDiffDel" data-ai-diff-del hidden&gt;&lt;/pre&gt;&lt;pre class="stwAiDiffAdd" data-ai-diff-add hidden&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-thinking"&gt;&lt;div class="stwAiThinking"&gt;&lt;i class="fa-light fa-loader fa-spin" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;Thinking… (Esc to stop)&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-error"&gt;&lt;div class="stwAiError"&gt;&lt;i class="fa-light fa-triangle-exclamation" aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-error-text&gt;&lt;/span&gt;&lt;button type="button" data-ai-action="clear-error" aria-label="Dismiss error"&gt;&amp;times;&lt;/button&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-elem-ref"&gt;&lt;a href="#" class="stwAiElemRef"&gt;&lt;i class="fa-light fa-fw" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;&lt;/span&gt;&lt;/a&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-code-block"&gt;&lt;div class="stwAiCodeBlock"&gt;&lt;div class="stwAiCodeHead"&gt;&lt;span class="stwAiCodeLang"&gt;&lt;/span&gt;&lt;button type="button" class="stwAiCopyBtn" title="Copy code"&gt;&lt;i class="fa-light fa-copy" data-ai-copy-icon aria-hidden="true"&gt;&lt;/i&gt;&lt;i class="fa-light fa-check" data-ai-copied-icon aria-hidden="true" hidden&gt;&lt;/i&gt; &lt;span data-ai-copy-label&gt;Copy&lt;/span&gt;&lt;/button&gt;&lt;/div&gt;&lt;pre&gt;&lt;code&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-p"&gt;&lt;p&gt;&lt;/p&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-br"&gt;&lt;br&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-h3"&gt;&lt;h3&gt;&lt;/h3&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-h4"&gt;&lt;h4&gt;&lt;/h4&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-ul"&gt;&lt;ul&gt;&lt;/ul&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-ol"&gt;&lt;ol&gt;&lt;/ol&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-li"&gt;&lt;li&gt;&lt;/li&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-code"&gt;&lt;code&gt;&lt;/code&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-strong"&gt;&lt;strong&gt;&lt;/strong&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-em"&gt;&lt;em&gt;&lt;/em&gt;&lt;/template&gt;&lt;/div&gt;')j('_stwStudioAssistantInit()')</text></layout>
 				<metadata><text xml:lang="en">{
+	"purpose": "Proposal-based AI Assistant panel working strictly on webbase.wbol and connector schemas.",
+	"domain": "studio",
 	"modified": "2026-12-20T06:31:16.308Z"
 }</text></metadata></content></children>
 		</area></children>

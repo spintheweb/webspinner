@@ -51,9 +51,6 @@
 	margin: var(--padding-reduced) var(--padding-reduced);
 	padding: var(--padding);
 }
-.stwForm button[value="stwdelete"] {
-	background-color: var(--error) !important;
-}
 
 .stwForm label:has(> input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="button"]):not([type="submit"])),
 .stwForm label:has(> textarea),

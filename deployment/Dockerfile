@@ -23,8 +23,10 @@ COPY public ./public
 COPY webbaselets ./webbaselets
 COPY --from=assistant server.js assistant.js log.js package.json LICENSE README.md ./assistant/
 COPY deployment/entrypoint.sh deployment/docker.env ./deployment/
-COPY deployment/docker ./deployment/docker
-COPY deployment/docker/connectors.json deployment/docker/users.json deployment/docker/webbase.wbol ./.data/
+COPY .data/connectors.json .data/users.json .data/webbase.wbol ./.seed/data/
+COPY .sample/connectors.json .sample/users.json .sample/webbase.wbol ./.seed/sample/
+COPY .data/connectors.json .data/users.json .data/webbase.wbol ./.data/
+COPY .sample/connectors.json .sample/users.json .sample/webbase.wbol ./.data/.sample/
 COPY LICENSE README.md ./
 
 RUN mkdir -p .cert \
