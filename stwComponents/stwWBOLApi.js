@@ -1878,6 +1878,7 @@ function registerRestartHandler(handler) {
 }
 
 const leadAssignableRoles = ["developer", "seo", "ai_agent"];
+const unassignableRoles = ["guest", "user", "root"];
 async function handleWbolAdminApi(request, session, segments) {
 	const [resource, rawId, action] = segments;
 	if (!["users", "roles", "connectors", "configuration", "agent-peers", "server"].includes(resource || "")) return null;
@@ -1886,17 +1887,23 @@ async function handleWbolAdminApi(request, session, segments) {
 	const isLeadDeveloper = session.roles.includes("leaddeveloper");
 	const isDeveloper = session.roles.includes("developer");
 	const isLeadRoleRoute = resource === "users" && segments.length === 3 &&
-		leadAssignableRoles.includes(action);
+		leadAssignableRoles.includes(action) && request.method.toUpperCase() !== "DELETE";
+	const isUserRoleDelete = resource === "users" && segments.length === 3 &&
+		request.method.toUpperCase() === "DELETE";
 	const isLeadUserCreate = resource === "users" && rawId === void 0 && ["POST", "PUT"].includes(request.method.toUpperCase());
 	const connectorNames = resource === "connectors" && rawId === "names" && action === void 0 && request.method === "GET";
 	const visibilityRoles = resource === "roles" && rawId === "visibility" && action === void 0 && request.method === "GET";
 	const agentPeersRead = resource === "agent-peers" && rawId === void 0 && request.method.toUpperCase() === "GET";
 	const authorized = resource === "configuration" || resource === "server"
 		? isRoot
-		: connectorNames || visibilityRoles || agentPeersRead
+		: visibilityRoles
+			? isRoot || isAdmin || isLeadDeveloper || isDeveloper
+		: connectorNames || agentPeersRead
 			? isRoot || isLeadDeveloper || isDeveloper
 		: resource === "connectors" || resource === "roles" || resource === "agent-peers"
 			? isRoot || isLeadDeveloper
+		: isUserRoleDelete
+			? isRoot || isAdmin
 		: isLeadRoleRoute
 			? isRoot || isLeadDeveloper
 		: isLeadUserCreate
@@ -1925,14 +1932,24 @@ async function handleWbolAdminApi(request, session, segments) {
 			if (action !== void 0) return jsonResponse({ error: "Not found" }, 404);
 			return await agentPeersRoute(request, method, id);
 		}
-		if (resource === "users" && segments.length === 3 && leadAssignableRoles.includes(action)) {
-			return await userRoleRoute(request, method, id, action);
+		if (resource === "users" && segments.length === 3 && (method === "DELETE" || leadAssignableRoles.includes(action))) {
+			let roleName;
+			try {
+				roleName = decodeURIComponent(action);
+			} catch {
+				return jsonResponse({ error: "Invalid resource identifier" }, 400);
+			}
+			return await userRoleRoute(request, method, id, roleName, session);
 		}
 		if (resource === "users" && action !== void 0) return jsonResponse({ error: "Not found" }, 404);
 		if (resource === "users") return await usersRoute(request, method, id, session);
 		if (resource === "roles") {
 			if (action !== void 0) return jsonResponse({ error: "Not found" }, 404);
-			if (visibilityRoles) return jsonResponse(await STWSecurity.listRoles());
+			if (visibilityRoles) {
+				const assignableOnly = new URL(request.url).searchParams.get("assignable") === "true";
+				const roles = await STWSecurity.listRoles();
+				return jsonResponse(assignableOnly ? roles.filter((role) => !unassignableRoles.includes(role)) : roles);
+			}
 			return await rolesRoute(request, method, id, session);
 		}
 		if (resource === "connectors" && rawId === "reconnect" && action === void 0) {
@@ -2122,9 +2139,12 @@ async function usersRoute(request, method, id, session) {
 		const body = await readAdminJson(request);
 		if (!isRecord(body)) throw new AdminApiError(400, "Expected a JSON object");
 		for (const key of Object.keys(body)) {
-			if (!["name", "email", "password", "roles", "externalId"].includes(key)) {
+			if (!["name", "email", "password", "roles", "role", "externalId"].includes(key)) {
 				throw new AdminApiError(400, `Unsupported user field: ${key}`);
 			}
+		}
+		if ("roles" in body && "role" in body) {
+			throw new AdminApiError(400, "Specify either roles or role, not both");
 		}
 		const patch = {};
 		if ("name" in body) patch.name = requireString(body.name, "name");
@@ -2133,6 +2153,17 @@ async function usersRoute(request, method, id, session) {
 		if ("externalId" in body) patch.externalId = requireString(body.externalId, "externalId").trim();
 		if ("roles" in body) {
 			patch.roles = await validateRoles(body.roles);
+			await assertProtectedRoleChangesAllowed(id, patch.roles, session);
+		} else if ("role" in body) {
+			const existingUser = (await STWSecurity.listUsers()).find((entry) => entry.user === id);
+			if (!existingUser) throw new AdminApiError(404, "User not found");
+			const requestedRole = requireNonEmptyString(body.role, "role").trim();
+			if (unassignableRoles.includes(requestedRole)) {
+				throw new AdminApiError(400, `Role "${requestedRole}" cannot be assigned to a user`);
+			}
+			const [addedRole] = await validateRoles([requestedRole]);
+			const currentRoles = existingUser.roles.split(",").map((entry) => entry.trim()).filter(Boolean);
+			patch.roles = currentRoles.includes(addedRole) ? currentRoles : [...currentRoles, addedRole];
 			await assertProtectedRoleChangesAllowed(id, patch.roles, session);
 		}
 		await assertPrivilegedUserManageable(id, session);
@@ -2148,13 +2179,26 @@ async function usersRoute(request, method, id, session) {
 	}
 	return methodNotAllowed(id ? "GET, PUT, PATCH, DELETE" : "GET, POST, PUT");
 }
-async function userRoleRoute(request, method, id, role) {
+async function userRoleRoute(request, method, id, role, session) {
 	if (!id) return jsonResponse({ error: "User not found" }, 404);
 	const user = (await STWSecurity.listUsers()).find((entry) => entry.user === id);
 	if (!user) throw new AdminApiError(404, "User not found");
-	const roles = new Set(user.roles.split(",").map((role) => role.trim()).filter(Boolean));
+	const roles = new Set(user.roles.split(",").map((entry) => entry.trim()).filter(Boolean));
+	if (method === "DELETE") {
+		if (unassignableRoles.includes(role)) {
+			throw new AdminApiError(400, `Role "${role}" cannot be modified on a user`);
+		}
+		if (!roles.has(role)) throw new AdminApiError(404, "Role not assigned to user");
+		roles.delete(role);
+		const nextRoles = [...roles];
+		await assertProtectedRoleChangesAllowed(id, nextRoles, session);
+		await assertPrivilegedUserManageable(id, session);
+		await assertAdminWillRemain(id, nextRoles);
+		await STWSecurity.updateUser(id, { roles: nextRoles });
+		return secureResponse(null, { status: 204 });
+	}
 	if (method === "GET") return jsonResponse({ user: id, role, enabled: roles.has(role) });
-	if (method !== "PATCH" && method !== "PUT") return methodNotAllowed("GET, PUT, PATCH");
+	if (method !== "PATCH" && method !== "PUT") return methodNotAllowed("GET, PUT, PATCH, DELETE");
 	const body = await readAdminJson(request);
 	if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.enabled !== "boolean") {
 		throw new AdminApiError(400, "Expected { enabled: boolean }");

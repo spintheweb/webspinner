@@ -325,7 +325,14 @@ const STWSecurity = new class {
 	async listUsers() {
 		return (await this.readUsers())
 			.filter(({ user }) => user !== "guest" && user !== "root")
-			.map(({ user, name, roles, email, externalId }) => ({ user, name, roles, email, externalId: externalId || "" }));
+			.map(({ user, name, roles, email, externalId, disabled }) => ({
+				user,
+				name,
+				roles,
+				email,
+				externalId: externalId || "",
+				disabled: Boolean(disabled)
+			}));
 	}
 
 	/**

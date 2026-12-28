@@ -1274,14 +1274,21 @@ class ConnectorChoiceSymbol extends ChoiceSymbol {
 			const { STWConnectors } = await import("./stwConnectors.js");
 			const session = { ...this.runtime.Session, placeholders: this.runtime.Placeholders };
 			const records = await STWConnectors.query(session, this.source.connector, this.source.query, { throwOnError: true });
-			if (records.fields.length > this.maxColumns || (!records.fields.length && records.rows.length)) {
+			const scalarRows = !records.fields.length && records.rows.length > 0 &&
+				records.rows.every((row) => row === null || typeof row !== "object");
+			if (records.fields.length > this.maxColumns || (!records.fields.length && records.rows.length && !scalarRows)) {
 				throw new TypeError(`Choice queries must return one to ${this.maxColumns === 2 ? "two" : "three"} columns`);
 			}
 			this.args[3] = String(records.fields.length || 1);
-			this.options = records.rows.map((row) => {
-				const [value, label, group] = records.fields.map((field) => String(row[field] ?? ""));
-				return { value, label: label ?? value, group };
-			});
+			this.options = scalarRows
+				? records.rows.map((row) => {
+					const value = String(row ?? "");
+					return { value, label: value, group: undefined };
+				})
+				: records.rows.map((row) => {
+					const [value, label, group] = records.fields.map((field) => String(row[field] ?? ""));
+					return { value, label: label ?? value, group };
+				});
 		} catch (error) {
 			throw new ChoiceQueryError(`Choice query failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
 		}

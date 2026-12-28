@@ -8794,6 +8794,18 @@ test("breadcrumbs leave the last visible mounted entry unlinked", async () => {
 	const html = await content.render(new Request("http://localhost/support/private/list"), session, { fields: [], rows: [] });
 	assert.match(html, /\/<a href="\/support">Support<\/a>\/<span aria-current="page">List<\/span>/);
 	assert.doesNotMatch(html, />Private<\/a>|href="\/support\/private\/list"/);
+
+	const areaSession = {
+		placeholders: new Map([["@@stwlanguage", "en"]]),
+		portal: { resolve: () => ({ trail: [
+			{ node: { type: "Area", mainpage: "", localize: (_s, f) => f === "slug" ? "admin" : "Admin", pathSegment: () => "admin", isVisible: () => 1 }, target: { type: "Area", mainpage: "", isVisible: () => 1 } },
+			{ node: { type: "Area", mainpage: "p1", localize: (_s, f) => f === "slug" ? "users" : "Users", pathSegment: () => "users", isVisible: () => 1 }, target: { type: "Area", mainpage: "p1", isVisible: () => 1 } },
+			entry("user", "User")
+		] }) }
+	};
+	const areaHtml = await content.render(new Request("http://localhost/admin/users/user"), areaSession, { fields: [], rows: [] });
+	assert.match(areaHtml, /<span>\/<a href="\/admin\/users">Users<\/a>\/<span aria-current="page">User<\/span><\/span>/);
+	assert.doesNotMatch(areaHtml, />Admin</);
 });
 
 test("breadcrumb controls toggle only their own portal panels, including in the Studio preview", async () => {
@@ -13282,10 +13294,12 @@ test("Area and Page shortcuts resolve mounted routes, inheritance, breadcrumbs, 
 		// 5. Breadcrumbs follow the mounted trail without leaking /stwc
 		const breadcrumbs = new STWBreadcrumbs({ uuid: "cAreaPageShortcutBrd001", subtype: "Breadcrumbs" });
 		const crumbsEn = await breadcrumbs.render(new Request("http://localhost/support/tickets/list"), enSession, { fields: [], rows: [] });
-		assert.match(crumbsEn, /href="\/support">Support<\/a>\/<a href="\/support\/tickets">Tickets<\/a>\/<span aria-current="page">List<\/span>/);
+		assert.match(crumbsEn, /<span>\/<a href="\/support\/tickets">Tickets<\/a>\/<span aria-current="page">List<\/span><\/span>/);
+		assert.doesNotMatch(crumbsEn, />Support</);
 		assert.doesNotMatch(crumbsEn, /stwc|STW Commons/);
 		const crumbsIt = await breadcrumbs.render(new Request("http://localhost/assistenza/segnalazioni/elenco"), itSession, { fields: [], rows: [] });
-		assert.match(crumbsIt, /href="\/assistenza">Assistenza<\/a>\/<a href="\/assistenza\/segnalazioni">Segnalazioni<\/a>\/<span aria-current="page">Elenco<\/span>/);
+		assert.match(crumbsIt, /<span>\/<a href="\/assistenza\/segnalazioni">Segnalazioni<\/a>\/<span aria-current="page">Elenco<\/span><\/span>/);
+		assert.doesNotMatch(crumbsIt, />Assistenza</);
 
 		// 6. WBLL a() and b() resolve UUIDs using active mount first, then host shortcut, then canonical fallback
 		const opsList = portal.resolve(enSession, "/ops-tickets/list");
@@ -18126,10 +18140,10 @@ test("stwCommon inbox renders 4 columns, logon has no demo credentials, and user
 	assert.ok(logonDef);
 	assert.doesNotMatch(logonDef.query, /"john"|"password"/);
 
-	// 3. user-roles is a declarative form with no inline JS and PATCH accepts comma-separated roles
+	// 3. user-roles is a declarative editable table with no inline JS and PATCH accepts comma-separated roles
 	const rolesDef = findNode(commonDef, "c3mFHBX2v8swPhs2Vkrbd4D");
 	assert.ok(rolesDef);
-	assert.equal(rolesDef.subtype, "Form");
+	assert.equal(rolesDef.subtype, "Table");
 	assert.doesNotMatch(rolesDef.layout.en, /\bj\(|stwUpdateManagedRoles|fetch\(/);
 
 	const prevUsers = process.env.USERS;
@@ -18153,6 +18167,104 @@ test("stwCommon inbox renders 4 columns, logon has no demo credentials, and user
 		assert.equal(patchRes.status, 200);
 		const updated = await patchRes.json();
 		assert.equal(updated.roles, "user,developer");
+	} finally {
+		if (prevUsers === undefined) delete process.env.USERS;
+		else process.env.USERS = prevUsers;
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+
+test("stwCommon admin Users table links to User page, bars disabled rows, and User page edits roles via editable table", async () => {
+	const commonXml = await readFile("./webbaselets/stwCommon.wbol", "utf8");
+	const commonDef = WBOL(commonXml);
+	const findNode = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findNode(ch, id), null);
+
+	const usersTableDef = findNode(commonDef, "c4kGaf3MFGyDasFe6MMYyWy");
+	const userPageDef = findNode(commonDef, "p3RHBqfeUhVwwl9haQ9ZRjo");
+	const userRolesDef = findNode(commonDef, "c3mFHBX2v8swPhs2Vkrbd4D");
+	assert.ok(usersTableDef);
+	assert.ok(userPageDef);
+	assert.ok(userRolesDef);
+	assert.equal(userPageDef.visibility?.administrator, true);
+	assert.equal(userRolesDef.subtype, "Table");
+
+	const prevUsers = process.env.USERS;
+	const dir = await mkdtemp(join(tmpdir(), "stw-admin-users-"));
+	const usersPath = join(dir, "users.json");
+	await writeFile(usersPath, "[]");
+	process.env.USERS = usersPath;
+	try {
+		await STWSecurity.createUser("root", "Root", "Secret123!", ["root", "administrator"], "root@example.test");
+		await STWSecurity.createUser("admin", "Admin", "Secret123!", ["administrator"], "admin@example.test");
+		await STWSecurity.createUser("alice", "Alice Active", "Secret123!", ["user"], "alice@example.test");
+		await STWSecurity.createUser("bob", "Bob Disabled", "Secret123!", ["user"], "bob@example.test");
+		const rawUsers = JSON.parse(await readFile(usersPath, "utf8"));
+		rawUsers.find((u) => u.user === "bob").disabled = true;
+		await writeFile(usersPath, JSON.stringify(rawUsers, null, 2));
+
+		const adminSession = new STWSession("admin-users-table", {}, STWPortal.instance);
+		adminSession.setLanguage("en");
+		adminSession.user = "admin";
+		adminSession.roles = ["administrator"];
+		adminSession.placeholders.set("@@stwlanguage", "en");
+
+		// 1. Users table shows User, Name, Email, links User to User page, and bars disabled rows
+		const usersTable = new STWTable(usersTableDef);
+		usersTable.visibility.set("administrator", true);
+		const usersRes = await usersTable.serve(new Request("http://localhost/stwc/admin/users"), adminSession);
+		const usersPayload = await usersRes.json();
+		assert.match(usersPayload.body, /<th>User<\/th><th>Name<\/th><th>Email<\/th>/);
+		assert.doesNotMatch(usersPayload.body, /<th>Roles<\/th>/);
+		assert.match(usersPayload.body, /<a href="\/(?:stwc\/admin\/user|p3RHBqfeUhVwwl9haQ9ZRjo)\?manageduser=alice">alice<\/a>/);
+		assert.match(usersPayload.body, /<tr style="text-decoration:line-through"><td><a href="\/(?:stwc\/admin\/user|p3RHBqfeUhVwwl9haQ9ZRjo)\?manageduser=bob">bob<\/a><\/td><td>Bob Disabled<\/td><td>bob@example\.test<\/td><\/tr>/);
+
+		// 2. Existing /wbol/roles/visibility?assignable=true excludes guest, user, and root
+		const visRes = await handleWbolApi(new Request("http://localhost/wbol/roles/visibility?assignable=true"), adminSession);
+		assert.equal(visRes.status, 200);
+		const visRoles = await visRes.json();
+		assert.ok(Array.isArray(visRoles) && visRoles.includes("administrator"));
+		assert.ok(!visRoles.includes("guest") && !visRoles.includes("user") && !visRoles.includes("root"));
+
+		// 3. guest, user, and root cannot be assigned or removed via single-role endpoints
+		for (const forbidden of ["guest", "user", "root"]) {
+			const badAdd = await handleWbolApi(new Request("http://localhost/wbol/users/alice", {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ role: forbidden })
+			}), adminSession);
+			assert.equal(badAdd.status, 400);
+		}
+		const badDel = await handleWbolApi(new Request("http://localhost/wbol/users/alice/user", { method: "DELETE" }), adminSession);
+		assert.equal(badDel.status, 400);
+
+		// 4. Existing PUT /wbol/users/:user accepts assignable { role } and DELETE /wbol/users/:user/:role removes it
+		const addRes = await handleWbolApi(new Request("http://localhost/wbol/users/alice", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ role: "administrator" })
+		}), adminSession);
+		assert.equal(addRes.status, 200);
+		assert.equal((await addRes.json()).roles, "user,administrator");
+
+		// 5. User page roles table renders dropdown without guest/user/root, insert row, and delete action
+		adminSession.placeholders.set("@manageduser", "alice");
+		const rolesTable = new STWTable(userRolesDef);
+		rolesTable.visibility.set("administrator", true);
+		const rolesRes = await rolesTable.serve(new Request("http://localhost/stwc/admin/user?manageduser=alice"), adminSession);
+		const rolesPayload = await rolesRes.json();
+		assert.match(rolesPayload.body, /data-stw-insert-row/);
+		assert.match(rolesPayload.body, /value="stwinsert"/);
+		assert.match(rolesPayload.body, /value="stwdelete"/);
+		assert.match(rolesPayload.body, /<option value="administrator"(?: selected)?>administrator<\/option>/);
+		assert.doesNotMatch(rolesPayload.body, /<option value="(?:guest|user|root)"/);
+
+		// Removing the last assignable role leaves insert row visible
+		const delRes = await handleWbolApi(new Request("http://localhost/wbol/users/alice/administrator", { method: "DELETE" }), adminSession);
+		assert.equal(delRes.status, 204);
+		const emptyRolesRes = await rolesTable.serve(new Request("http://localhost/stwc/admin/user?manageduser=alice"), adminSession);
+		const emptyRolesPayload = await emptyRolesRes.json();
+		assert.match(emptyRolesPayload.body, /data-stw-insert-row/);
 	} finally {
 		if (prevUsers === undefined) delete process.env.USERS;
 		else process.env.USERS = prevUsers;

@@ -320,7 +320,7 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 			<metadata><text xml:lang="en">{
 	"purpose": "Administrative pages for managing portal users, email communication, and runtime configuration.",
 	"domain": "administration",
-	"modified": "2026-12-27T20:25:07.044Z"
+	"modified": "2026-12-28T04:07:34.577Z"
 }</text></metadata>
 			<children>
 			<page uuid="p62eCggnWTgLCY38i1hS3Mo" origin="a5HkpiOOQZesbwiQfOyF7hB">
@@ -341,24 +341,24 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 							<name>
 								<text xml:lang="en" slug="user-list"><![CDATA[Users]]></text>
 							</name>
-							<query connector="wbol" parameters="/users">(
+							<query connector="wbol" parameters="/users"><![CDATA[(
 	$users := $;
 	$escape := function($value) {
-		$replace($replace($replace($string($value), "&amp;", "&amp;amp;"), "&lt;", "&amp;lt;"), "&gt;", "&amp;gt;")
+		$replace($replace($replace($string($value), "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
 	};
 	$map($users, function($item) {
 		{"user": $escape($item.user), "name": $escape($item.name),
-			"email": $escape($item.email), "roles": $escape($item.roles),
+			"email": $escape($item.email), "rowstyle": $item.disabled ? "text-decoration:line-through" : "",
 			"encodeduser": $encodeUrlComponent($item.user), "recordcount": $count($users)}
 	})
-)</query>
+)]]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[\s('caption='<i class="fa-light fa-fw fa-user"></i> Users' nodata="No users found"')l('User')a('c1L3CXKTx45bJDPLfnqcfEU')p('manageduser;@@encodeduser')fl('Full Name')fl('Email')fl('Roles')f]]></text>
+								<text xml:lang="en"><![CDATA[\s('caption='<i class="fa-light fa-fw fa-user"></i> Users' nodata="No users found"')l('User')\A('style="@@rowstyle"')a('p3RHBqfeUhVwwl9haQ9ZRjo')p('manageduser;@@encodeduser')fl('Name')fl('Email')f]]></text>
 							</layout>
 						<metadata><text xml:lang="en">{
-	"purpose": "Directory table of portal users opening the Edit User modal.",
+	"purpose": "Directory table of portal users linking to the User page.",
 	"domain": "administration",
-	"modified": "2026-12-20T02:17:11.625Z"
+	"modified": "2026-12-28T06:15:00.000Z"
 }</text></metadata></content><content uuid="c1L3CXKTx45bJDPLfnqcfEU" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="modal">
 							<name>
 								<text xml:lang="en" slug="edit"><![CDATA[Edit User]]></text>
@@ -371,7 +371,12 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 	"purpose": "Modal container composing user details, password change, and role assignment forms.",
 	"domain": "administration"
 }</text></metadata>
-						</content><content uuid="c3AAQyTPxPz4YRtGYlS8Hnv" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
+						</content></children>
+				</page><page uuid="p3RHBqfeUhVwwl9haQ9ZRjo" origin="a5HkpiOOQZesbwiQfOyF7hB" template="index.html" verified="true"><name><text xml:lang="en" slug="user">User</text></name><metadata><text xml:lang="en">{
+	"created": "2026-12-28T04:06:55.486Z",
+	"author": "root",
+	"modified": "2026-12-28T06:15:00.000Z"
+}</text></metadata><visibility><role id="administrator" visibility="true"/></visibility><children><content uuid="c3AAQyTPxPz4YRtGYlS8Hnv" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main" sequence="1">
 							<name>
 								<text xml:lang="en" slug="user-details"><![CDATA[User Details]]></text>
 							</name>
@@ -381,9 +386,10 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 							</layout>
 							<metadata><text xml:lang="en">{
 	"purpose": "Form updating display name, email, and optional SSO external identifier for a user.",
-	"domain": "administration"
+	"domain": "administration",
+	"modified": "2026-12-28T04:08:58.517Z"
 }</text></metadata>
-						</content><content uuid="c5iciwhGWcBV46Ib9UaTBMW" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
+						</content><content uuid="c5iciwhGWcBV46Ib9UaTBMW" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="main" sequence="2">
 							<name>
 								<text xml:lang="en" slug="user-password"><![CDATA[Password]]></text>
 							</name>
@@ -393,22 +399,23 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 							</layout>
 							<metadata><text xml:lang="en">{
 	"purpose": "Form resetting a managed user's password.",
-	"domain": "administration"
+	"domain": "administration",
+	"modified": "2026-12-28T04:09:09.558Z"
 }</text></metadata>
-						</content><content uuid="c3mFHBX2v8swPhs2Vkrbd4D" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form">
+						</content><content uuid="c3mFHBX2v8swPhs2Vkrbd4D" origin="a5HkpiOOQZesbwiQfOyF7hB" type="table" section="main" sequence="3">
 							<name>
 								<text xml:lang="en" slug="user-roles"><![CDATA[Roles]]></text>
 							</name>
-							<query connector="wbol" parameters="/users"><![CDATA[($selected := "@manageduser"; $filter($, function($item) { $encodeUrlComponent($item.user) = $selected }).{"roles": roles, "encodeduser": $encodeUrlComponent(user)})]]></query>
+							<query connector="wbol" parameters="/users/@manageduser"><![CDATA[($r := $filter($split($string(roles), ","), function($x) { ($t := $trim($x); $t != "" and $not($t in ["guest", "user", "root"])) }); $map($r, function($x) { {"role": $trim($x), "encodedrole": $encodeUrlComponent($trim($x))} }))]]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[l('Roles (comma-separated)')e(';roles;@@roles')\a('required')t(' ')b('c4kGaf3MFGyDasFe6MMYyWy;stwupdate;wbol;/users/@manageduser')p('manageduser;@@encodeduser')t('Save')]]></text>
+								<text xml:lang="en"><![CDATA[\s('key="role" caption="Roles" nodata="No roles assigned"')l('Role')d('role;@@role;wbol;/roles/visibility?assignable=true')\a('required')b('.;stwinsert;wbol;/users/@manageduser')p('manageduser;@manageduser')b('.;stwdelete;wbol;/users/@manageduser/@role')p('manageduser;@manageduser')]]></text>
 							</layout>
 							<metadata><text xml:lang="en">{
-	"purpose": "Declarative form updating a managed user's assigned roles as a comma-separated list.",
-	"domain": "administration"
+	"purpose": "Editable table for adding and removing a managed user's assigned roles.",
+	"domain": "administration",
+	"modified": "2026-12-28T06:15:00.000Z"
 }</text></metadata>
-						</content></children>
-				</page><page uuid="p2QRzp9e4jh4XK8EEMPXEMH" origin="a5HkpiOOQZesbwiQfOyF7hB">
+						</content></children></page><page uuid="p2QRzp9e4jh4XK8EEMPXEMH" origin="a5HkpiOOQZesbwiQfOyF7hB">
 					<name>
 						<text xml:lang="en" slug="configuration"><![CDATA[Configuration]]></text>
 					</name>

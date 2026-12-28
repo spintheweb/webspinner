@@ -26,12 +26,14 @@ class STWBreadcrumbs extends STWContent {
 				const slug = entry.node.pathSegment(session);
 				href += `/${slug}`;
 				const visible = (entry.node.isVisible(session) & 1) && (entry.target.isVisible(session) & 1);
-				if (visible && slug)
+				const isArea = entry.node.type === "Area" || entry.target.type === "Area";
+				const hasMainpage = Boolean(entry.node.mainpage || entry.target.mainpage);
+				if (visible && slug && (!isArea || hasMainpage))
 					crumbs.push({ href, name: entry.node.localize(session, "name") });
 			}
 		} else {
 			for (let element = session.portal.find(session, pathname); element; element = element.parent)
-				if ((element.isVisible(session) & 1) && element.pathname(session))
+				if ((element.isVisible(session) & 1) && element.pathname(session) && (element.type !== "Area" || element.mainpage))
 					crumbs.unshift({ href: element.pathname(session), name: element.localize(session, "name") });
 		}
 		const body = crumbs.map(({ href, name }, index) => index === crumbs.length - 1

@@ -21,9 +21,6 @@ function escapeAttribute(value) {
 class STWTable extends STWContent {
 	icon = "table";
 	async render(request, session, records, _placeholders, ref) {
-		if (!records.fields.length)
-			return "";
-
 		const placeholders = new Map(session.placeholders);
 		const resourceId = ref?.uuid || this.uuid;
 		if (!placeholders.has("@stworderby") && typeof session.getOrderBy === "function") {
@@ -46,6 +43,8 @@ class STWTable extends STWContent {
 			: null;
 		const allowBulkEdit = !["mysql", "postgres", "mssql"].includes(type);
 		let { settings, HTML: body, insertRow = "", cols = 1 } = await layout.render(records.fields, placeholders, session, "thead", this.uuid, false, allowBulkEdit);
+		if (!records.fields.length && !insertRow)
+			return "";
 		let row = 0, rows = Number(settings.get("rows"));
 		rows = rows > 0 ? rows : 25;
 		const breakSetting = String(settings.get("break") ?? "").trim();
