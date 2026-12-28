@@ -84,4 +84,7 @@ jobs:
           platforms: ${{ steps.platforms.outputs.platforms }}
           provenance: false
           sbom: false
+          labels: |
+            org.opencontainers.image.source=https://github.com/spintheweb/webspinner
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
           tags: ${{ steps.tags.outputs.tags }}

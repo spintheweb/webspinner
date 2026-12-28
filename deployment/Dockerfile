@@ -3,6 +3,10 @@
 ARG NODE_VERSION=26
 FROM node:${NODE_VERSION}-bookworm-slim
 
+LABEL org.opencontainers.image.source="https://github.com/spintheweb/webspinner" \
+      org.opencontainers.image.description="Webspinner Node.js runtime for Spin the Web WBOL portals" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later"
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends postgresql postgresql-client ca-certificates \
     && ln -sfn "$(dirname "$(find /usr/lib/postgresql -maxdepth 3 -name initdb -print -quit)")" /usr/local/pgsql-bin \
