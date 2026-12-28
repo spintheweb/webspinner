@@ -111,6 +111,14 @@ test("Deployments align on .data and .sample with embedded initSql", async () =>
 	}
 	assert.match(entrypoint, /EXIT_CODE.*42/);
 	assert.match(winScript, /Install-PostgresServer/);
+	assert.doesNotMatch(winScript, /Install-MssqlServer|Setup-MssqlDatabase/);
+	assert.match(winScript, /webspinner-windows\.ps1/);
+	assert.match(source, /webspinner-linux\.sh/);
+
+	const releaseScript = readFileSync(new URL("tasks/release.js", root), "utf8");
+	assert.match(releaseScript, /webspinner-linux\.sh/);
+	assert.match(releaseScript, /webspinner-windows\.ps1/);
+	assert.match(releaseScript, /ghcr\.io\/spintheweb\/webspinner/);
 });
 
 test("/wbol/server and /wbol/server/restart require root and invoke restart handler", async () => {

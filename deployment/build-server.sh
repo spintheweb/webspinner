@@ -87,7 +87,7 @@ OUTPUT_DIR="${STW_RELEASE_DIR:-$REPO_ROOT/deployment/release}"
 if command -v cygpath >/dev/null 2>&1; then
   OUTPUT_DIR="$(cygpath -u "$OUTPUT_DIR")"
 fi
-INSTALLER_FILE="$OUTPUT_DIR/server.sh"
+INSTALLER_FILE="$OUTPUT_DIR/webspinner-linux.sh"
 if [ -e "$INSTALLER_FILE" ] || [ -e "$INSTALLER_FILE.sha256" ]; then
   echo -e "${RED}Error: Release artifacts already exist in $OUTPUT_DIR.${NC}" >&2
   exit 1
@@ -1327,7 +1327,7 @@ Fresh installs enable Studio and include example accounts with the password \`pa
 ### Installation
 
 \`\`\`bash
-sudo ./server.sh
+sudo ./webspinner-linux.sh
 \`\`\`
 
 ### Upgrade
@@ -1344,8 +1344,18 @@ Run installer on existing installation to upgrade. Preserves configuration, user
 ### Verification
 
 \`\`\`bash
-sha256sum -c server.sh.sha256
+sha256sum -c webspinner-linux.sh.sha256
 \`\`\`
+
+### Docker (macOS and Containers)
+
+For macOS and containerized deployments, pull the multi-arch image from GHCR:
+
+\`\`\`bash
+docker pull ghcr.io/spintheweb/webspinner:$VERSION
+\`\`\`
+
+See [ghcr.io/spintheweb/webspinner](https://github.com/spintheweb/webspinner/pkgs/container/webspinner).
 
 ### Service Management
 

@@ -21,8 +21,9 @@
  *   --docker             Build and push Docker images
  *   --docker-buildx      Use docker buildx with linux/amd64 and linux/arm64
  *   --skip-git-tag       Skip tag creation while still allowing other git operations
- *   --docker-repo <repo> Override the Docker repository (default: spintheweb/webspinner)
+ *   --docker-repo <repo> Override the Docker repository (default: ghcr.io/spintheweb/webspinner)
  *   --no-bump            Do not auto-bump the patch version
+ *   --force              Overwrite existing local artifacts, git tag, and GitHub release
  *   --dry-run            Print the commands that would run without executing them
  *   --output-dir <path>  Write the installer and checksum to this directory
  *   --keep-artifacts     Retain generated files (the default)
@@ -32,7 +33,7 @@
  *   node tasks/release.js --publish --docker-repo myorg/webspinner
  *   node tasks/release.js --gh --git --version 0.3.6 --keep-artifacts
  */
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { runCommand } from "../stwComponents/stwNode.js";
@@ -46,6 +47,7 @@ function getArg(name, def) { const i = args.findIndex(a => a === `--${name}`); r
 function getFlag(name) { return args.includes(`--${name}`); }
 const cwd = process.cwd();
 const dryRun = getFlag("dry-run");
+const force = getFlag("force");
 const outDir = resolve(getArg("output-dir", join(cwd, "deployment", "release")));
 const doGit = getFlag("git") || getFlag("publish");
 const doGh = getFlag("gh") || getFlag("publish");
@@ -154,17 +156,60 @@ async function tryRunBashLine(line) {
 	throw new Error("No bash/sh executable available");
 }
 
-async function buildServerInstaller() {
-	await mkdir(outDir, { recursive: true });
-	if (await exists(join(outDir, "server.sh")) || await exists(join(outDir, "server.sh.sha256"))) {
-		throw new Error(`Release artifacts already exist in ${outDir}; choose another output directory`);
+// PowerShell runner (pwsh or Windows PowerShell)
+async function tryRunPowerShellFile(scriptPath, scriptArgs) {
+	const candidates = [
+		{ cmd: "pwsh", args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, ...scriptArgs] },
+		{ cmd: "powershell.exe", args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, ...scriptArgs] },
+		{ cmd: "powershell", args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, ...scriptArgs] },
+	];
+	for (const c of candidates) {
+		try {
+			const r = await run(c.cmd, c.args, { env: { ...process.env, STW_RELEASE_DIR: outDir } });
+			if (r.code !== 0) throw new Error(`Windows installer build failed: ${r.err || r.out}`);
+			return r;
+		}
+		catch (error) {
+			if (error.code !== "ENOENT") throw error;
+		}
 	}
-	const line = `bash ./deployment/build-server.sh --non-interactive`;
+	throw new Error("No PowerShell (pwsh/powershell) executable available");
+}
+
+async function buildLinuxInstaller() {
+	await mkdir(outDir, { recursive: true });
+	const preferred = join(outDir, "webspinner-linux.sh");
+	if (await exists(preferred) || await exists(`${preferred}.sha256`)) {
+		if (!force) {
+			throw new Error(`Release artifacts already exist in ${outDir}; choose another output directory or pass --force`);
+		}
+		await rm(preferred, { force: true });
+		await rm(`${preferred}.sha256`, { force: true });
+	}
+	const line = `bash ./deployment/build-server.sh --non-interactive --version ${version}`;
 	await tryRunBashLine(line);
-	const preferred = join(outDir, "server.sh");
 	if (await exists(preferred))
 		return preferred;
-	throw new Error("Server installer not found after build");
+	throw new Error("Linux installer not found after build");
+}
+
+async function buildWindowsInstaller() {
+	await mkdir(outDir, { recursive: true });
+	const preferred = join(outDir, "webspinner-windows.ps1");
+	if (await exists(preferred) || await exists(`${preferred}.sha256`)) {
+		if (!force) {
+			throw new Error(`Release artifacts already exist in ${outDir}; choose another output directory or pass --force`);
+		}
+		await rm(preferred, { force: true });
+		await rm(`${preferred}.sha256`, { force: true });
+	}
+	await tryRunPowerShellFile(
+		resolve(cwd, "deployment", "build-windows.ps1"),
+		["-NonInteractive", "-Version", version, "-OutputDir", outDir],
+	);
+	if (await exists(preferred))
+		return preferred;
+	throw new Error("Windows installer not found after build");
 }
 
 async function writeChecksumIfExists(path) {
@@ -177,16 +222,19 @@ async function writeChecksumIfExists(path) {
 }
 
 if (dryRun) {
-	console.log(`[dry-run] Build installer ${join(outDir, "server.sh")}`);
+	console.log(`[dry-run] Build Linux installer ${join(outDir, "webspinner-linux.sh")}`);
+	console.log(`[dry-run] Build Windows installer ${join(outDir, "webspinner-windows.ps1")}`);
 } else {
-	console.log("Generating server installer (non-interactive)...");
-	const serverPath = await buildServerInstaller();
-	await writeChecksumIfExists(serverPath);
+	console.log("Generating Linux server installer (non-interactive)...");
+	const linuxPath = await buildLinuxInstaller();
+	await writeChecksumIfExists(linuxPath);
+	console.log("Generating Windows server installer (non-interactive)...");
+	const windowsPath = await buildWindowsInstaller();
+	await writeChecksumIfExists(windowsPath);
 }
 
 // Docker
 function sanitizeDockerTag(t) { return t.replace(/^v/, "").replace(/[^a-zA-Z0-9_.-]/g, "-"); }
-let dockerNotesSection = "";
 async function dockerExists() {
 	try {
 		const r = await run("docker", ["version", "--format", "{{.Client.Version}}"]);
@@ -199,6 +247,7 @@ async function dockerExists() {
 
 const dockerUseBuildx = getFlag("docker-buildx");
 const dockerRepoArg = getArg("docker-repo");
+const dockerRepo = dockerRepoArg ?? "ghcr.io/spintheweb/webspinner";
 async function publishDockerImage() {
 	const dockerRequired = getFlag("docker") || getFlag("publish") || dockerUseBuildx;
 	if (!(await dockerExists())) {
@@ -207,7 +256,7 @@ async function publishDockerImage() {
 		console.warn("docker not found; skipping Docker image build/push");
 		return;
 	}
-	const repo = dockerRepoArg ?? "spintheweb/webspinner";
+	const repo = dockerRepo;
 	const tagV = version;
 	const tagSemver = sanitizeDockerTag(version);
 	const tags = ["latest", tagV, tagSemver];
@@ -239,16 +288,6 @@ async function publishDockerImage() {
 				console.log(`[dry-run] docker push ${repo}:${t}`);
 		}
 	}
-	dockerNotesSection = [
-		"\nDocker images:",
-		`- ${repo}:latest`,
-		`- ${repo}:${tagV}`,
-		`- ${repo}:${tagSemver}`,
-		"\nPull examples:",
-		`docker pull ${repo}:${tagV}`,
-		`docker pull ${repo}:${tagSemver}`,
-		`docker pull ${repo}:latest\n`,
-	].join("\n");
 }
 
 // Git/GitHub
@@ -273,28 +312,31 @@ async function publishGitAndGithub() {
 			}
 		}
 		const hasTag = await run("git", ["tag", "-l", tag]);
-		if (!hasTag.out.split(/\r?\n/).includes(tag)) {
-			console.log(`Creating git tag ${tag}`);
+		const tagExists = hasTag.out.split(/\r?\n/).includes(tag);
+		if (!tagExists || force) {
+			console.log(tagExists ? `Force-updating git tag ${tag}` : `Creating git tag ${tag}`);
+			const tagArgs = force ? ["tag", "-f", "-a", tag, "-m", `Release ${tag}`] : ["tag", "-a", tag, "-m", `Release ${tag}`];
 			if (!dryRun) {
-				const result = await run("git", ["tag", "-a", tag, "-m", `Release ${tag}`]);
+				const result = await run("git", tagArgs);
 				if (result.code !== 0) throw new Error(`git tag failed: ${result.err || result.out}`);
 			}
 			else
-				console.log(`[dry-run] git tag -a ${tag} -m "Release ${tag}"`);
+				console.log(`[dry-run] git ${tagArgs.join(" ")}`);
 		} else {
 			const target = await run("git", ["rev-list", "-n", "1", tag]);
 			const head = await run("git", ["rev-parse", "HEAD"]);
 			if (target.code !== 0 || head.code !== 0 || target.out !== head.out) {
-				throw new Error(`Existing tag ${tag} does not point to HEAD`);
+				throw new Error(`Existing tag ${tag} does not point to HEAD (pass --force to move it)`);
 			}
 		}
+		const pushTagArgs = force ? ["push", "--force", "origin", tag] : ["push", "origin", tag];
 		if (!dryRun) {
 			const push = await run("git", ["push"]);
 			if (push.code !== 0) throw new Error(`git push failed: ${push.err || push.out}`);
-			const pushTag = await run("git", ["push", "origin", tag]);
+			const pushTag = await run("git", pushTagArgs);
 			if (pushTag.code !== 0) throw new Error(`git push tag failed: ${pushTag.err || pushTag.out}`);
 		} else
-			console.log(`[dry-run] git push && git push origin ${tag}`);
+			console.log(`[dry-run] git push && git ${pushTagArgs.join(" ")}`);
 	}
 	if (doGh) {
 		if (!(await commandExists("gh")))
@@ -309,25 +351,30 @@ async function publishGitAndGithub() {
 				throw new Error(`Tag ${tag} must point to HEAD and match the pushed origin tag`);
 			}
 		}
-		const serverShPath = join(outDir, "server.sh");
-		const serverShShaPath = `${serverShPath}.sha256`;
-		if (!dryRun && (!(await exists(serverShPath)) || !(await exists(serverShShaPath)))) {
-			throw new Error("Server installer and checksum are required for a release");
+		const linuxPath = join(outDir, "webspinner-linux.sh");
+		const linuxShaPath = `${linuxPath}.sha256`;
+		const windowsPath = join(outDir, "webspinner-windows.ps1");
+		const windowsShaPath = `${windowsPath}.sha256`;
+		if (!dryRun && (
+			!(await exists(linuxPath)) || !(await exists(linuxShaPath)) ||
+			!(await exists(windowsPath)) || !(await exists(windowsShaPath))
+		)) {
+			throw new Error("Linux and Windows server installers and checksums are required for a release");
 		}
-		const assets = [serverShPath, serverShShaPath];
-		const title = `Release ${tag} (Server Installer)`;
+		const assets = [linuxPath, linuxShaPath, windowsPath, windowsShaPath];
+		const title = `Release ${tag}`;
 		const notes = `### Overview
 
-Self-extracting installer for Linux systems. Includes the runtime, automated dependency installation, and configuration.
+Self-extracting native server installers for Linux (\`webspinner-linux.sh\`) and Windows Server (\`webspinner-windows.ps1\`), plus multi-arch container images on GHCR for macOS and container deployments.
 
 ### Components
 
 - Spin the Web framework and public directory
 - Node.js runtime (with optional restricted \`NODE_LAUNCHER\`)
-- nginx reverse proxy and Let's Encrypt SSL/TLS
-- Selectable database (PostgreSQL, Microsoft SQL Server, both, or none)
-- Optional local AI Assistant (Ollama + \`spintheweb/assistant\`)
-- systemd service
+- Reverse proxy and TLS (nginx + Let's Encrypt on Linux; IIS + win-acme on Windows)
+- Optional PostgreSQL database (external databases, including SQL Server with \`msnodesqlv8\` on Windows, can be configured as connectors)
+- Optional AI Assistant (\`spintheweb/assistant\`) using Gemini API or local Ollama
+- System service (systemd on Linux; Windows Services via WinSW on Windows)
 
 ### Security
 
@@ -335,42 +382,51 @@ Fresh installs enable Studio and include example accounts with the password \`pa
 
 ### Installation
 
+**Linux** (Ubuntu, Debian, RHEL, CentOS, Fedora, Arch — requires root):
 \`\`\`bash
-sudo ./server.sh
+sha256sum -c webspinner-linux.sh.sha256
+chmod +x webspinner-linux.sh
+sudo ./webspinner-linux.sh
+\`\`\`
+
+**Windows Server** (run PowerShell as Administrator):
+\`\`\`powershell
+Get-FileHash webspinner-windows.ps1 -Algorithm SHA256
+.\\webspinner-windows.ps1
 \`\`\`
 
 ### Upgrade
 
 Run the installer on an existing installation to upgrade. Configuration, user data, certificates, and webbase are preserved by default.
 
-### Requirements
+### Docker (macOS and Containers)
 
-- Linux (Ubuntu, Debian, RHEL, CentOS, Fedora, Arch)
-- Root privileges
-- Ports 80/443 accessible
-- DNS configured
-
-### Verification
+For macOS and containerized deployments, pull the multi-arch image (\`linux/amd64\`, \`linux/arm64\`) from GHCR:
 
 \`\`\`bash
-sha256sum -c server.sh.sha256
+docker pull ${dockerRepo}:${tag}
+docker pull ${dockerRepo}:latest
 \`\`\`
 
-### Service Management
+Package page: [${dockerRepo}](https://github.com/spintheweb/webspinner/pkgs/container/webspinner)
 
-\`\`\`bash
-systemctl status webspinner
-systemctl restart webspinner
-journalctl -u webspinner -f
-\`\`\`
-
-For documentation, see the [project wiki](https://github.com/spintheweb/webspinner/wiki).${dockerNotesSection}`;
+For documentation, see the [project wiki](https://github.com/spintheweb/webspinner/wiki).`;
 		const args = ["release", "create", tag, ...assets, "--title", title, "--notes", notes];
 		if (!dryRun) {
+			if (force) {
+				const existing = await run("gh", ["release", "view", tag]);
+				if (existing.code === 0) {
+					console.log(`Deleting existing GitHub release ${tag}...`);
+					const del = await run("gh", ["release", "delete", tag, "--yes"]);
+					if (del.code !== 0) throw new Error(`gh release delete failed: ${del.err || del.out}`);
+				}
+			}
 			const r = await run("gh", args);
 			if (r.code !== 0) throw new Error(`gh release create failed: ${r.err || r.out}`);
 			console.log("GitHub release created for", tag);
 		} else {
+			if (force)
+				console.log(`[dry-run] gh release delete ${tag} --yes (if exists)`);
 			console.log(`[dry-run] gh ${args.join(" ")}`);
 		}
 	}
@@ -386,7 +442,7 @@ if (doGit || doGh)
 console.log("\nRelease summary:");
 console.log(`- Version: ${version}`);
 if (doDocker)
-	console.log(`- Docker: ${dockerRepoArg ?? "spintheweb/webspinner"}`);
+	console.log(`- Docker: ${dockerRepo}`);
 if (doGit)
 	console.log(`- Git: tag ${version}`);
 if (doGh)

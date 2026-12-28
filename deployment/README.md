@@ -200,10 +200,10 @@ For a non-containerized install:
 
 ```bash
 bash deployment/build-server.sh
-sudo bash deployment/release/server.sh
+sudo bash deployment/release/webspinner-linux.sh
 ```
 
-`build-server.sh` produces a self-extracting installer in the `release/` directory.
+`build-server.sh` produces a self-extracting installer (`webspinner-linux.sh`) and its SHA-256 checksum (`webspinner-linux.sh.sha256`) in the `deployment/release/` directory.
 On Ubuntu and other apt-based systems, the installer installs `libatomic1`
 before checking Node.js. If an older installer reports that `libatomic.so.1`
 is missing, install it with `sudo apt-get update && sudo apt-get install -y libatomic1`.
@@ -241,23 +241,23 @@ resolving any database or role conflicts for a retry.
 
 ## Native Windows Server (optional)
 
-For a native Windows Server installation (kept separate from the Linux `server.sh` release):
+For a native Windows Server installation:
 
 ```powershell
 .\deployment\build-windows.ps1 -NonInteractive
 # Run as Administrator on the destination Windows Server:
-.\deployment\release\server.ps1
+.\deployment\release\webspinner-windows.ps1
 ```
 
 `build-windows.ps1` produces a self-extracting PowerShell installer
-`deployment/release/server.ps1` and its SHA-256 checksum `server.ps1.sha256`.
+`deployment/release/webspinner-windows.ps1` and its SHA-256 checksum `webspinner-windows.ps1.sha256`.
 The installer:
 - Installs and activates Node.js 26 (`C:\Program Files\nodejs\node.exe`) on Machine `PATH`
-- Keeps `msnodesqlv8` installed so SQL Server Windows Integrated Authentication (`windowsAuth: true`) is available
+- Keeps `msnodesqlv8` installed so external SQL Server Windows Integrated Authentication (`windowsAuth: true`) is available
 - Can optionally compile and register a restricted `NODE_LAUNCHER` executable (`webspinner-node-launcher.exe`) using Node's `--permission` model
-- Can optionally install and configure **PostgreSQL** (default, seeded from `.sample/webbase.wbol` metadata `initSql`) or **Microsoft SQL Server** (Express or Developer, SQL or Windows Integrated Auth), IIS (with WebSockets, URL Rewrite 2.1, ARR 3.0, and optional `win-acme` automatic Let's Encrypt HTTPS) as the default reverse proxy, and the AI Assistant using either Gemini or local Ollama (`OLLAMA_NO_CLOUD=1`). Gemini's API key is optional during setup and can be added later by root in Studio's AI Assistant settings; without it, the installer skips the separate Assistant Windows service.
+- Can optionally install and configure **PostgreSQL** (default, seeded from `.sample/webbase.wbol` metadata `initSql`) or no local database (external databases can be configured as connectors), IIS (with WebSockets, URL Rewrite 2.1, ARR 3.0, and optional `win-acme` automatic Let's Encrypt HTTPS) as the default reverse proxy, and the AI Assistant using either Gemini or local Ollama (`OLLAMA_NO_CLOUD=1`). Gemini's API key is optional during setup and can be added later by root in Studio's AI Assistant settings; without it, the installer skips the separate Assistant Windows service.
 - Runs `Webspinner` (and optionally `WebspinnerAssistant`) as Windows Services via WinSW
-- Supports in-place upgrades (`.\server.ps1`) that preserve `.env`, `.data`, `.sample`, `.cert`, and `assistant\.env`, refresh `/assistant` when present, and offer to add `NODE_LAUNCHER`, MSSQL, or the AI Assistant if not yet configured.
+- Supports in-place upgrades (`.\webspinner-windows.ps1`) that preserve `.env`, `.data`, `.sample`, `.cert`, and `assistant\.env`, refresh `/assistant` when present, and offer to add `NODE_LAUNCHER` or the AI Assistant if not yet configured.
 
 ## Maintainers: build (and optionally push) the Docker image
 
@@ -283,18 +283,20 @@ Buildx is required. Docker Desktop includes Buildx; otherwise install and create
 
 ## Build the server release (maintainers)
 
-Build the installer and its SHA-256 checksum:
+Build both native installers and their SHA-256 checksums:
 
 ```bash
 npm run release -- --no-bump
 ```
 
-Output: `deployment/release/server.sh` and `server.sh.sha256`. Use
-`--output-dir <path>` to build elsewhere. All three deployments (Docker,
-Linux `server.sh`, and Windows `server.ps1`) seed from the repository's
-`.data/` (clean starter webbase) and `.sample/` (ACME Corp sample webbase
-with PostgreSQL `initSql` embedded in `webbase.wbol` metadata).
-`--dry-run` prints the planned steps without building or publishing.
+Output: `deployment/release/webspinner-linux.sh`, `webspinner-linux.sh.sha256`,
+`webspinner-windows.ps1`, and `webspinner-windows.ps1.sha256`. Use
+`--output-dir <path>` to build elsewhere. All three deployments (Docker on GHCR,
+Linux `webspinner-linux.sh`, and Windows `webspinner-windows.ps1`) seed from the
+repository's `.data/` (clean starter webbase) and `.sample/` (ACME Corp sample
+webbase with PostgreSQL `initSql` embedded in `webbase.wbol` metadata).
+`--dry-run` prints the planned steps without building or publishing. Pass
+`--force` to overwrite existing local artifacts, git tag, and GitHub release.
 
 ## Repository links
 
