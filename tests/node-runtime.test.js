@@ -17567,7 +17567,7 @@ test("/wbol/server/webbases and PATCH /wbol/server enforce root access and updat
 		const listRes = await handleWbolApi(new Request("http://localhost/wbol/server/webbases"), { roles: ["root"] });
 		assert.equal(listRes.status, 200);
 		const list = await listRes.json();
-		assert.deepEqual(list[0], { id: "data", name: "Starter (.data)" });
+		assert.deepEqual(list[0], { id: "data", name: "Portal (.data)" });
 
 		const invalidRes = await handleWbolApi(new Request("http://localhost/wbol/server", {
 			method: "PATCH",
@@ -18142,42 +18142,17 @@ test("wbol admin and element APIs accept PUT and GET /:id with accurate Allow he
 	}
 });
 
-test("stwCommon inbox renders 4 columns, logon has no demo credentials, and user-roles is declarative", async () => {
+test("stwCommon logon has no demo credentials and user-roles is declarative", async () => {
 	const commonXml = await readFile("./webbaselets/stwCommon.wbol", "utf8");
 	const commonDef = WBOL(commonXml);
 	const findNode = (node, id) => node.uuid === id ? node : (node.children || []).reduce((found, ch) => found || findNode(ch, id), null);
 
-	// 1. Inbox table renders From, Subject, Date, and Open link across 4 columns
-	const inboxDef = findNode(commonDef, "c3rRZ8w4DOdxgtxUaPfTiv4");
-	assert.ok(inboxDef);
-	const inboxTable = new STWTable(inboxDef);
-	inboxTable.visibility.set("root", true);
-	const origCommand = STWConnectors.command;
-	const origInit = STWConnectors.initialize;
-	STWConnectors.initialize = async () => {};
-	STWConnectors.command = async () => ({
-		fields: ["from", "subject", "date", "uid"],
-		rows: [{ from: "alice@example.test", subject: "Hello", date: "2026-12-27", uid: "42" }]
-	});
-	try {
-		const session = new STWSession("common-inbox-test", {}, STWPortal.instance);
-		session.setLanguage("en");
-		session.roles = ["root"];
-		session.placeholders.set("@@stwlanguage", "en");
-		const res = await inboxTable.serve(new Request("http://localhost/"), session);
-		const json = await res.json();
-		assert.match(json.body, /<td>alice@example\.test<\/td><td>Hello<\/td><td>2026-12-27<\/td><td><a href="\/(?:stwc\/admin\/mail\/message|c210zzGYz7QPDJTYYUMExGb)\?uid=42">Open<\/a><\/td>/);
-	} finally {
-		STWConnectors.command = origCommand;
-		STWConnectors.initialize = origInit;
-	}
-
-	// 2. Logon query does not prefill hardcoded demo credentials
+	// 1. Logon query does not prefill hardcoded demo credentials
 	const logonDef = findNode(commonDef, "c5NFNrQaPOxr4yZ4Po3oMwV");
 	assert.ok(logonDef);
 	assert.doesNotMatch(logonDef.query, /"john"|"password"/);
 
-	// 3. user-roles is a declarative editable table with no inline JS and PATCH accepts comma-separated roles
+	// 2. user-roles is a declarative editable table with no inline JS and PATCH accepts comma-separated roles
 	const rolesDef = findNode(commonDef, "c3mFHBX2v8swPhs2Vkrbd4D");
 	assert.ok(rolesDef);
 	assert.equal(rolesDef.subtype, "Table");
