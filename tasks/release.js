@@ -186,7 +186,7 @@ async function buildLinuxInstaller() {
 		await rm(preferred, { force: true });
 		await rm(`${preferred}.sha256`, { force: true });
 	}
-	const line = `bash ./deployment/build-server.sh --non-interactive --version ${version}`;
+	const line = `bash ./deployment/build-linux.sh --non-interactive --version ${version}`;
 	await tryRunBashLine(line);
 	if (await exists(preferred))
 		return preferred;
@@ -263,8 +263,9 @@ async function publishDockerImage() {
 	const buildTagsArgs = [];
 	for (const t of tags)
 		buildTagsArgs.push("-t", `${repo}:${t}`);
+	const assistantContext = process.env.ASSISTANT_CONTEXT || "../assistant";
 	if (dockerUseBuildx) {
-		const args = ["buildx", "build", "--platform", "linux/amd64,linux/arm64", "-f", "deployment/Dockerfile", ...buildTagsArgs, "--push", "."];
+		const args = ["buildx", "build", "--platform", "linux/amd64,linux/arm64", "-f", "deployment/Dockerfile", "--build-context", `assistant=${assistantContext}`, ...buildTagsArgs, "--push", "."];
 		if (!dryRun) {
 			const r = await run("docker", args);
 			if (r.code !== 0)
@@ -272,7 +273,7 @@ async function publishDockerImage() {
 		} else
 			console.log(`[dry-run] docker ${args.join(" ")}`);
 	} else {
-		const args = ["build", ...buildTagsArgs, "."];
+		const args = ["build", "-f", "deployment/Dockerfile", "--build-context", `assistant=${assistantContext}`, ...buildTagsArgs, "."];
 		if (!dryRun) {
 			const r = await run("docker", args);
 			if (r.code !== 0)
@@ -372,7 +373,7 @@ Self-extracting native server installers for Linux (\`webspinner-linux.sh\`) and
 - Spin the Web framework and public directory
 - Node.js runtime (with optional restricted \`NODE_LAUNCHER\`)
 - Reverse proxy and TLS (nginx + Let's Encrypt on Linux; IIS + win-acme on Windows)
-- Optional PostgreSQL database (external databases, including SQL Server with \`msnodesqlv8\` on Windows, can be configured as connectors)
+- Optional PostgreSQL database with the AdventureWorksLT sample dataset (external databases, including SQL Server with \`msnodesqlv8\` on Windows, can be configured as connectors)
 - Optional AI Assistant (\`spintheweb/assistant\`) using Gemini API or local Ollama
 - System service (systemd on Linux; Windows Services via WinSW on Windows)
 

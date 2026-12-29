@@ -3,7 +3,7 @@
     Webspinner Windows Server Installer Release Generator
 .DESCRIPTION
     Creates a self-extracting PowerShell installer (webspinner-windows.ps1) and SHA-256 checksum
-    for native Windows Server deployments, alongside the Linux build-server.sh flow.
+    for native Windows Server deployments, alongside the Linux build-linux.sh flow.
 .EXAMPLE
     .\deployment\build-windows.ps1
 .EXAMPLE
@@ -78,6 +78,7 @@ try {
     foreach ($seed in @("connectors.json", "users.json", "webbase.wbol")) {
         Copy-Item (Join-Path $RepoRoot ".sample\$seed") $PayloadSample
     }
+    Copy-Item (Join-Path $RepoRoot "deployment\AdventureWorksLT\AdventureWorksLT2025.postgresql.sql") $PayloadSample
     Copy-Item (Join-Path $RepoRoot "package.json") $PayloadDir
     Copy-Item (Join-Path $RepoRoot "package-lock.json") $PayloadDir
     Copy-Item (Join-Path $RepoRoot "LICENSE") $PayloadDir
@@ -694,31 +695,16 @@ function Setup-PostgresDatabase([hashtable]$PostgresInfo, [string]$NodeBin) {
     }
 
     if (-not $HasSalesLt.Trim()) {
-        $AwUrl = if ($env:ADVENTUREWORKSLT_URL) { $env:ADVENTUREWORKSLT_URL } else { "https://github.com/openentity/adventureworksltdb/archive/bc049b7eef201118ce96fe71d67f88a72972a116.zip" }
-        $AwTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("stw-awlt-" + [System.Guid]::NewGuid().ToString("N"))
-        New-Item -ItemType Directory -Path $AwTmp -Force | Out-Null
+        $AwSql = if ($env:ADVENTUREWORKSLT_SQL) { $env:ADVENTUREWORKSLT_SQL } else { Join-Path $InstallDir ".sample\AdventureWorksLT2025.postgresql.sql" }
+        if (-not (Test-Path $AwSql)) {
+            throw "AdventureWorksLT SQL script not found at $AwSql."
+        }
+        Write-Host "Loading AdventureWorksLT schema and data into 'adventureworkslt'..."
+        $env:PGPASSWORD = $DbPass
         try {
-            Write-Host "Downloading AdventureWorksLT PostgreSQL dataset..."
-            $AwZip = Join-Path $AwTmp "adventureworkslt.zip"
-            Invoke-WebRequest -Uri $AwUrl -OutFile $AwZip -UseBasicParsing
-            Expand-Archive -Path $AwZip -DestinationPath $AwTmp -Force
-            $Extracted = Get-ChildItem -Path $AwTmp -Directory | Select-Object -First 1
-            $AwPgDir = Join-Path $Extracted.FullName "postgres18"
-            $AwSql = Join-Path $AwTmp "install-adventureworkslt.sql"
-
-            $RewriteJs = 'import { readFileSync, writeFileSync } from "node:fs"; import { join } from "node:path"; const [pgDir, outPath] = process.argv.slice(2); const raw = readFileSync(join(pgDir, "init.sql"), "utf8").replace(/\r\n/g, "\n"); const rewritten = raw.replace(/COPY\s+("SalesLT"\."\w+")\s+FROM\s+\x27\/docker-entrypoint-initdb\.d\/([^\x27]+)\x27\s+WITH\s+([^;]+);/g, (_, table, csv, opts) => { const csvPath = join(pgDir, csv).replace(/\\/g, "/"); return `\\copy ${table} FROM \x27${csvPath}\x27 WITH ${opts.replace(/\s+/g, " ").trim()}`; }); const setvals = [["\"SalesLT\".\"Address\"", "AddressID"], ["\"SalesLT\".\"Customer\"", "CustomerID"], ["\"SalesLT\".\"ProductCategory\"", "ProductCategoryID"], ["\"SalesLT\".\"ProductModel\"", "ProductModelID"], ["\"SalesLT\".\"ProductDescription\"", "ProductDescriptionID"], ["\"SalesLT\".\"Product\"", "ProductID"], ["\"SalesLT\".\"SalesOrderHeader\"", "SalesOrderID"]].map(([t, c]) => `SELECT setval(pg_get_serial_sequence(\x27${t}\x27, \x27${c}\x27), COALESCE((SELECT MAX("${c}") FROM ${t}), 1));`).join("\n"); writeFileSync(outPath, `${rewritten}\n\n${setvals}\n`, "utf8");'
-            $RewriteJs | & $NodeBin --input-type=module - $AwPgDir $AwSql
-            if ($LASTEXITCODE -ne 0) { throw "Failed to prepare AdventureWorksLT SQL script." }
-
-            Write-Host "Loading AdventureWorksLT schema and data into 'adventureworkslt'..."
-            $env:PGPASSWORD = $DbPass
-            try {
-                Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "webspinner", "-d", "adventureworkslt", "-v", "ON_ERROR_STOP=1", "-f", $AwSql) -Quiet
-            } finally {
-                Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
-            }
+            Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "webspinner", "-d", "adventureworkslt", "-v", "ON_ERROR_STOP=1", "-f", $AwSql) -Quiet
         } finally {
-            Remove-Item $AwTmp -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
         }
     } else {
         Write-Host "Existing 'SalesLT' schema found in 'adventureworkslt'; skipping AdventureWorksLT seed."
@@ -1212,6 +1198,11 @@ try {
         if (-not (Test-Path $SampleTarget) -and (Test-Path $SampleSource)) {
             Copy-Item $SampleSource $SampleTarget -Force
         }
+    }
+    $AwSampleTarget = Join-Path $SampleDir "AdventureWorksLT2025.postgresql.sql"
+    $AwSampleSource = Join-Path $UnpackedDir ".sample\AdventureWorksLT2025.postgresql.sql"
+    if (-not (Test-Path $AwSampleTarget) -and (Test-Path $AwSampleSource)) {
+        Copy-Item $AwSampleSource $AwSampleTarget -Force
     }
 } finally {
     Remove-Item $TempExtract -Recurse -Force -ErrorAction SilentlyContinue

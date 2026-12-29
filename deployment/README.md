@@ -21,11 +21,11 @@ docker run -d \
 
 Notes:
 - Images are tagged locally as `ghcr.io/spintheweb/webspinner:latest` by default (single local architecture for `--load`). They are not pushed anywhere unless you explicitly use `--push` (which defaults to `linux/amd64,linux/arm64`). Pass `--run` (and optionally `--port <port>`) to start the container right after building.
-- A new empty volume receives the clean **Webspinner** starter webbase in `/app/.data` (default), the **AdventureWorksLT** sample webbase in `/app/.data/.sample`, embedded PostgreSQL cluster (`/app/.data/pgdata`) with the `adventureworkslt` database (downloaded and loaded on first boot), auto-generated `STW_ASSISTANT_TOKEN`, and Gemini-ready Docker settings. Existing volume files and databases are preserved on restart and never overwritten.
+- A new empty volume receives the clean **Webspinner** starter webbase in `/app/.data` (default), the **AdventureWorksLT** sample webbase in `/app/.data/.sample`, embedded PostgreSQL cluster (`/app/.data/pgdata`) with the `adventureworkslt` database (loaded on first boot from the bundled `AdventureWorksLT2025.postgresql.sql`), auto-generated `STW_ASSISTANT_TOKEN`, and Gemini-ready Docker settings. Existing volume files and databases are preserved on restart and never overwritten.
 - Open `http://localhost:8080` to browse the starter Welcome page (Top bar, Hero, Menus, Breadcrumbs, Users, Configuration), and `http://localhost:8080/ai-setup` for the guided Gemini AI Assistant setup page.
 - To switch between **Portal (`.data`)** and **AdventureWorksLT (`.sample`)** or restart Webspinner, sign in as `root`, open Studio (`Alt+F12`), and go to **Settings → Server**.
 - Starter demo accounts (all password-protected accounts use password `password`): `root`, `john.a` (administrator), `john.h` (lead developer), `john.d` (developer), `john` (user). AdventureWorksLT sample accounts (also password `password`): `root`, `admin`, `leaddev`, `dev`, `employee`, `customer` (Catherine Abel, ID `29485`).
-- Embedded PostgreSQL listens only on container loopback (`127.0.0.1:5432`) and registers the `adventureworkslt` connector (database `adventureworkslt`, role `webspinner`) in both `/app/.data/connectors.json` and `/app/.data/.sample/connectors.json` on first boot. Set `EMBEDDED_POSTGRES=false` if you want to connect to an external database instead. Set `ADVENTUREWORKSLT_URL` to override the AdventureWorksLT archive URL.
+- Embedded PostgreSQL listens only on container loopback (`127.0.0.1:5432`) and registers the `adventureworkslt` connector (database `adventureworkslt`, role `webspinner`) in both `/app/.data/connectors.json` and `/app/.data/.sample/connectors.json` on first boot. Set `EMBEDDED_POSTGRES=false` if you want to connect to an external database instead. Set `ADVENTUREWORKSLT_SQL` to override the bundled `AdventureWorksLT2025.postgresql.sql` seed script path.
 - Docker settings are stored in `/app/.data/.env.docker` and survive container recreation (`ALLOW_DEV=true`, `ALLOW_ROOT=true`, `ALLOW_AI=true`, `STW_ASSISTANT_PROVIDER=gemini`, `STW_ASSISTANT_MODEL=gemini-4-hydrogen`, `STW_ASSISTANT_CLOUD_OK=true`, `STW_ASSISTANT_AUTOSTART=true`). Changes require a restart; explicitly supplied environment variables take precedence.
 - The demo users have a publicly known password and root access is enabled out of the box for local evaluation. Change or remove them and set `ALLOW_ROOT=false` before exposing the service. Loopback port binding does not restrict access from other Docker containers.
 - Environment variables supported include `PORT`, `PORTAL_ROOT`, `WEBBASE`, `COMMON_WEBBASELET`, `ALLOW_ROOT`, and `SESSION_TIMEOUT` (in hours, default 1). HTTP requests, WebSocket messages, and heartbeat responses keep sessions active. After the last WebSocket closes, the session is removed after 30 seconds unless it reconnects sooner.
@@ -199,11 +199,11 @@ The compose file builds using `deployment/Dockerfile` and accepts a `NODE_VERSIO
 For a non-containerized install:
 
 ```bash
-bash deployment/build-server.sh
+bash deployment/build-linux.sh
 sudo bash deployment/release/webspinner-linux.sh
 ```
 
-`build-server.sh` produces a self-extracting installer (`webspinner-linux.sh`) and its SHA-256 checksum (`webspinner-linux.sh.sha256`) in the `deployment/release/` directory.
+`build-linux.sh` produces a self-extracting installer (`webspinner-linux.sh`) and its SHA-256 checksum (`webspinner-linux.sh.sha256`) in the `deployment/release/` directory.
 On Ubuntu and other apt-based systems, the installer installs `libatomic1`
 before checking Node.js. If an older installer reports that `libatomic.so.1`
 is missing, install it with `sudo apt-get update && sudo apt-get install -y libatomic1`.
@@ -230,9 +230,10 @@ install SQL Server. SQL Server username/password connections can still be
 configured separately; Windows integrated authentication requires a separately
 provisioned addon and compatible driver.
 When PostgreSQL is selected, the installer creates database `adventureworkslt`
-owned by role `webspinner`, downloads and loads **AdventureWorksLT** (`SalesLT`
-schema, overridable via `ADVENTUREWORKSLT_URL`), and registers connector
-`adventureworkslt` in both `.data/connectors.json` and `.sample/connectors.json`.
+owned by role `webspinner`, loads the bundled **AdventureWorksLT** SQL script
+(`AdventureWorksLT2025.postgresql.sql`, `SalesLT` schema, overridable via
+`ADVENTUREWORKSLT_SQL`), and registers connector `adventureworkslt` in both
+`.data/connectors.json` and `.sample/connectors.json`.
 If PostgreSQL is already installed and role `webspinner` or database
 `adventureworkslt` already exists, the installer prompts to drop and recreate
 `adventureworkslt`, reuse the existing role/database (seeding `SalesLT` only if
@@ -262,7 +263,7 @@ The installer:
 - Installs and activates Node.js 26 (`C:\Program Files\nodejs\node.exe`) on Machine `PATH`
 - Keeps `msnodesqlv8` installed so external SQL Server Windows Integrated Authentication (`windowsAuth: true`) is available
 - Can optionally compile and register a restricted `NODE_LAUNCHER` executable (`webspinner-node-launcher.exe`) using Node's `--permission` model
-- Can optionally install and configure **PostgreSQL** (default, downloading and loading **AdventureWorksLT** into database `adventureworkslt` with role `webspinner` and connector `adventureworkslt`, overridable via `ADVENTUREWORKSLT_URL`; prompts to drop & recreate, reuse, or abort if either already exists) or no local database (external databases can be configured as connectors), IIS (with WebSockets, URL Rewrite 2.1, ARR 3.0, and optional `win-acme` automatic Let's Encrypt HTTPS) as the default reverse proxy, and the AI Assistant using either Gemini or local Ollama (`OLLAMA_NO_CLOUD=1`). Gemini's API key is optional during setup and can be added later by root in Studio's AI Assistant settings; without it, the installer skips the separate Assistant Windows service.
+- Can optionally install and configure **PostgreSQL** (default, loading the bundled **AdventureWorksLT** script `AdventureWorksLT2025.postgresql.sql` into database `adventureworkslt` with role `webspinner` and connector `adventureworkslt`, overridable via `ADVENTUREWORKSLT_SQL`; prompts to drop & recreate, reuse, or abort if either already exists) or no local database (external databases can be configured as connectors), IIS (with WebSockets, URL Rewrite 2.1, ARR 3.0, and optional `win-acme` automatic Let's Encrypt HTTPS) as the default reverse proxy, and the AI Assistant using either Gemini or local Ollama (`OLLAMA_NO_CLOUD=1`). Gemini's API key is optional during setup and can be added later by root in Studio's AI Assistant settings; without it, the installer skips the separate Assistant Windows service.
 - Runs `Webspinner` (and optionally `WebspinnerAssistant`) as Windows Services via WinSW
 - Supports in-place upgrades (`.\webspinner-windows.ps1`) that preserve `.env`, `.data`, `.sample`, `.cert`, and `assistant\.env`, refresh `/assistant` when present, and offer to add `NODE_LAUNCHER` or the AI Assistant if not yet configured.
 

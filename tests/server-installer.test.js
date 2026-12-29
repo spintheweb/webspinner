@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-const source = readFileSync(new URL("../deployment/build-server.sh", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+const source = readFileSync(new URL("../deployment/build-linux.sh", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const start = source.indexOf("# Check prerequisites", source.indexOf("# Update package lists"));
 const end = source.indexOf("# Auto-install nginx if missing", start);
 assert.ok(start !== -1 && end !== -1);
@@ -94,18 +94,17 @@ test("Deployments align on .data and AdventureWorksLT .sample with conflict hand
 	const dockerfile = readFileSync(new URL("deployment/Dockerfile", root), "utf8");
 	const entrypoint = readFileSync(new URL("deployment/entrypoint.sh", root), "utf8");
 	const winScript = readFileSync(new URL("deployment/build-windows.ps1", root), "utf8");
-	for (const [name, text] of [["Dockerfile", dockerfile], ["entrypoint.sh", entrypoint], ["build-server.sh", source], ["build-windows.ps1", winScript]]) {
+	for (const [name, text] of [["Dockerfile", dockerfile], ["entrypoint.sh", entrypoint], ["build-linux.sh", source], ["build-windows.ps1", winScript]]) {
 		assert.doesNotMatch(text, /deployment[\\/](seed|docker)(?!\.env)\b/, `${name} must not reference removed seed directories`);
 		assert.match(text, /\.sample/, `${name} must reference .sample`);
-		assert.match(text, /adventureworkslt/, `${name} must reference adventureworkslt`);
+		assert.match(text, /adventureworkslt/i, `${name} must reference adventureworkslt`);
+		assert.match(text, /AdventureWorksLT2025\.postgresql\.sql/, `${name} must reference AdventureWorksLT2025.postgresql.sql`);
 	}
+	assert.equal(existsSync(new URL("deployment/AdventureWorksLT/AdventureWorksLT2025.postgresql.sql", root)), true);
 	assert.match(entrypoint, /EXIT_CODE.*42/);
-	assert.match(entrypoint, /openentity\/adventureworksltdb/);
-	assert.match(source, /openentity\/adventureworksltdb/);
 	assert.match(source, /Drop and recreate database/);
 	assert.match(source, /Reuse existing role\/database/);
 	assert.match(winScript, /Install-PostgresServer/);
-	assert.match(winScript, /openentity\/adventureworksltdb/);
 	assert.match(winScript, /Drop and recreate database/);
 	assert.match(winScript, /Reuse existing role\/database/);
 	assert.doesNotMatch(winScript, /Install-MssqlServer|Setup-MssqlDatabase/);

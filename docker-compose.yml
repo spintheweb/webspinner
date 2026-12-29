@@ -41,7 +41,7 @@ services:
       # - POSTGRES_DB=adventureworkslt
       # - POSTGRES_USER=webspinner
       # - POSTGRES_PASSWORD=secret
-      # - ADVENTUREWORKSLT_URL=https://github.com/openentity/adventureworksltdb/archive/bc049b7eef201118ce96fe71d67f88a72972a116.tar.gz
+      # - ADVENTUREWORKSLT_SQL=/app/deployment/AdventureWorksLT/AdventureWorksLT2025.postgresql.sql
       
       # Database Connection (if using external database)
       # - DB_HOST=mysql
