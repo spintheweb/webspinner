@@ -2086,7 +2086,7 @@ async function serverRoute(request, method, id) {
 		if (method !== "GET") return methodNotAllowed("GET");
 		const state = getServerState();
 		const options = [{ id: "data", name: "Portal (.data)" }];
-		if (state.sampleDir) options.push({ id: "sample", name: "ACME Corp (.sample)" });
+		if (state.sampleDir) options.push({ id: "sample", name: "AdventureWorksLT (.sample)" });
 		if (state.active === "custom") options.push({ id: "custom", name: "Custom" });
 		return jsonResponse(options, 200, { "Cache-Control": "no-store" });
 	}

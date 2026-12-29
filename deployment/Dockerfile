@@ -48,7 +48,7 @@ ENV STW_ASSISTANT_SCRIPT=/app/assistant/server.js
 ENV STW_ASSISTANT_LOG=/app/.data/assistant-interactions.jsonl
 ENV SPINNER_ENV=docker
 ENV PGDATA=/app/.data/pgdata
-ENV POSTGRES_DB=webspinner
+ENV POSTGRES_DB=adventureworkslt
 ENV POSTGRES_USER=webspinner
 
 ENTRYPOINT ["/app/deployment/entrypoint.sh"]

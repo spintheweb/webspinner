@@ -577,6 +577,9 @@ function Install-PostgresServer {
         Start-Service -Name $PgSvc.Name
     }
     $SuperPass = Read-PlainPassword "PostgreSQL 'postgres' superuser password (leave blank if local trust auth is enabled)"
+    $ConflictAction = "create"
+    $RoleExists = $false
+    $DbExists = $false
     if ($SuperPass) { $env:PGPASSWORD = $SuperPass }
     try {
         $PrevEap = $ErrorActionPreference
@@ -584,7 +587,7 @@ function Install-PostgresServer {
         try {
             $CheckRole = & $Psql -h 127.0.0.1 -p 5432 -U postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='webspinner'" 2>$null
             $CheckRoleExit = $LASTEXITCODE
-            $CheckDb = & $Psql -h 127.0.0.1 -p 5432 -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='webspinner'" 2>$null
+            $CheckDb = & $Psql -h 127.0.0.1 -p 5432 -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='adventureworkslt'" 2>$null
             $CheckDbExit = $LASTEXITCODE
         } finally {
             $ErrorActionPreference = $PrevEap
@@ -592,14 +595,28 @@ function Install-PostgresServer {
         if ($CheckRoleExit -ne 0 -or $CheckDbExit -ne 0) {
             throw "Could not connect to PostgreSQL on 127.0.0.1:5432 as user 'postgres'."
         }
-        if ((($CheckRole -join "").Trim()) -or (($CheckDb -join "").Trim())) {
-            throw "PostgreSQL role or database 'webspinner' already exists; resolve the conflict before installation."
+        $RoleExists = [bool](($CheckRole -join "").Trim())
+        $DbExists = [bool](($CheckDb -join "").Trim())
+        if ($RoleExists -or $DbExists) {
+            Write-Host ""
+            Write-Host "PostgreSQL role 'webspinner' or database 'adventureworkslt' already exists."
+            Write-Host "  1) Drop and recreate database 'adventureworkslt' (resets password for role 'webspinner')"
+            Write-Host "  2) Reuse existing role/database (updates password and seeds AdventureWorksLT if missing)"
+            Write-Host "  3) Abort installation [default]"
+            $PgChoice = Read-Host "Choice [3]"
+            if (-not $PgChoice) { $PgChoice = "3" }
+            switch ($PgChoice) {
+                "1" { $ConflictAction = "recreate" }
+                "2" { $ConflictAction = "reuse" }
+                "3" { throw "PostgreSQL role 'webspinner' or database 'adventureworkslt' already exists; installation aborted." }
+                default { throw "Invalid choice: $PgChoice" }
+            }
         }
     } finally {
         Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     }
     Write-Host "PostgreSQL ready ($Psql)."
-    return @{ Psql = $Psql; SuperPass = $SuperPass }
+    return @{ Psql = $Psql; SuperPass = $SuperPass; ConflictAction = $ConflictAction; RoleExists = $RoleExists; DbExists = $DbExists }
 }
 
 function Register-DbConnector([string]$ConnectorJson, [string]$NodeBin) {
@@ -623,41 +640,93 @@ function Register-DbConnector([string]$ConnectorJson, [string]$NodeBin) {
 }
 
 function Setup-PostgresDatabase([hashtable]$PostgresInfo, [string]$NodeBin) {
-    Write-Host "Setting up PostgreSQL database..."
+    Write-Host "Setting up PostgreSQL database 'adventureworkslt'..."
     $Psql = $PostgresInfo.Psql
     $DbPass = New-RandomHex 24
+    $Action = if ($PostgresInfo.ConflictAction) { $PostgresInfo.ConflictAction } else { "create" }
+    $RoleExists = [bool]$PostgresInfo.RoleExists
+    $DbExists = [bool]$PostgresInfo.DbExists
+
     if ($PostgresInfo.SuperPass) { $env:PGPASSWORD = $PostgresInfo.SuperPass }
     try {
-        Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE USER webspinner WITH PASSWORD '$DbPass';")
-        Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE DATABASE webspinner OWNER webspinner;")
+        if ($Action -eq "recreate") {
+            if ($DbExists) {
+                Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'adventureworkslt' AND pid <> pg_backend_pid();") -Quiet
+                Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "DROP DATABASE IF EXISTS adventureworkslt;")
+            }
+            if ($RoleExists) {
+                Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "ALTER ROLE webspinner WITH LOGIN PASSWORD '$DbPass';")
+            } else {
+                Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE ROLE webspinner LOGIN PASSWORD '$DbPass';")
+            }
+            Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE DATABASE adventureworkslt OWNER webspinner;")
+        } elseif ($Action -eq "reuse") {
+            if ($RoleExists) {
+                Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "ALTER ROLE webspinner WITH LOGIN PASSWORD '$DbPass';")
+            } else {
+                Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE ROLE webspinner LOGIN PASSWORD '$DbPass';")
+            }
+            if (-not $DbExists) {
+                Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE DATABASE adventureworkslt OWNER webspinner;")
+            } else {
+                Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "GRANT ALL PRIVILEGES ON DATABASE adventureworkslt TO webspinner;")
+            }
+        } else {
+            Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE ROLE webspinner LOGIN PASSWORD '$DbPass';")
+            Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE DATABASE adventureworkslt OWNER webspinner;")
+        }
     } finally {
         Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     }
 
-    $SampleWebbase = Join-Path $InstallDir ".sample\webbase.wbol"
-    if (Test-Path $SampleWebbase) {
-        Push-Location $InstallDir
+    $HasSalesLt = ""
+    $env:PGPASSWORD = $DbPass
+    try {
+        $PrevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
         try {
-            $ExtractSqlJs = 'import { readFileSync } from "node:fs"; import { DOMParser } from "@xmldom/xmldom"; const doc = new DOMParser().parseFromString(readFileSync(process.argv[2], "utf8"), "application/xml"); const root = doc.documentElement; let metaEl = null; for (let i = 0; i < root.childNodes.length; i++) { const n = root.childNodes[i]; if (n.nodeType === 1 && n.localName === "metadata") { metaEl = n; break; } } if (metaEl) { let textEl = null; for (let i = 0; i < metaEl.childNodes.length; i++) { const n = metaEl.childNodes[i]; if (n.nodeType === 1 && n.localName === "text") { textEl = n; break; } } if (textEl) { const meta = JSON.parse(textEl.textContent || "{}"); if (typeof meta.initSql === "string" && meta.initSql.trim()) process.stdout.write(meta.initSql); } }'
-            $InitSql = ($ExtractSqlJs | & $NodeBin --input-type=module - $SampleWebbase) -join "`n"
-            if ($InitSql.Trim()) {
-                Write-Host "Seeding ACME Corp schema and sample data from .sample\webbase.wbol into 'webspinner'..."
-                $env:PGPASSWORD = $DbPass
-                try {
-                    $InitSql | & $Psql -h 127.0.0.1 -p 5432 -U webspinner -d webspinner -v ON_ERROR_STOP=1 | Out-Null
-                    if ($LASTEXITCODE -ne 0) { throw "Failed to seed ACME Corp PostgreSQL schema." }
-                } finally {
-                    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
-                }
+            $HasSalesLt = (& $Psql -h 127.0.0.1 -p 5432 -U webspinner -d adventureworkslt -tAc "SELECT 1 FROM information_schema.schemata WHERE schema_name = 'SalesLT'" 2>$null) -join ""
+        } finally {
+            $ErrorActionPreference = $PrevEap
+        }
+    } finally {
+        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    }
+
+    if (-not $HasSalesLt.Trim()) {
+        $AwUrl = if ($env:ADVENTUREWORKSLT_URL) { $env:ADVENTUREWORKSLT_URL } else { "https://github.com/openentity/adventureworksltdb/archive/bc049b7eef201118ce96fe71d67f88a72972a116.zip" }
+        $AwTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("stw-awlt-" + [System.Guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $AwTmp -Force | Out-Null
+        try {
+            Write-Host "Downloading AdventureWorksLT PostgreSQL dataset..."
+            $AwZip = Join-Path $AwTmp "adventureworkslt.zip"
+            Invoke-WebRequest -Uri $AwUrl -OutFile $AwZip -UseBasicParsing
+            Expand-Archive -Path $AwZip -DestinationPath $AwTmp -Force
+            $Extracted = Get-ChildItem -Path $AwTmp -Directory | Select-Object -First 1
+            $AwPgDir = Join-Path $Extracted.FullName "postgres18"
+            $AwSql = Join-Path $AwTmp "install-adventureworkslt.sql"
+
+            $RewriteJs = 'import { readFileSync, writeFileSync } from "node:fs"; import { join } from "node:path"; const [pgDir, outPath] = process.argv.slice(2); const raw = readFileSync(join(pgDir, "init.sql"), "utf8").replace(/\r\n/g, "\n"); const rewritten = raw.replace(/COPY\s+("SalesLT"\."\w+")\s+FROM\s+\x27\/docker-entrypoint-initdb\.d\/([^\x27]+)\x27\s+WITH\s+([^;]+);/g, (_, table, csv, opts) => { const csvPath = join(pgDir, csv).replace(/\\/g, "/"); return `\\copy ${table} FROM \x27${csvPath}\x27 WITH ${opts.replace(/\s+/g, " ").trim()}`; }); const setvals = [["\"SalesLT\".\"Address\"", "AddressID"], ["\"SalesLT\".\"Customer\"", "CustomerID"], ["\"SalesLT\".\"ProductCategory\"", "ProductCategoryID"], ["\"SalesLT\".\"ProductModel\"", "ProductModelID"], ["\"SalesLT\".\"ProductDescription\"", "ProductDescriptionID"], ["\"SalesLT\".\"Product\"", "ProductID"], ["\"SalesLT\".\"SalesOrderHeader\"", "SalesOrderID"]].map(([t, c]) => `SELECT setval(pg_get_serial_sequence(\x27${t}\x27, \x27${c}\x27), COALESCE((SELECT MAX("${c}") FROM ${t}), 1));`).join("\n"); writeFileSync(outPath, `${rewritten}\n\n${setvals}\n`, "utf8");'
+            $RewriteJs | & $NodeBin --input-type=module - $AwPgDir $AwSql
+            if ($LASTEXITCODE -ne 0) { throw "Failed to prepare AdventureWorksLT SQL script." }
+
+            Write-Host "Loading AdventureWorksLT schema and data into 'adventureworkslt'..."
+            $env:PGPASSWORD = $DbPass
+            try {
+                Invoke-Native $Psql @("-h", "127.0.0.1", "-p", "5432", "-U", "webspinner", "-d", "adventureworkslt", "-v", "ON_ERROR_STOP=1", "-f", $AwSql) -Quiet
+            } finally {
+                Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
             }
         } finally {
-            Pop-Location
+            Remove-Item $AwTmp -Recurse -Force -ErrorAction SilentlyContinue
         }
+    } else {
+        Write-Host "Existing 'SalesLT' schema found in 'adventureworkslt'; skipping AdventureWorksLT seed."
     }
 
     $ConnectorJson = @{
-        id = "postgres"; name = "postgres"; type = "postgres"
-        host = "localhost"; port = 5432; database = "webspinner"
+        id = "adventureworkslt"; name = "AdventureWorksLT"; type = "postgres"
+        host = "localhost"; port = 5432; database = "adventureworkslt"
         user = "webspinner"; password = $DbPass
     } | ConvertTo-Json -Compress
     Register-DbConnector -ConnectorJson $ConnectorJson -NodeBin $NodeBin

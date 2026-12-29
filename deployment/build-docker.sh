@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build-docker.sh — Build (and optionally push or run) the ready-to-go Webspinner Docker image
-# Includes: embedded PostgreSQL (ACME Corp schema & sample data), bundled Gemini AI Assistant
-# with a guided setup page (/ai-setup), and the ACME Corp starter webbase.
+# Includes: embedded PostgreSQL (AdventureWorksLT schema & sample data), bundled Gemini AI Assistant
+# with a guided setup page (/ai-setup), and the AdventureWorksLT sample webbase.
 #
 # Usage:
 #   ./build-docker.sh [--push] [--run] [--port <port>] [--tag <vX.Y.Z|latest>]
@@ -28,7 +28,7 @@ TAG=""
 NODE_VER="26"
 PLATFORMS=""
 HOST_PORT="8080"
-CONTAINER_NAME="webspinner-acme"
+CONTAINER_NAME="webspinner-adventureworks"
 VOLUME_NAME="webspinner-data"
 
 usage() {
@@ -132,7 +132,7 @@ if ! docker buildx inspect >/dev/null 2>&1; then
   docker buildx create --use --name webspinner_builder || true
 fi
 
-echo "Building ready-to-go Webspinner image (ACME Corp + PostgreSQL + Gemini AI)..."
+echo "Building ready-to-go Webspinner image (AdventureWorksLT + PostgreSQL + Gemini AI)..."
 echo "  Tag:       $IMAGE:$TAG"
 echo "  Node.js:   $NODE_VER"
 echo "  Platforms: $PLATFORMS"
@@ -192,12 +192,13 @@ fi
 cat <<EOF
 
 Ready-to-go URLs (once healthy):
-  ACME Corp portal:       http://localhost:${HOST_PORT}
+  Webspinner portal:      http://localhost:${HOST_PORT}
   Gemini AI setup guide:  http://localhost:${HOST_PORT}/ai-setup
   Admin configuration:    http://localhost:${HOST_PORT}/stwc/admin/configuration
 
 Demo accounts (all use password: password):
-  root / admin / leaddev / dev / employee / supplier / customer
+  Starter (.data): root / john.a / john.h / john.d / john
+  AdventureWorksLT (.sample): root / admin / leaddev / dev / employee / customer
 
 Security notice:
   Change or remove demo accounts and disable ALLOW_ROOT before exposing externally.

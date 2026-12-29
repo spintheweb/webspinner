@@ -57,7 +57,7 @@
 &lt;p&gt;Example users: john (user), john.a (administrator), john.d (developer), and john.h (lead developer). Their password is &lt;strong&gt;password&lt;/strong&gt;. Guest access does not require a password. Root uses the password chosen during installation, or &lt;strong&gt;password&lt;/strong&gt; when using the seed directly.&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;Before exposing this installation, change or remove the example accounts.&lt;/strong&gt; Sign in as an administrator or root and choose Users to edit them.&lt;/p&gt;
 &lt;p&gt;To open or close Studio, sign in as a developer or lead developer. Studio is enabled on fresh installs; if disabled, set ALLOW_DEV=true in the installed .env file and restart Webspinner. Root access also requires ALLOW_ROOT=true.&lt;/p&gt;
-&lt;p&gt;To explore the ACME Corp sample portal, sign in as &lt;strong&gt;root&lt;/strong&gt;, open Studio (Alt+F12), go to &lt;strong&gt;Settings → Server&lt;/strong&gt;, and switch between the Starter (&lt;code&gt;.data&lt;/code&gt;) and ACME Corp (&lt;code&gt;.sample&lt;/code&gt;) webbases.&lt;/p&gt;
+&lt;p&gt;To explore the AdventureWorksLT sample portal, sign in as &lt;strong&gt;root&lt;/strong&gt;, open Studio (Alt+F12), go to &lt;strong&gt;Settings → Server&lt;/strong&gt;, and switch between the Starter (&lt;code&gt;.data&lt;/code&gt;) and AdventureWorksLT (&lt;code&gt;.sample&lt;/code&gt;) webbases.&lt;/p&gt;
 </text></layout>
         <metadata><text xml:lang="en">{
 	"modified": "2026-12-26T08:25:32.405Z"

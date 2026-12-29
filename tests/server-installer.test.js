@@ -63,7 +63,7 @@ test("Linux installer stops when the Node.js version cannot be read", { skip: pr
 	assert.doesNotMatch(result.stdout, /PREREQUISITES_PASSED/);
 });
 
-test("Deployments align on .data and .sample with embedded initSql", async () => {
+test("Deployments align on .data and AdventureWorksLT .sample with conflict handling", async () => {
 	const { DOMParser } = await import("@xmldom/xmldom");
 	const { existsSync } = await import("node:fs");
 	const root = new URL("../", import.meta.url);
@@ -72,7 +72,7 @@ test("Deployments align on .data and .sample with embedded initSql", async () =>
 	assert.equal(existsSync(new URL("deployment/seed", root)), false);
 	assert.equal(existsSync(new URL("deployment/docker", root)), false);
 
-	// Starter .data and ACME .sample webbase.wbol parse cleanly.
+	// Starter .data and AdventureWorksLT .sample webbase.wbol parse cleanly.
 	const parser = new DOMParser();
 	const dataXml = readFileSync(new URL(".data/webbase.wbol", root), "utf8");
 	const sampleXml = readFileSync(new URL(".sample/webbase.wbol", root), "utf8");
@@ -80,37 +80,34 @@ test("Deployments align on .data and .sample with embedded initSql", async () =>
 	const sampleDoc = parser.parseFromString(sampleXml, "application/xml");
 	assert.equal(sampleDoc.getElementsByTagName("parsererror").length, 0);
 
-	// .sample/webbase.wbol metadata contains valid JSON with non-empty initSql.
-	let metaEl = null;
-	for (let i = 0; i < sampleDoc.documentElement.childNodes.length; i++) {
-		const n = sampleDoc.documentElement.childNodes[i];
-		if (n.nodeType === 1 && n.localName === "metadata") { metaEl = n; break; }
-	}
-	assert.ok(metaEl, ".sample/webbase.wbol must have root <metadata>");
-	let textEl = null;
-	for (let i = 0; i < metaEl.childNodes.length; i++) {
-		const n = metaEl.childNodes[i];
-		if (n.nodeType === 1 && n.localName === "text") { textEl = n; break; }
-	}
-	assert.ok(textEl, ".sample/webbase.wbol <metadata> must have <text>");
-	const meta = JSON.parse(textEl.textContent || "{}");
-	assert.equal(typeof meta.initSql, "string");
-	assert.match(meta.initSql, /CREATE TABLE IF NOT EXISTS acme_products/);
+	// .sample/webbase.wbol targets the adventureworkslt connector and SalesLT schema.
+	assert.match(sampleXml, /<connector id="adventureworkslt"/);
+	assert.match(sampleXml, /"SalesLT"\."Product"/);
+	assert.doesNotMatch(sampleXml, /acme_products/i);
+	assert.doesNotMatch(dataXml, /ACME Corp/);
 
 	// Canonical connectors.json files must be empty arrays (no credentials).
 	assert.deepEqual(JSON.parse(readFileSync(new URL(".data/connectors.json", root), "utf8")), []);
 	assert.deepEqual(JSON.parse(readFileSync(new URL(".sample/connectors.json", root), "utf8")), []);
 
-	// All 3 deployment definitions reference .data and .sample, not removed seed dirs.
+	// All 3 deployment definitions reference .data, .sample, and adventureworkslt.
 	const dockerfile = readFileSync(new URL("deployment/Dockerfile", root), "utf8");
 	const entrypoint = readFileSync(new URL("deployment/entrypoint.sh", root), "utf8");
 	const winScript = readFileSync(new URL("deployment/build-windows.ps1", root), "utf8");
 	for (const [name, text] of [["Dockerfile", dockerfile], ["entrypoint.sh", entrypoint], ["build-server.sh", source], ["build-windows.ps1", winScript]]) {
 		assert.doesNotMatch(text, /deployment[\\/](seed|docker)(?!\.env)\b/, `${name} must not reference removed seed directories`);
 		assert.match(text, /\.sample/, `${name} must reference .sample`);
+		assert.match(text, /adventureworkslt/, `${name} must reference adventureworkslt`);
 	}
 	assert.match(entrypoint, /EXIT_CODE.*42/);
+	assert.match(entrypoint, /openentity\/adventureworksltdb/);
+	assert.match(source, /openentity\/adventureworksltdb/);
+	assert.match(source, /Drop and recreate database/);
+	assert.match(source, /Reuse existing role\/database/);
 	assert.match(winScript, /Install-PostgresServer/);
+	assert.match(winScript, /openentity\/adventureworksltdb/);
+	assert.match(winScript, /Drop and recreate database/);
+	assert.match(winScript, /Reuse existing role\/database/);
 	assert.doesNotMatch(winScript, /Install-MssqlServer|Setup-MssqlDatabase/);
 	assert.match(winScript, /webspinner-windows\.ps1/);
 	assert.match(source, /webspinner-linux\.sh/);

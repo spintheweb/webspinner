@@ -7,8 +7,9 @@ DATA_SEED_DIR="/app/.seed/data"
 SAMPLE_SEED_DIR="/app/.seed/sample"
 ENV_FILE="$DATA_DIR/.env.docker"
 PGDATA="${PGDATA:-$DATA_DIR/pgdata}"
-POSTGRES_DB="${POSTGRES_DB:-webspinner}"
+POSTGRES_DB="${POSTGRES_DB:-adventureworkslt}"
 POSTGRES_USER="${POSTGRES_USER:-webspinner}"
+ADVENTUREWORKSLT_URL="${ADVENTUREWORKSLT_URL:-https://github.com/openentity/adventureworksltdb/archive/bc049b7eef201118ce96fe71d67f88a72972a116.tar.gz}"
 EMBEDDED_POSTGRES="${EMBEDDED_POSTGRES:-true}"
 PG_SOCKET_DIR="/tmp/pg-socket"
 PG_LOG="$DATA_DIR/postgres.log"
@@ -92,36 +93,45 @@ SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'db_user', :'db_pass') \gexec
 SELECT format('CREATE DATABASE %I OWNER %I', :'db_name', :'db_user') \gexec
 SQL
 
-    if [ -f "$SAMPLE_DIR/webbase.wbol" ]; then
-      INIT_SQL="$(node --input-type=module - "$SAMPLE_DIR/webbase.wbol" <<'NODE'
-import { readFileSync } from "node:fs";
-import { DOMParser } from "@xmldom/xmldom";
-const doc = new DOMParser().parseFromString(readFileSync(process.argv[2], "utf8"), "application/xml");
-const root = doc.documentElement;
-let metaEl = null;
-for (let i = 0; i < root.childNodes.length; i++) {
-  const n = root.childNodes[i];
-  if (n.nodeType === 1 && n.localName === "metadata") { metaEl = n; break; }
-}
-if (metaEl) {
-  let textEl = null;
-  for (let i = 0; i < metaEl.childNodes.length; i++) {
-    const n = metaEl.childNodes[i];
-    if (n.nodeType === 1 && n.localName === "text") { textEl = n; break; }
-  }
-  if (textEl) {
-    const meta = JSON.parse(textEl.textContent || "{}");
-    if (typeof meta.initSql === "string" && meta.initSql.trim()) process.stdout.write(meta.initSql);
-  }
-}
+    echo "Downloading AdventureWorksLT PostgreSQL dataset..."
+    AW_TMP="$(mktemp -d)"
+    AW_TAR="$AW_TMP/adventureworkslt.tar.gz"
+    node --input-type=module - "$ADVENTUREWORKSLT_URL" "$AW_TAR" <<'NODE'
+import { writeFileSync } from "node:fs";
+const [url, dest] = process.argv.slice(2);
+const res = await fetch(url);
+if (!res.ok) throw new Error(`Failed to download AdventureWorksLT (${res.status} ${res.statusText})`);
+writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
 NODE
-)"
-      if [ -n "$INIT_SQL" ]; then
-        echo "Seeding ACME Corp schema and sample data from .sample/webbase.wbol into '$POSTGRES_DB'..."
-        printf '%s\n' "$INIT_SQL" | PGPASSWORD="$DB_PASS" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null
-      fi
-      unset INIT_SQL
-    fi
+    tar -xzf "$AW_TAR" -C "$AW_TMP" --strip-components=1
+    AW_PG_DIR="$AW_TMP/postgres18"
+    AW_SQL="$AW_TMP/install-adventureworkslt.sql"
+    node --input-type=module - "$AW_PG_DIR" "$AW_SQL" <<'NODE'
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const [pgDir, outPath] = process.argv.slice(2);
+const raw = readFileSync(join(pgDir, "init.sql"), "utf8").replace(/\r\n/g, "\n");
+const rewritten = raw.replace(
+  /COPY\s+("SalesLT"\."\w+")\s+FROM\s+'\/docker-entrypoint-initdb\.d\/([^']+)'\s+WITH\s+([^;]+);/g,
+  (_, table, csv, opts) => {
+    const csvPath = join(pgDir, csv).replace(/\\/g, "/");
+    return `\\copy ${table} FROM '${csvPath}' WITH ${opts.replace(/\s+/g, " ").trim()}`;
+  }
+);
+const setvals = [
+  ['"SalesLT"."Address"', "AddressID"],
+  ['"SalesLT"."Customer"', "CustomerID"],
+  ['"SalesLT"."ProductCategory"', "ProductCategoryID"],
+  ['"SalesLT"."ProductModel"', "ProductModelID"],
+  ['"SalesLT"."ProductDescription"', "ProductDescriptionID"],
+  ['"SalesLT"."Product"', "ProductID"],
+  ['"SalesLT"."SalesOrderHeader"', "SalesOrderID"]
+].map(([t, c]) => `SELECT setval(pg_get_serial_sequence('${t}', '${c}'), COALESCE((SELECT MAX("${c}") FROM ${t}), 1));`).join("\n");
+writeFileSync(outPath, `${rewritten}\n\n${setvals}\n`, "utf8");
+NODE
+    echo "Loading AdventureWorksLT schema and data into '$POSTGRES_DB'..."
+    PGPASSWORD="$DB_PASS" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f "$AW_SQL" >/dev/null
+    rm -rf "$AW_TMP"
 
     STW_CONNECTORS_FILES="$DATA_DIR/connectors.json,$SAMPLE_DIR/connectors.json" \
     STW_DB_HOST="127.0.0.1" \
@@ -139,10 +149,10 @@ for (const path of files) {
     const parsed = JSON.parse(readFileSync(path, "utf8"));
     if (Array.isArray(parsed)) connectors = parsed;
   } catch {}
-  if (!connectors.some((c) => c && c.id === "postgres")) {
+  if (!connectors.some((c) => c && c.id === "adventureworkslt")) {
     connectors.push({
-      id: "postgres",
-      name: "ACME PostgreSQL",
+      id: "adventureworkslt",
+      name: "AdventureWorksLT",
       connection,
       password: process.env.STW_DB_PASSWORD
     });

@@ -38,7 +38,10 @@ services:
 
       # Embedded PostgreSQL (enabled by default; set to false when using an external DB)
       # - EMBEDDED_POSTGRES=false
+      # - POSTGRES_DB=adventureworkslt
+      # - POSTGRES_USER=webspinner
       # - POSTGRES_PASSWORD=secret
+      # - ADVENTUREWORKSLT_URL=https://github.com/openentity/adventureworksltdb/archive/bc049b7eef201118ce96fe71d67f88a72972a116.tar.gz
       
       # Database Connection (if using external database)
       # - DB_HOST=mysql
@@ -87,7 +90,7 @@ services:
   #   container_name: webspinner-postgres
   #   restart: unless-stopped
   #   environment:
-  #     - POSTGRES_DB=webspinner
+  #     - POSTGRES_DB=adventureworkslt
   #     - POSTGRES_USER=webspinner
   #     - POSTGRES_PASSWORD=secret
   #   volumes:

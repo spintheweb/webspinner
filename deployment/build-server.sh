@@ -580,8 +580,10 @@ AI_MODEL="gemma3:12b"
 GEMINI_API_KEY=""
 STW_ASSISTANT_TOKEN=""
 STW_ASSISTANT_PORT=11435
-DB_NAME="webspinner"
+DB_NAME="adventureworkslt"
 DB_USER="webspinner"
+DB_CONFLICT_ACTION="create"
+ADVENTUREWORKSLT_URL="${ADVENTUREWORKSLT_URL:-https://github.com/openentity/adventureworksltdb/archive/bc049b7eef201118ce96fe71d67f88a72972a116.tar.gz}"
 
 if [ "$UPGRADE_MODE" = true ]; then
   # Offer to enable optional components not yet configured on this server
@@ -720,8 +722,25 @@ if [ "$UPGRADE_MODE" = false ]; then
     EXISTING_ROLE=$(su - postgres -c "psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='$DB_USER'\"")
     EXISTING_DATABASE=$(su - postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='$DB_NAME'\"")
     if [ -n "$EXISTING_ROLE" ] || [ -n "$EXISTING_DATABASE" ]; then
-      echo -e "${RED}Error: PostgreSQL role or database '$DB_NAME' already exists; resolve the conflict before installation.${NC}" >&2
-      exit 1
+      echo ""
+      echo "PostgreSQL role '$DB_USER' or database '$DB_NAME' already exists."
+      echo "  1) Drop and recreate database '$DB_NAME' (resets password for role '$DB_USER')"
+      echo "  2) Reuse existing role/database (updates password and seeds AdventureWorksLT if missing)"
+      echo "  3) Abort installation [default]"
+      read -p "Choice [3]: " PG_CONFLICT_CHOICE
+      PG_CONFLICT_CHOICE=${PG_CONFLICT_CHOICE:-3}
+      case "$PG_CONFLICT_CHOICE" in
+        1) DB_CONFLICT_ACTION="recreate" ;;
+        2) DB_CONFLICT_ACTION="reuse" ;;
+        3)
+          echo -e "${RED}Error: PostgreSQL role '$DB_USER' or database '$DB_NAME' already exists; installation aborted.${NC}" >&2
+          exit 1
+          ;;
+        *)
+          echo -e "${RED}Error: Invalid choice: $PG_CONFLICT_CHOICE${NC}" >&2
+          exit 1
+          ;;
+      esac
     fi
   fi
 
@@ -971,55 +990,98 @@ unset STW_ASSISTANT_TOKEN
 
 # Setup PostgreSQL database if selected
 if [ "$INSTALL_POSTGRES" = true ]; then
-echo "Setting up PostgreSQL database..."
+echo "Setting up PostgreSQL database '$DB_NAME'..."
 DB_PASS=$(openssl rand -hex 24)
-su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE USER $DB_USER WITH PASSWORD '$DB_PASS';\""
-su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE DATABASE $DB_NAME OWNER $DB_USER;\""
+EXISTING_ROLE=$(su - postgres -c "psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='$DB_USER'\"")
+EXISTING_DATABASE=$(su - postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='$DB_NAME'\"")
 
-if [ -f "$INSTALL_DIR/.sample/webbase.wbol" ]; then
-  INIT_SQL="$(cd "$INSTALL_DIR" && "$NODE_BIN" --input-type=module - "$INSTALL_DIR/.sample/webbase.wbol" <<'NODE'
-import { readFileSync } from "node:fs";
-import { DOMParser } from "@xmldom/xmldom";
-const doc = new DOMParser().parseFromString(readFileSync(process.argv[2], "utf8"), "application/xml");
-const root = doc.documentElement;
-let metaEl = null;
-for (let i = 0; i < root.childNodes.length; i++) {
-  const n = root.childNodes[i];
-  if (n.nodeType === 1 && n.localName === "metadata") { metaEl = n; break; }
-}
-if (metaEl) {
-  let textEl = null;
-  for (let i = 0; i < metaEl.childNodes.length; i++) {
-    const n = metaEl.childNodes[i];
-    if (n.nodeType === 1 && n.localName === "text") { textEl = n; break; }
-  }
-  if (textEl) {
-    const meta = JSON.parse(textEl.textContent || "{}");
-    if (typeof meta.initSql === "string" && meta.initSql.trim()) process.stdout.write(meta.initSql);
-  }
-}
-NODE
-)"
-  if [ -n "$INIT_SQL" ]; then
-    echo "Seeding ACME Corp schema and sample data from .sample/webbase.wbol into '$DB_NAME'..."
-    printf '%s\n' "$INIT_SQL" | PGPASSWORD="$DB_PASS" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U "$DB_USER" -d "$DB_NAME" >/dev/null
+if [ "$DB_CONFLICT_ACTION" = "recreate" ]; then
+  if [ -n "$EXISTING_DATABASE" ]; then
+    su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid();\"" >/dev/null
+    su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"DROP DATABASE IF EXISTS $DB_NAME;\""
   fi
-  unset INIT_SQL
+  if [ -n "$EXISTING_ROLE" ]; then
+    su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"ALTER ROLE $DB_USER WITH LOGIN PASSWORD '$DB_PASS';\""
+  else
+    su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE ROLE $DB_USER LOGIN PASSWORD '$DB_PASS';\""
+  fi
+  su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE DATABASE $DB_NAME OWNER $DB_USER;\""
+elif [ "$DB_CONFLICT_ACTION" = "reuse" ]; then
+  if [ -n "$EXISTING_ROLE" ]; then
+    su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"ALTER ROLE $DB_USER WITH LOGIN PASSWORD '$DB_PASS';\""
+  else
+    su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE ROLE $DB_USER LOGIN PASSWORD '$DB_PASS';\""
+  fi
+  if [ -z "$EXISTING_DATABASE" ]; then
+    su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE DATABASE $DB_NAME OWNER $DB_USER;\""
+  else
+    su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"GRANT ALL PRIVILEGES ON DATABASE $DB_NAME TO $DB_USER;\""
+  fi
+else
+  su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE ROLE $DB_USER LOGIN PASSWORD '$DB_PASS';\""
+  su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE DATABASE $DB_NAME OWNER $DB_USER;\""
+fi
+
+HAS_SALESLT=$(PGPASSWORD="$DB_PASS" psql -h 127.0.0.1 -p 5432 -U "$DB_USER" -d "$DB_NAME" -tAc "SELECT 1 FROM information_schema.schemata WHERE schema_name = 'SalesLT'" 2>/dev/null || true)
+if [ -z "$HAS_SALESLT" ]; then
+  echo "Downloading AdventureWorksLT PostgreSQL dataset..."
+  AW_TMP=$(mktemp -d)
+  AW_TAR="$AW_TMP/adventureworkslt.tar.gz"
+  if command -v curl &> /dev/null; then
+    curl -fsSL "$ADVENTUREWORKSLT_URL" -o "$AW_TAR"
+  elif command -v wget &> /dev/null; then
+    wget -qO "$AW_TAR" "$ADVENTUREWORKSLT_URL"
+  else
+    rm -rf "$AW_TMP"
+    echo -e "${RED}Error: Neither curl nor wget found. Cannot download AdventureWorksLT.${NC}" >&2
+    exit 1
+  fi
+  tar -xzf "$AW_TAR" -C "$AW_TMP" --strip-components=1
+  AW_PG_DIR="$AW_TMP/postgres18"
+  AW_SQL="$AW_TMP/install-adventureworkslt.sql"
+  "$NODE_BIN" --input-type=module - "$AW_PG_DIR" "$AW_SQL" <<'NODE'
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const [pgDir, outPath] = process.argv.slice(2);
+const raw = readFileSync(join(pgDir, "init.sql"), "utf8").replace(/\r\n/g, "\n");
+const rewritten = raw.replace(
+  /COPY\s+("SalesLT"\."\w+")\s+FROM\s+'\/docker-entrypoint-initdb\.d\/([^']+)'\s+WITH\s+([^;]+);/g,
+  (_, table, csv, opts) => {
+    const csvPath = join(pgDir, csv).replace(/\\/g, "/");
+    return `\\copy ${table} FROM '${csvPath}' WITH ${opts.replace(/\s+/g, " ").trim()}`;
+  }
+);
+const setvals = [
+  ['"SalesLT"."Address"', "AddressID"],
+  ['"SalesLT"."Customer"', "CustomerID"],
+  ['"SalesLT"."ProductCategory"', "ProductCategoryID"],
+  ['"SalesLT"."ProductModel"', "ProductModelID"],
+  ['"SalesLT"."ProductDescription"', "ProductDescriptionID"],
+  ['"SalesLT"."Product"', "ProductID"],
+  ['"SalesLT"."SalesOrderHeader"', "SalesOrderID"]
+].map(([t, c]) => `SELECT setval(pg_get_serial_sequence('${t}', '${c}'), COALESCE((SELECT MAX("${c}") FROM ${t}), 1));`).join("\n");
+writeFileSync(outPath, `${rewritten}\n\n${setvals}\n`, "utf8");
+NODE
+  echo "Loading AdventureWorksLT schema and data into '$DB_NAME'..."
+  PGPASSWORD="$DB_PASS" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U "$DB_USER" -d "$DB_NAME" -f "$AW_SQL" >/dev/null
+  rm -rf "$AW_TMP"
+else
+  echo "Existing 'SalesLT' schema found in '$DB_NAME'; skipping AdventureWorksLT seed."
 fi
 
 # Register the generated database credentials in both starter and sample connector configurations.
-STW_CONNECTORS_FILES="$INSTALL_DIR/.data/connectors.json,$INSTALL_DIR/.sample/connectors.json" STW_DB_PASSWORD="$DB_PASS" "$NODE_BIN" --input-type=module <<'NODE'
+STW_CONNECTORS_FILES="$INSTALL_DIR/.data/connectors.json,$INSTALL_DIR/.sample/connectors.json" STW_DB_PASSWORD="$DB_PASS" STW_DB_NAME="$DB_NAME" STW_DB_USER="$DB_USER" "$NODE_BIN" --input-type=module <<'NODE'
 import { readFileSync, writeFileSync } from "node:fs";
 const files = (process.env.STW_CONNECTORS_FILES || "").split(",").filter(Boolean);
 for (const path of files) {
   const connectors = JSON.parse(readFileSync(path, "utf8"));
-  if (!Array.isArray(connectors) || connectors.some((connector) => connector.id === "postgres")) {
-    throw new Error(`Cannot add PostgreSQL connector to ${path}: invalid configuration or duplicate ID`);
+  if (!Array.isArray(connectors) || connectors.some((connector) => connector.id === "adventureworkslt")) {
+    throw new Error(`Cannot add AdventureWorksLT connector to ${path}: invalid configuration or duplicate ID`);
   }
   connectors.push({
-    id: "postgres", name: "postgres", type: "postgres",
-    host: "localhost", port: 5432, database: "webspinner",
-    user: "webspinner", password: process.env.STW_DB_PASSWORD
+    id: "adventureworkslt", name: "AdventureWorksLT", type: "postgres",
+    host: "localhost", port: 5432, database: process.env.STW_DB_NAME || "adventureworkslt",
+    user: process.env.STW_DB_USER || "webspinner", password: process.env.STW_DB_PASSWORD
   });
   writeFileSync(path, JSON.stringify(connectors, null, 2) + "\n", { mode: 0o600 });
 }
@@ -1316,7 +1378,7 @@ Production-ready self-extracting installer for Linux systems. Includes complete 
 - Node.js runtime (with optional restricted \`NODE_LAUNCHER\`)
 - nginx reverse proxy
 - Let's Encrypt SSL/TLS
-- Optional PostgreSQL database
+- Optional PostgreSQL database (AdventureWorksLT sample dataset)
 - Optional AI Assistant (\`spintheweb/assistant\`) using Gemini API or local Ollama
 - systemd service
 
