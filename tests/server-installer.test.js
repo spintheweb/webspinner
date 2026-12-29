@@ -98,9 +98,10 @@ test("Deployments align on .data and AdventureWorksLT .sample with conflict hand
 		assert.doesNotMatch(text, /deployment[\\/](seed|docker)(?!\.env)\b/, `${name} must not reference removed seed directories`);
 		assert.match(text, /\.sample/, `${name} must reference .sample`);
 		assert.match(text, /adventureworkslt/i, `${name} must reference adventureworkslt`);
-		assert.match(text, /AdventureWorksLT2025\.postgresql\.sql/, `${name} must reference AdventureWorksLT2025.postgresql.sql`);
+		assert.match(text, /AdventureWorksLT2025\.ddl/, `${name} must reference AdventureWorksLT2025.ddl`);
 	}
-	assert.equal(existsSync(new URL("deployment/AdventureWorksLT/AdventureWorksLT2025.postgresql.sql", root)), true);
+	assert.equal(existsSync(new URL("deployment/AdventureWorksLT/AdventureWorksLT2025.ddl", root)), true);
+	assert.equal(existsSync(new URL("deployment/AdventureWorksLT/AdventureWorksLT2025.mssql.sql", root)), false);
 	assert.match(entrypoint, /EXIT_CODE.*42/);
 	assert.match(source, /Drop and recreate database/);
 	assert.match(source, /Reuse existing role\/database/);

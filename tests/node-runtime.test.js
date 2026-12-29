@@ -11512,6 +11512,43 @@ test("LeadDeveloper connector reconnect resets and attempts every configured con
 	}
 });
 
+test("connector creation returns the underlying initialization error and restores connectors.json", async () => {
+	const previousConnectorsPath = process.env.CONNECTORS;
+	const originalConnectDatabase = STWConnectors.connectDatabase;
+	const directory = await mkdtemp(join(tmpdir(), "webspinner-connector-init-error-"));
+	const connectorsPath = join(directory, "connectors.json");
+	await writeFile(connectorsPath, "[]");
+	process.env.CONNECTORS = connectorsPath;
+	STWConnectors.connectDatabase = async () => {
+		throw new Error("SASL: SCRAM-SERVER-FIRST-MESSAGE: client password must be a string");
+	};
+	try {
+		await STWConnectors.resetRuntime();
+		await STWConnectors.initialize();
+		const response = await handleWbolApi(new Request("http://localhost/wbol/connectors", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				id: "adventureworkslt",
+				name: "AdventureWorksLT",
+				language: "sql",
+				connection: "postgres://localhost/postgres;user=postgres"
+			})
+		}), { roles: ["root"] });
+		assert.equal(response.status, 503);
+		assert.deepEqual(await response.json(), {
+			error: 'Connector "adventureworkslt" failed to initialize: SASL: SCRAM-SERVER-FIRST-MESSAGE: client password must be a string (previous configuration restored)'
+		});
+		assert.deepEqual(JSON.parse(await readFile(connectorsPath, "utf8")), []);
+	} finally {
+		await STWConnectors.resetRuntime();
+		STWConnectors.connectDatabase = originalConnectDatabase;
+		if (previousConnectorsPath === undefined) delete process.env.CONNECTORS;
+		else process.env.CONNECTORS = previousConnectorsPath;
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
 test("IMAP connector limits reads, parses messages safely, and closes each connection", async () => {
 	const queries = [];
 	let released = 0;

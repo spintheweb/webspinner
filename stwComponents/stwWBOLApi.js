@@ -2271,6 +2271,17 @@ function assertRoleNotUsedByProtectedWebbaselet(role) {
 		}
 	}
 }
+async function saveConnectorConfigurations(configurations) {
+	try {
+		await STWConnectors.saveConfigurations(configurations);
+	} catch (error) {
+		if (error?.code === "STW_CONNECTOR_RELOAD_FAILED") {
+			console.error("WBOL connectors reload failed:", error);
+			throw new AdminApiError(503, error.message);
+		}
+		throw error;
+	}
+}
 async function connectorsRoute(request, method, id, isRoot) {
 	if (method === "GET" && !id) {
 		return jsonResponse((await STWConnectors.getConfigurations()).map(redactConnector));
@@ -2296,7 +2307,7 @@ async function connectorsRoute(request, method, id, isRoot) {
 			throw new AdminApiError(409, "Connector ID already exists");
 		}
 		configurations.push(connector);
-		await STWConnectors.saveConfigurations(configurations);
+		await saveConnectorConfigurations(configurations);
 		broadcastStudioTreeChange();
 		return jsonResponse(redactConnector(connector), 201);
 	}
@@ -2319,7 +2330,7 @@ async function connectorsRoute(request, method, id, isRoot) {
 				...body, id, name: body.name === void 0 || body.name === "" ? id : body.name
 			}, { explicitPassword: typeof body.password === "string" && body.password.length > 0 });
 			configurations.push(connector);
-			await STWConnectors.saveConfigurations(configurations);
+			await saveConnectorConfigurations(configurations);
 			broadcastStudioTreeChange();
 			return jsonResponse(redactConnector(connector), 201);
 		}
@@ -2349,7 +2360,7 @@ async function connectorsRoute(request, method, id, isRoot) {
 		}
 		const updated = validateConnector(merged, { explicitPassword });
 		configurations[index] = updated;
-		await STWConnectors.saveConfigurations(configurations);
+		await saveConnectorConfigurations(configurations);
 		broadcastStudioTreeChange();
 		return jsonResponse(redactConnector(updated));
 	}
@@ -2365,7 +2376,7 @@ async function connectorsRoute(request, method, id, isRoot) {
 			throw new AdminApiError(409, "Connector is used by one or more content elements");
 		}
 		configurations.splice(index, 1);
-		await STWConnectors.saveConfigurations(configurations);
+		await saveConnectorConfigurations(configurations);
 		broadcastStudioTreeChange();
 		return secureResponse(null, { status: 204 });
 	}

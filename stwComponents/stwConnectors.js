@@ -635,6 +635,20 @@ function connectorErrorMessage(error) {
 	return String(error);
 }
 
+function connectorReloadErrorMessages(error) {
+	if (error instanceof AggregateError && error.errors.length) {
+		return error.errors.flatMap(connectorReloadErrorMessages);
+	}
+	const message = connectorErrorMessage(error);
+	return message ? [message] : [];
+}
+
+function createConnectorReloadError(message, { cause, errors } = {}) {
+	const reloadError = errors ? new AggregateError(errors, message) : new Error(message, { cause });
+	reloadError.code = "STW_CONNECTOR_RELOAD_FAILED";
+	return reloadError;
+}
+
 function assertConnectorId(id) {
 	if (typeof id !== "string" || !/^[A-Za-z0-9_-]+$/.test(id) || reservedConnectorIds.has(id)) {
 		throw new TypeError("Invalid or reserved connector ID");
@@ -701,6 +715,7 @@ class STWConnectors {
 			await this.resetRuntime();
 			await this.initialize(true);
 		} catch (error) {
+			const details = connectorReloadErrorMessages(error).join("; ");
 			let resetError;
 			try {
 				await this.resetRuntime();
@@ -715,18 +730,27 @@ class STWConnectors {
 				}
 				await this.initialize();
 			} catch (restoreError) {
-				throw new AggregateError(
-					[error, ...resetError === void 0 ? [] : [resetError], restoreError],
-					"Connector reload failed and the previous configuration could not be restored"
+				throw createConnectorReloadError(
+					details
+						? `${details} (previous configuration could not be restored)`
+						: "Connector reload failed and the previous configuration could not be restored",
+					{ errors: [error, ...resetError === void 0 ? [] : [resetError], restoreError] }
 				);
 			}
 			if (resetError !== void 0) {
-				throw new AggregateError(
-					[error, resetError],
-					"Connector reload failed; the previous configuration was restored but a connection did not close cleanly"
+				throw createConnectorReloadError(
+					details
+						? `${details} (previous configuration restored, but a connection did not close cleanly)`
+						: "Connector reload failed; the previous configuration was restored but a connection did not close cleanly",
+					{ errors: [error, resetError] }
 				);
 			}
-			throw new Error("Connector reload failed; the previous configuration was restored", { cause: error });
+			throw createConnectorReloadError(
+				details
+					? `${details} (previous configuration restored)`
+					: "Connector reload failed; the previous configuration was restored",
+				{ cause: error }
+			);
 		}
 	}
 	static async resetRuntime() {

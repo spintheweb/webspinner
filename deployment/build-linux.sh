@@ -108,7 +108,7 @@ cp -r public "$PAYLOAD_DIR/"
 mkdir -p "$PAYLOAD_DIR/.data" "$PAYLOAD_DIR/.sample"
 cp .data/connectors.json .data/users.json .data/webbase.wbol "$PAYLOAD_DIR/.data/"
 cp .sample/connectors.json .sample/users.json .sample/webbase.wbol "$PAYLOAD_DIR/.sample/"
-cp deployment/AdventureWorksLT/AdventureWorksLT2025.postgresql.sql "$PAYLOAD_DIR/.sample/"
+cp deployment/AdventureWorksLT/AdventureWorksLT2025.ddl "$PAYLOAD_DIR/.sample/"
 cp package.json package-lock.json "$PAYLOAD_DIR/"
 cp LICENSE "$PAYLOAD_DIR/"
 cp README.md "$PAYLOAD_DIR/"
@@ -584,7 +584,7 @@ STW_ASSISTANT_PORT=11435
 DB_NAME="adventureworkslt"
 DB_USER="webspinner"
 DB_CONFLICT_ACTION="create"
-ADVENTUREWORKSLT_SQL="${ADVENTUREWORKSLT_SQL:-$INSTALL_DIR/.sample/AdventureWorksLT2025.postgresql.sql}"
+ADVENTUREWORKSLT_SQL="${ADVENTUREWORKSLT_SQL:-$INSTALL_DIR/.sample/AdventureWorksLT2025.ddl}"
 
 if [ "$UPGRADE_MODE" = true ]; then
   # Offer to enable optional components not yet configured on this server
@@ -816,8 +816,8 @@ for f in connectors.json users.json webbase.wbol; do
     echo "Copied missing .sample/$f from payload"
   fi
 done
-if [ ! -f "$INSTALL_DIR/.sample/AdventureWorksLT2025.postgresql.sql" ] && [ -f "$TEMP_EXTRACT/.sample/AdventureWorksLT2025.postgresql.sql" ]; then
-  cp "$TEMP_EXTRACT/.sample/AdventureWorksLT2025.postgresql.sql" "$INSTALL_DIR/.sample/"
+if [ ! -f "$INSTALL_DIR/.sample/AdventureWorksLT2025.ddl" ] && [ -f "$TEMP_EXTRACT/.sample/AdventureWorksLT2025.ddl" ]; then
+  cp "$TEMP_EXTRACT/.sample/AdventureWorksLT2025.ddl" "$INSTALL_DIR/.sample/"
 fi
 
 # Clean up temp directory

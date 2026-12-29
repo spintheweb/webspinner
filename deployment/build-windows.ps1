@@ -78,7 +78,7 @@ try {
     foreach ($seed in @("connectors.json", "users.json", "webbase.wbol")) {
         Copy-Item (Join-Path $RepoRoot ".sample\$seed") $PayloadSample
     }
-    Copy-Item (Join-Path $RepoRoot "deployment\AdventureWorksLT\AdventureWorksLT2025.postgresql.sql") $PayloadSample
+    Copy-Item (Join-Path $RepoRoot "deployment\AdventureWorksLT\AdventureWorksLT2025.ddl") $PayloadSample
     Copy-Item (Join-Path $RepoRoot "package.json") $PayloadDir
     Copy-Item (Join-Path $RepoRoot "package-lock.json") $PayloadDir
     Copy-Item (Join-Path $RepoRoot "LICENSE") $PayloadDir
@@ -695,7 +695,7 @@ function Setup-PostgresDatabase([hashtable]$PostgresInfo, [string]$NodeBin) {
     }
 
     if (-not $HasSalesLt.Trim()) {
-        $AwSql = if ($env:ADVENTUREWORKSLT_SQL) { $env:ADVENTUREWORKSLT_SQL } else { Join-Path $InstallDir ".sample\AdventureWorksLT2025.postgresql.sql" }
+        $AwSql = if ($env:ADVENTUREWORKSLT_SQL) { $env:ADVENTUREWORKSLT_SQL } else { Join-Path $InstallDir ".sample\AdventureWorksLT2025.ddl" }
         if (-not (Test-Path $AwSql)) {
             throw "AdventureWorksLT SQL script not found at $AwSql."
         }
@@ -1199,8 +1199,8 @@ try {
             Copy-Item $SampleSource $SampleTarget -Force
         }
     }
-    $AwSampleTarget = Join-Path $SampleDir "AdventureWorksLT2025.postgresql.sql"
-    $AwSampleSource = Join-Path $UnpackedDir ".sample\AdventureWorksLT2025.postgresql.sql"
+    $AwSampleTarget = Join-Path $SampleDir "AdventureWorksLT2025.ddl"
+    $AwSampleSource = Join-Path $UnpackedDir ".sample\AdventureWorksLT2025.ddl"
     if (-not (Test-Path $AwSampleTarget) -and (Test-Path $AwSampleSource)) {
         Copy-Item $AwSampleSource $AwSampleTarget -Force
     }

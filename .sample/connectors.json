@@ -1,1 +1,9 @@
-[]
+[
+  {
+    "id": "adventureworkslt",
+    "name": "AdventureWorksLT",
+    "language": "sql",
+    "connection": "postgresql://postgres@localhost:5432/adventureworkslt",
+    "passwordEnv": "POSTGRES_PASSWORD"
+  }
+]

@@ -27,7 +27,7 @@ COPY public ./public
 COPY webbaselets ./webbaselets
 COPY --from=assistant server.js assistant.js log.js package.json LICENSE README.md ./assistant/
 COPY deployment/entrypoint.sh deployment/docker.env ./deployment/
-COPY deployment/AdventureWorksLT/AdventureWorksLT2025.postgresql.sql ./deployment/AdventureWorksLT/
+COPY deployment/AdventureWorksLT/AdventureWorksLT2025.ddl ./deployment/AdventureWorksLT/
 COPY .data/connectors.json .data/users.json .data/webbase.wbol ./.seed/data/
 COPY .sample/connectors.json .sample/users.json .sample/webbase.wbol ./.seed/sample/
 COPY .data/connectors.json .data/users.json .data/webbase.wbol ./.data/
