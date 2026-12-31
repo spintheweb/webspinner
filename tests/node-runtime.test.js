@@ -25,7 +25,7 @@ import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import WebSocket from "ws";
-import { newId } from "../stwComponents/stwIds.js";
+import { isValidId, newId } from "../stwComponents/stwIds.js";
 import { getCookies, runCommand, serveFile, setCookie, toRequest } from "../stwComponents/stwNode.js";
 import { WBOL } from "../stwComponents/stwWBOL.js";
 import { STWContent } from "../stwElements/stwContent.js";
@@ -56,7 +56,7 @@ import { STWText } from "../stwContents/stwText.js";
 import { STWTree } from "../stwContents/stwTree.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { handleWbolApi, registerRestartHandler, releaseSessionBlocks } from "../stwComponents/stwWBOLApi.js";
-import { changedWebbaselets, isProtectedWebbaselet, registerWebbaselet } from "../stwComponents/stwWebbaselets.js";
+import { changedWebbaselets, isProtectedWebbaselet, registerWebbaselet, webbaseletPath } from "../stwComponents/stwWebbaselets.js";
 import { initializeWebbaseSave, initializeWebbaseletSave, saveWebbase } from "../stwComponents/stwWBOLSave.js";
 import { approveLinkedWebbaselet, linkedEntries, linkedRoot, loadLinkedWebbaselets } from "../stwComponents/stwLinkedWebbaselets.js";
 import { getWBOLExportSources, getWBOLFragmentSizes, exportWBOL, registerWBOLExportSource } from "../stwComponents/stwWBOLExport.js";
@@ -91,11 +91,32 @@ import { collectConnectorSchemas } from "../stwComponents/stwConnectorSchema.js"
 import { executeQueryBuilderCommand } from "../stwComponents/stwStudioQueryBuilder.js";
 import { validateChanges, validateMoves } from "../stwComponents/stwAssistantPersistence.js";
 
+test("webbaseletPath resolves fixed filenames from WEBBASELETS directory or URL", () => {
+	const previous = process.env.WEBBASELETS;
+	try {
+		delete process.env.WEBBASELETS;
+		assert.equal(webbaseletPath("common"), join("./webbaselets", "stwCommon.wbol"));
+		assert.equal(webbaseletPath("studio"), join("./webbaselets", "stwStudio.wbol"));
+		process.env.WEBBASELETS = "./custom-webbaselets";
+		assert.equal(webbaseletPath("common"), join("./custom-webbaselets", "stwCommon.wbol"));
+		assert.equal(webbaseletPath("studio"), join("./custom-webbaselets", "stwStudio.wbol"));
+		process.env.WEBBASELETS = "https://example.test/webbaselets";
+		assert.equal(webbaseletPath("common"), "https://example.test/webbaselets/stwCommon.wbol");
+		assert.equal(webbaseletPath("studio"), "https://example.test/webbaselets/stwStudio.wbol");
+		process.env.WEBBASELETS = "https://example.test/webbaselets/";
+		assert.equal(webbaseletPath("common"), "https://example.test/webbaselets/stwCommon.wbol");
+		assert.throws(() => webbaseletPath("unknown"), TypeError);
+	} finally {
+		if (previous === undefined) delete process.env.WEBBASELETS;
+		else process.env.WEBBASELETS = previous;
+	}
+});
+
 test("manual WBOL edits require a Webspinner restart even under the debugger", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "stw-restart-"));
 	const webbase = join(directory, "webbase.wbol");
-	const common = join(directory, "common.wbol");
-	const studio = join(directory, "studio.wbol");
+	const common = join(directory, "stwCommon.wbol");
+	const studio = join(directory, "stwStudio.wbol");
 	const definition = (tag, id, name) =>
 		`<${tag} uuid="${id}"><name><text xml:lang="en">${name}</text></name></${tag}>`;
 	await Promise.all([
@@ -106,6 +127,7 @@ test("manual WBOL edits require a Webspinner restart even under the debugger", a
 	const script = `
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { STWPortal } from "./stwElements/stwPortal.js";
 import { STWIndex } from "./stwElements/stwIndex.js";
 import { isDebugging } from "./stwComponents/stwConfig.js";
@@ -120,8 +142,8 @@ if (process.env.RESTART_PHASE === "before") {
 	const definition = (tag, id) => '<' + tag + ' uuid="' + id + '"><name><text xml:lang="en">After</text></name></' + tag + '>';
 	await Promise.all([
 		writeFile(process.env.WEBBASE, definition("webbase", ids[0])),
-		writeFile(process.env.COMMON_WEBBASELET, definition("webbaselet", ids[1])),
-		writeFile(process.env.STUDIO_WEBBASELET, definition("webbaselet", ids[2]))
+		writeFile(join(process.env.WEBBASELETS, "stwCommon.wbol"), definition("webbaselet", ids[1])),
+		writeFile(join(process.env.WEBBASELETS, "stwStudio.wbol"), definition("webbaselet", ids[2]))
 	]);
 	await new Promise(resolve => setTimeout(resolve, 750));
 	assert.equal(STWPortal.instance, portal);
@@ -138,8 +160,7 @@ if (process.env.RESTART_PHASE === "before") {
 					ALLOW_DEV: "true",
 					PORTAL_URL: "",
 					WEBBASE: webbase,
-					COMMON_WEBBASELET: common,
-					STUDIO_WEBBASELET: studio,
+					WEBBASELETS: directory,
 					RESTART_PHASE: phase
 				},
 				encoding: "utf8",
@@ -1098,9 +1119,10 @@ test("WBLL bare labels show the active field name without advancing the field cu
 	assert.match(HTML, /<label[^>]*>phone/);
 	assert.match(HTML, /555-1234/);
 	assert.doesNotMatch(HTML, /<label[^>]*>555-1234/);
-	const wrapped = (await new STWLayout("L f").render(["phone"], placeholders)).HTML;
+	const wrapped = (await new STWLayout("l f").render(["phone"], placeholders)).HTML;
 	assert.match(wrapped, /<label[^>]*>phone/);
 	assert.match(wrapped, /555-1234/);
+	assert.throws(() => new STWLayout("L f"), SyntaxError);
 });
 
 test("keypad renders mode rows, special keys and escaped characters", async () => {
@@ -8620,7 +8642,7 @@ test("tab instances route selections independently, remember them and preserve p
 		document: { createElement: () => ({}) },
 		crypto: { randomUUID: () => String(++counter) },
 		_newId: (id, prefix) => prefix + id,
-		stwWS: { send: message => sent.push(JSON.parse(message)) }
+		stwWS: { readyState: 1, send: message => sent.push(JSON.parse(message)) }
 	};
 	runInNewContext(script, context);
 	function makeInstance(id) {
@@ -9251,25 +9273,25 @@ test("stwMessage uses stwCommon Message modal over WebSocket and falls back to a
 	assert.equal(context.stwMessage("Webbase saved.", "success"), true);
 	assert.deepEqual(sent[0], {
 		method: "PATCH",
-		resource: "c8HsLk3VqP0aWm2NyR6DfZ",
+		resource: "c8HsLk3VqP0aWm2NyR6DfZ0",
 		options: { placeholder: "" },
 		search: "?severity=success&message=Webbase+saved."
 	});
 	assert.equal(alerts.length, 1);
 
 	// Successful PUT clears pending fallback
-	await socket.onmessage({ data: JSON.stringify({ method: "PUT", id: "c8HsLk3VqP0aWm2NyR6DfZ", section: "message", body: "<article></article>" }) });
+	await socket.onmessage({ data: JSON.stringify({ method: "PUT", id: "c8HsLk3VqP0aWm2NyR6DfZ0", section: "message", body: "<article></article>" }) });
 	assert.equal(alerts.length, 1);
 
 	// DELETE response for Message widget falls back to window.alert
 	assert.equal(context.stwMessage("Missing widget notice", "warning"), true);
-	await socket.onmessage({ data: JSON.stringify({ method: "DELETE", id: "c8HsLk3VqP0aWm2NyR6DfZ" }) });
+	await socket.onmessage({ data: JSON.stringify({ method: "DELETE", id: "c8HsLk3VqP0aWm2NyR6DfZ0" }) });
 	assert.deepEqual(alerts, ["Offline error", "Missing widget notice"]);
 
 	// Server-side stwCommon Message widget renders for all standard roles and escapes quotes/HTML/newlines
 	const portal = STWPortal.instance;
 	await portal.readyWebbaselets();
-	const widget = portal.find(new STWSession("msg-lookup", {}, portal), "c8HsLk3VqP0aWm2NyR6DfZ");
+	const widget = portal.find(new STWSession("msg-lookup", {}, portal), "c8HsLk3VqP0aWm2NyR6DfZ0");
 	assert.ok(widget);
 	for (const role of ["guest", "user", "administrator", "developer", "leaddeveloper", "seo", "root"]) {
 		const session = new STWSession(`msg-${role}`, {}, portal);
@@ -10080,14 +10102,13 @@ test("WBOL save authorizes, rebases, and refuses conflicting or unsafe saves", a
 	const source = `<?xml version="1.0"?>\n<!-- keep this comment -->\n<webbase uuid="w-save-fixture" langs="en"><name><text xml:lang="en">Portal</text></name><children><area uuid="a-save-fixture"><name><text xml:lang="en" slug="area">Area</text></name><visibility><role id="developer" visibility="true"/></visibility></area></children></webbase>`;
 	const previousWebbase = process.env.WEBBASE;
 	const previousUrl = process.env.PORTAL_URL;
-	const previousCommon = process.env.COMMON_WEBBASELET;
-	const previousStudio = process.env.STUDIO_WEBBASELET;
+	const previousWebbaselets = process.env.WEBBASELETS;
 	const previousDeployed = process.env.DEPLOYED;
+	const commonPath = join(directory, "stwCommon.wbol");
 	await writeFile(path, source);
 	process.env.WEBBASE = path;
 	delete process.env.PORTAL_URL;
-	process.env.COMMON_WEBBASELET = join(directory, "common.wbol");
-	process.env.STUDIO_WEBBASELET = join(directory, "missing.wbol");
+	process.env.WEBBASELETS = directory;
 	process.env.DEPLOYED = "false";
 	const portal = new STWPortal(WBOL(source));
 	initializeWebbaseSave(portal, path, source);
@@ -10127,8 +10148,8 @@ test("WBOL save authorizes, rebases, and refuses conflicting or unsafe saves", a
 		assert.equal((await treeElement(area.uuid)).unsaved, false);
 		assert.equal(WBOL(await readFile(path, "utf8")).children[0].name.en, "Second");
 
-		await writeFile(process.env.COMMON_WEBBASELET, `<webbaselet uuid="a-save-external"><name><text xml:lang="en" slug="external">External</text></name></webbaselet>`);
-		const external = new STWArea(WBOL(await readFile(process.env.COMMON_WEBBASELET, "utf8")));
+		await writeFile(commonPath, `<webbaselet uuid="a-save-external"><name><text xml:lang="en" slug="external">External</text></name></webbaselet>`);
+		const external = new STWArea(WBOL(await readFile(commonPath, "utf8")));
 		external.parent = portal;
 		registerWebbaselet(external, "common");
 		portal.children.unshift(external);
@@ -10174,10 +10195,8 @@ test("WBOL save authorizes, rebases, and refuses conflicting or unsafe saves", a
 		else process.env.WEBBASE = previousWebbase;
 		if (previousUrl === undefined) delete process.env.PORTAL_URL;
 		else process.env.PORTAL_URL = previousUrl;
-		if (previousCommon === undefined) delete process.env.COMMON_WEBBASELET;
-		else process.env.COMMON_WEBBASELET = previousCommon;
-		if (previousStudio === undefined) delete process.env.STUDIO_WEBBASELET;
-		else process.env.STUDIO_WEBBASELET = previousStudio;
+		if (previousWebbaselets === undefined) delete process.env.WEBBASELETS;
+		else process.env.WEBBASELETS = previousWebbaselets;
 		if (previousDeployed === undefined) delete process.env.DEPLOYED;
 		else process.env.DEPLOYED = previousDeployed;
 		for (const id of ["w-save-fixture", "a-save-fixture", "a-save-external", "p-save-external"]) STWIndex.delete(id);
@@ -11549,6 +11568,51 @@ test("connector creation returns the underlying initialization error and restore
 	}
 });
 
+test("database connector initialization reports a clear error when passwordEnv is unset", async () => {
+	const previousConnectorsPath = process.env.CONNECTORS;
+	const envVar = "WEBSPINNER_TEST_UNSET_DB_PASSWORD";
+	const previousEnvVar = process.env[envVar];
+	delete process.env[envVar];
+	const directory = await mkdtemp(join(tmpdir(), "webspinner-connector-missing-env-"));
+	const connectorsPath = join(directory, "connectors.json");
+	await writeFile(connectorsPath, "[]");
+	process.env.CONNECTORS = connectorsPath;
+	try {
+		const resolved = resolveConnectorConfiguration({
+			id: "adventureworkslt",
+			connection: "postgres://localhost/adventureworkslt;user=webspinner",
+			password: "stale-password",
+			passwordEnv: envVar
+		});
+		assert.equal("password" in resolved, false);
+		await STWConnectors.resetRuntime();
+		await STWConnectors.initialize();
+		const response = await handleWbolApi(new Request("http://localhost/wbol/connectors", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				id: "adventureworkslt",
+				name: "AdventureWorksLT",
+				language: "sql",
+				connection: "postgres://localhost/adventureworkslt;user=webspinner",
+				passwordEnv: envVar
+			})
+		}), { roles: ["root"] });
+		assert.equal(response.status, 503);
+		assert.deepEqual(await response.json(), {
+			error: `Connector "adventureworkslt" failed to initialize: Environment variable ${envVar} is not set (previous configuration restored)`
+		});
+		assert.deepEqual(JSON.parse(await readFile(connectorsPath, "utf8")), []);
+	} finally {
+		await STWConnectors.resetRuntime();
+		if (previousConnectorsPath === undefined) delete process.env.CONNECTORS;
+		else process.env.CONNECTORS = previousConnectorsPath;
+		if (previousEnvVar === undefined) delete process.env[envVar];
+		else process.env[envVar] = previousEnvVar;
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
 test("IMAP connector limits reads, parses messages safely, and closes each connection", async () => {
 	const queries = [];
 	let released = 0;
@@ -12018,12 +12082,10 @@ test("WBLL block comments, table footers, wrapping L, and bare hidden inputs wor
 	const noFooter = new STWLayout("l('Item')f l('Price')f");
 	assert.equal((await noFooter.render(["item", "price"], placeholders, session, "tfoot", "tbl-nf")).HTML, "");
 
-	// L wraps without a `for` attribute, whereas l includes `for`.
+	// l() wraps with `for`, and removed uppercase L() throws a syntax error.
 	const lowerLabel = (await new STWLayout("l('Item')e").render(["item"], placeholders, session)).HTML;
-	const upperLabel = (await new STWLayout("L('Item')e").render(["item"], placeholders, session)).HTML;
 	assert.match(lowerLabel, /^<label for="stwE0">Item<input id="stwE0"/);
-	assert.match(upperLabel, /^<label>Item<input id="stwE0"/);
-	assert.doesNotMatch(upperLabel, /<label[^>]*\bfor=/);
+	assert.throws(() => new STWLayout("L('Item')e"), SyntaxError);
 
 	// Bare h consumes the active field name and value instead of name="null".
 	const bareHidden = (await new STWLayout("h").render(["item"], placeholders, session)).HTML;
@@ -14187,7 +14249,7 @@ test("server expires HTTP sessions and reconnects WebSockets with the replacemen
 			PORT: String(port),
 			SESSION_TIMEOUT: "0.0002777778",
 			WEBBASE: join(".data", "webbase.wbol"),
-			COMMON_WEBBASELET: join("webbaselets", "stwCommon.wbol"),
+			WEBBASELETS: "./webbaselets",
 			PORTAL_URL: "",
 			CERTFILE: "",
 			KEYFILE: "",
@@ -15295,7 +15357,7 @@ test("Edit connector modal uses General and OAuth tabs and preserves fields acro
 	assert.match(generalBlock, /;id;@@id/);
 	assert.match(generalBlock, /stwinsert;wbol;\/connectors/);
 	assert.match(generalBlock, /stwupdate;wbol;\/connectors\/@@id/);
-	assert.match(generalBlock, /stwdelete;wbol;\/connectors\/@@id/);
+	assert.doesNotMatch(generalBlock, /stwdelete;wbol;\/connectors\/@@id/);
 	assert.match(generalBlock, /;name;@@name/);
 	assert.match(generalBlock, /;description;@@description/);
 	assert.match(generalBlock, /;connection;@@conn/);
@@ -17180,7 +17242,7 @@ test("stwCommon queries are data-only and layouts handle localization and markup
 		["warning", "fa-triangle-exclamation"],
 		["error", "fa-circle-xmark"]
 	]) {
-		const msg = await serveWith("c8HsLk3VqP0aWm2NyR6DfZ", "en", ["guest"], { "@severity": sev, "@message": 'A & <b>; "ok"' });
+		const msg = await serveWith("c8HsLk3VqP0aWm2NyR6DfZ0", "en", ["guest"], { "@severity": sev, "@message": 'A & <b>; "ok"' });
 		assert.match(msg.body, new RegExp(`<i class='fa-light fa-2x ${icon}' aria-hidden='true'><\\/i>`));
 		assert.match(msg.body, /A &amp; &lt;b&gt;; "ok"/);
 	}
@@ -17489,7 +17551,7 @@ test("stwStudio queries are data-only and layouts handle localization and markup
 	}
 	assert.match(connGenWithPwd.body, /placeholder="Leave blank to keep current\s*"/);
 	assert.match(connGenWithPwd.body, /value="stwupdate"[^>]*>Save<\/button>/);
-	assert.match(connGenWithPwd.body, /value="stwdelete"[^>]*>Delete<\/button>/);
+	assert.doesNotMatch(connGenWithPwd.body, /value="stwdelete"/);
 	assert.doesNotMatch(connGenWithPwd.body, /value="stwinsert"/);
 	assert.doesNotMatch(connGenWithPwd.body, /<h1/);
 	assert.doesNotMatch(connGenWithPwd.body, /<footer>/);
@@ -17809,8 +17871,8 @@ test("Studio script has zero imperative DOM/HTML injection and English-only temp
 	assert.match(tplIt, /\+ Add policy/);
 	assert.match(tplIt, /Show or hide AI Assistant/);
 
-	// 4. Render AI Assistant (c2qbIP9n0eN3sladhfm26yB) in en and it via STWForm.serve().
-	const aiDef = findNode(studioDef, "c2qbIP9n0eN3sladhfm26yB");
+	// 4. Render AI Assistant (c75TeuM2mX8shrmHxLIQpXW) in en and it via STWForm.serve().
+	const aiDef = findNode(studioDef, "c75TeuM2mX8shrmHxLIQpXW");
 	assert.ok(aiDef, "AI Assistant content must exist");
 	const aiForm = new STWForm(aiDef);
 	aiForm.visibility.set("developer", true);
@@ -18432,4 +18494,401 @@ test("Studio Settings refresh does not loop when tree is unmounted and nav handl
 	});
 	assert.equal(prevented, true);
 	assert.equal(currentHref, "/home");
+});
+test("stwContents fixes preserve timezone alignment, boolean settings, shortcut sequence, and error routing", async () => {
+	const baseSession = { placeholders: new Map([["@@stwlanguage", "en"]]), langs: ["en"], tz: "UTC" };
+
+	// 1. STWCalendar buckets events in session.tz and coerces null placeholders to empty string.
+	const cal = new STWCalendar({
+		uuid: "cCalTz00000000000000001",
+		subtype: "Calendar",
+		layout: { en: `\\s('mode="month" field="when" date="2026-11-15T12:00:00Z"')f` }
+	});
+	const calSession = { placeholders: new Map([["@@stwlanguage", "en-US"]]), langs: ["en-US"], tz: "Europe/Rome" };
+	// 2026-11-14T23:30:00Z is 2026-11-15 00:30 CET in Europe/Rome.
+	const calHtml = await cal.render(null, calSession, {
+		fields: ["when", "note"],
+		rows: [{ when: "2026-11-14T23:30:00Z", note: null }]
+	});
+	assert.match(calHtml, /<div class="stwCalendarDayNum">15<\/div><div>2026-11-14T23:30:00Z<\/div>/);
+	assert.doesNotMatch(calHtml, /\bnull\b/);
+
+	// 2. STWList parses rownumber as boolean.
+	const list = new STWList({
+		uuid: "cListBool00000000000001",
+		subtype: "List",
+		layout: { en: `\\s('rownumber="false"')f` }
+	});
+	const listHtml = await list.render(null, baseSession, { fields: ["name"], rows: [{ name: "One" }] });
+	assert.match(listHtml, /^<ul>/);
+
+	// 3. STWTree.buildTreeFromPaths does not mutate input array and uses plain dash in Error.
+	const tree = new STWTree({ uuid: "cTreeNoMut0000000000001", subtype: "Tree" });
+	const inputRows = [{ path: "b/item" }, { path: "a/item" }];
+	tree.buildTreeFromPaths(inputRows, "path");
+	assert.deepEqual(inputRows.map((r) => r.path), ["b/item", "a/item"]);
+	await assert.rejects(
+		() => tree.render(null, baseSession, { fields: ["title"], rows: [{ title: "flat" }] }),
+		/information — the path separator/
+	);
+
+	// 4. STWResource uses shortcut sequence on <article> and envelope.
+	const resource = new STWResource({
+		uuid: "cResSeq0000000000000001",
+		subtype: "Resource",
+		sequence: 1,
+		slug: { en: "note.txt" },
+		layout: { en: "hello" },
+		visibility: { user: true }
+	});
+	resource.isVisible = () => 1;
+	resource.pathname = () => "/note.txt";
+	const resSession = { roles: ["user"], placeholders: new Map([["@@stwlanguage", "en"]]) };
+	const resRef = { section: "aside", sequence: 7, cssClass: "customRes", isVisible: () => 1 };
+	const resPayload = await (await resource.serve(null, resSession, resRef)).json();
+	assert.equal(resPayload.sequence, 7);
+	assert.match(resPayload.body, /data-sequence="7"/);
+	assert.match(resPayload.body, /class="customRes"/);
+
+	// 5. STWText sanitizes Content-Disposition parameters, coerces null to "", and routes serve errors via errorResponse.
+	const text = new STWText({
+		uuid: "cTextFix000000000000001",
+		subtype: "Text",
+		sequence: 2,
+		slug: { en: "report" },
+		layout: { en: `\\s('disposition="attachment; filename=../evil.txt; x=injected"')@@label` },
+		visibility: { user: true }
+	});
+	text.pathname = () => "/report";
+	const meta = text.resolveTextMeta(resSession);
+	assert.equal(meta.contentDisposition, 'attachment; filename="evil.txt"');
+
+	const htmlText = new STWText({
+		uuid: "cTextNull00000000000001",
+		subtype: "Text",
+		sequence: 3,
+		layout: { en: `<p>@@val</p>` },
+		visibility: { user: true }
+	});
+	htmlText.pathname = () => "/null-check";
+	const renderedNull = await htmlText.render(null, resSession, { fields: ["val"], rows: [{ val: null }] }, resRef);
+	assert.match(renderedNull, /data-sequence="7"/);
+	assert.match(renderedNull, /data-stw-pathname="\/null-check"/);
+	assert.match(renderedNull, /<p><\/p>/);
+
+	const failingText = new STWText({
+		uuid: "cTextErr000000000000001",
+		subtype: "Text",
+		connector: "missing-connector",
+		layout: { en: `<p>hi</p>` },
+		visibility: { user: true }
+	});
+	failingText.isVisible = () => 1;
+	failingText.pathname = () => "/fail-text";
+	const errResp = await failingText.serve(null, { ...resSession, dev: true });
+	const errJson = await errResp.json();
+	assert.equal(errJson.error, true);
+	assert.equal(errJson.id, failingText.uuid);
+});
+
+test("Studio splitters refresh localized aria-label after messages load and layer above panels", async () => {
+	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+	assert.match(studioXml, /function _stwStudioUpdateSplitterLabels\(\) \{[\s\S]*?_stwStudioMsg\("splitter\.leftWidth"\)[\s\S]*?_stwStudioMsg\("splitter\.rightWidth"\)/);
+	assert.match(studioXml, /stwStudioMessages = Object\.assign\(Object\.create\(null\), data\);\s*_stwStudioUpdateSplitterLabels\(\);/);
+	assert.match(studioXml, /\.stwStudioSplitter \{[\s\S]*?z-index:\s*10;[\s\S]*?grid-row:\s*1;[\s\S]*?align-self:\s*stretch;[\s\S]*?justify-self:\s*stretch;/);
+	assert.match(studioXml, /\.stwStudioSplitter\[hidden\] \{\s*display:\s*none;\s*\}/);
+	assert.match(studioXml, /aria-valuemax", String\(Math\.round\(Math\.max\(minimum, Math\.min\(maximum, available - other\)\)\)\)/);
+});
+
+
+test("updating or deleting a connector via /wbol/connectors only reloads the affected connector", async () => {
+	const previousConnectorsPath = process.env.CONNECTORS;
+	const originalConnectDatabase = STWConnectors.connectDatabase;
+	const directory = await mkdtemp(join(tmpdir(), "webspinner-single-connector-reload-"));
+	const connectorsPath = join(directory, "connectors.json");
+	const initial = [
+		{
+			id: "adventureworks2025",
+			name: "AdventureWorks2025",
+			language: "sql",
+			connection: "mssql://localhost/AdventureWorks2025;windowsAuth=true;odbcDriver=ODBC Driver 18 for SQL Server"
+		},
+		{
+			id: "other_mssql",
+			name: "Other MSSQL",
+			language: "sql",
+			connection: "mssql://localhost/OtherDB;windowsAuth=true;odbcDriver=ODBC Driver 18 for SQL Server"
+		},
+		{
+			id: "adventureworkslt",
+			name: "Adventure Works LT 2025",
+			language: "sql",
+			connection: "postgres://localhost/postgres;user=postgres"
+		}
+	];
+	await writeFile(connectorsPath, JSON.stringify(initial, null, 2));
+	process.env.CONNECTORS = connectorsPath;
+	const closedPools = [];
+	const connectCalls = [];
+	STWConnectors.connectDatabase = async (settings) => {
+		connectCalls.push({ id: settings.id, type: settings.type, database: settings.database });
+		if (settings.type === "mssql") {
+			throw new Error(`SQL Server unavailable for ${settings.id}`);
+		}
+		if (settings.database === "broken_pg") {
+			throw new Error('database "broken_pg" does not exist');
+		}
+		const pool = {
+			database: settings.database,
+			async end() {
+				closedPools.push(settings.database);
+			}
+		};
+		return { type: settings.type, client: pool };
+	};
+	try {
+		await STWConnectors.resetRuntime();
+		const session = { roles: ["root"] };
+
+		// 1. Cold-start update of adventureworkslt succeeds despite unreachable MSSQL connectors.
+		const coldUpdate = await handleWbolApi(
+			new Request("http://localhost/wbol/connectors/adventureworkslt", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ connection: "postgres://localhost/adventureworkslt;user=postgres" })
+			}),
+			session
+		);
+		assert.equal(coldUpdate.status, 200);
+		assert.equal(STWConnectors.connectors.get("adventureworkslt")?.client?.database, "adventureworkslt");
+
+		// 2. Warm update of adventureworkslt only connects adventureworkslt and closes its previous pool.
+		connectCalls.length = 0;
+		const warmUpdate = await handleWbolApi(
+			new Request("http://localhost/wbol/connectors/adventureworkslt", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ connection: "postgres://localhost/adventureworkslt_v2;user=postgres" })
+			}),
+			session
+		);
+		assert.equal(warmUpdate.status, 200);
+		assert.deepEqual(connectCalls, [{ id: "adventureworkslt", type: "postgres", database: "adventureworkslt_v2" }]);
+		assert.deepEqual(closedPools, ["adventureworkslt"]);
+		assert.equal(STWConnectors.connectors.get("adventureworkslt")?.client?.database, "adventureworkslt_v2");
+
+		// 3. Failing update to adventureworkslt rolls back connectors.json and keeps previous live pool.
+		connectCalls.length = 0;
+		const failedUpdate = await handleWbolApi(
+			new Request("http://localhost/wbol/connectors/adventureworkslt", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ connection: "postgres://localhost/broken_pg;user=postgres" })
+			}),
+			session
+		);
+		assert.equal(failedUpdate.status, 503);
+		const failedBody = await failedUpdate.json();
+		assert.match(failedBody.error, /Connector "adventureworkslt" failed to initialize: database "broken_pg" does not exist/);
+		assert.doesNotMatch(failedBody.error, /SQL Server/);
+		assert.equal(STWConnectors.connectors.get("adventureworkslt")?.client?.database, "adventureworkslt_v2");
+		const savedAfterFail = JSON.parse(await readFile(connectorsPath, "utf8"));
+		assert.equal(
+			savedAfterFail.find((item) => item.id === "adventureworkslt")?.connection,
+			"postgres://localhost/adventureworkslt_v2;user=postgres"
+		);
+
+		// 4. Deleting one unreachable MSSQL connector succeeds even while another MSSQL connector remains unreachable.
+		connectCalls.length = 0;
+		const delResponse = await handleWbolApi(
+			new Request("http://localhost/wbol/connectors/adventureworks2025", { method: "DELETE" }),
+			session
+		);
+		assert.equal(delResponse.status, 204);
+		assert.deepEqual(connectCalls, []);
+		const savedAfterDelete = JSON.parse(await readFile(connectorsPath, "utf8"));
+		assert.equal(savedAfterDelete.some((item) => item.id === "adventureworks2025"), false);
+	} finally {
+		STWConnectors.connectDatabase = originalConnectDatabase;
+		await STWConnectors.resetRuntime();
+		if (previousConnectorsPath === undefined) delete process.env.CONNECTORS;
+		else process.env.CONNECTORS = previousConnectorsPath;
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+
+test("UUID validation enforces 23-char canonical IDs, warns on load, falls back to STWIndex, and all built-in WBOL UUIDs are canonical", async () => {
+	assert.equal(isValidId(newId("c"), "c"), true);
+	assert.equal(isValidId(newId("p")), true);
+	assert.equal(isValidId("c" + "0".repeat(21), "c"), false);
+	assert.equal(isValidId("c" + "0".repeat(23), "c"), false);
+	assert.equal(isValidId("p" + "0".repeat(22), "c"), false);
+
+	const xsd = await readFile("./public/schemas/wbol.xsd", "utf8");
+	for (const prefix of ["w", "a", "p", "c"]) {
+		assert.match(xsd, new RegExp(`<xs:pattern value="${prefix}\\[0-9A-Za-z\\]\\{22\\}"\\s*/>`));
+	}
+
+	const tagPrefix = { webbase: "w", webbaselet: "a", area: "a", page: "p", content: "c" };
+	for (const file of ["./webbaselets/stwCommon.wbol", "./webbaselets/stwStudio.wbol", "./.sample/webbase.wbol"]) {
+		const xml = await readFile(file, "utf8");
+		const doc = new DOMParser().parseFromString(xml, "application/xml");
+		const walk = (node) => {
+			if (node.nodeType === 1) {
+				const prefix = tagPrefix[node.localName];
+				if (prefix && node.hasAttribute("uuid")) {
+					const uuid = node.getAttribute("uuid");
+					assert.equal(
+						isValidId(uuid, prefix),
+						true,
+						`${file}: <${node.localName} uuid="${uuid}"> must be canonical 23-char "${prefix}" + 22 base62 chars`
+					);
+				}
+			}
+			for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
+		};
+		walk(doc.documentElement);
+	}
+
+	const warnings = [];
+	const originalWarn = console.warn;
+	console.warn = (...args) => warnings.push(args.join(" "));
+	const badUuid = "cNonCanonicalLengthUuid24";
+	let created;
+	try {
+		created = new STWText({ uuid: badUuid, subtype: "Text", layout: { en: "ok" } });
+		STWIndex.set(badUuid, created);
+		const portal = new STWPortal({
+			uuid: newId("w"),
+			mainpage: newId("p"),
+			langs: ["en"],
+			children: []
+		});
+		const session = new STWSession({ portal, roles: ["root"] });
+		assert.equal(portal.find(session, badUuid), created);
+		assert.equal(portal.resolve(session, badUuid)?.element, created);
+		assert.ok(warnings.some((line) => line.includes(badUuid) && line.includes("22 base62 chars")));
+	} finally {
+		console.warn = originalWarn;
+		STWIndex.delete(badUuid);
+	}
+});
+
+
+test("stwConfirm opens stwCommon Confirm dialog, resolves OK/Cancel via returnValue, and falls back to window.confirm", async () => {
+	const script = await readFile("./stwScripts/stwClient.js", "utf8");
+	const sent = [];
+	const confirms = [];
+	let confirmAnswer = true;
+	let socket;
+	let lastDialog = null;
+	class FakeWebSocket {
+		static OPEN = 1;
+		readyState = 1;
+		constructor() { socket = this; }
+		send(payload) { sent.push(JSON.parse(payload)); }
+	}
+	const makeFakeDialog = () => {
+		const listeners = new Map();
+		return {
+			dataset: {},
+			returnValue: "",
+			addEventListener(type, fn) { listeners.set(type, fn); },
+			showModal() {},
+			querySelector() { return null; },
+			close(val = "") {
+				this.returnValue = val;
+				listeners.get("close")?.();
+			}
+		};
+	};
+	const context = {
+		console,
+		URL,
+		URLSearchParams,
+		WebSocket: FakeWebSocket,
+		setTimeout,
+		clearTimeout,
+		Promise,
+		window: {
+			location: { protocol: "https:", host: "example.test", pathname: "/home", search: "", hash: "" },
+			alert() {},
+			confirm(msg) { confirms.push(msg); return confirmAnswer; },
+			addEventListener() {},
+			self: null,
+			top: null
+		},
+		document: {
+			getElementById() { return null; },
+			querySelector(sel) { return sel === "dialog" ? lastDialog : null; },
+			querySelectorAll() { return []; },
+			addEventListener() {},
+			body: {
+				querySelectorAll() { return []; },
+				insertAdjacentHTML() { lastDialog = makeFakeDialog(); }
+			}
+		},
+		sessionStorage: { getItem: () => "xCfm1", setItem() {}, removeItem() {} },
+		MutationObserver: class { observe() {} }
+	};
+	context.window.self = context.window;
+	context.window.top = context.window;
+	runInNewContext(script, context);
+
+	// Offline: falls back to window.confirm
+	confirmAnswer = true;
+	assert.equal(await context.stwConfirm("Offline confirm?", "warning"), true);
+	assert.deepEqual(confirms, ["Offline confirm?"]);
+	assert.equal(sent.length, 0);
+
+	// Connected socket: dispatches PATCH to stwCommon Confirm widget and resolves true on close("ok")
+	context.stwStartWebsocket();
+	const okPromise = context.stwConfirm("Delete item?", "warning");
+	assert.deepEqual(sent[0], {
+		method: "PATCH",
+		resource: "c4CfRm9Kp2Tx7Wn3Qv8BjY1",
+		options: { placeholder: "" },
+		search: "?severity=warning&message=Delete+item%3F"
+	});
+	await socket.onmessage({ data: JSON.stringify({ method: "PUT", id: "c4CfRm9Kp2Tx7Wn3Qv8BjY1", section: "message", body: "<article></article>" }) });
+	assert.ok(lastDialog);
+	lastDialog.close("ok");
+	assert.equal(await okPromise, true);
+
+	// Cancel / Escape resolves false
+	const cancelPromise = context.stwConfirm("Discard changes?");
+	await socket.onmessage({ data: JSON.stringify({ method: "PUT", id: "c4CfRm9Kp2Tx7Wn3Qv8BjY1", section: "message", body: "<article></article>" }) });
+	lastDialog.close("");
+	assert.equal(await cancelPromise, false);
+
+	// DELETE response falls back to window.confirm
+	confirmAnswer = false;
+	const fallbackPromise = context.stwConfirm("Missing confirm widget");
+	await socket.onmessage({ data: JSON.stringify({ method: "DELETE", id: "c4CfRm9Kp2Tx7Wn3Qv8BjY1" }) });
+	assert.equal(await fallbackPromise, false);
+	assert.deepEqual(confirms, ["Offline confirm?", "Missing confirm widget"]);
+
+	// Server-side stwCommon Confirm widget renders for all standard roles, escapes HTML, and provides Cancel/OK buttons
+	const portal = STWPortal.instance;
+	await portal.readyWebbaselets();
+	const widget = portal.find(new STWSession("cfm-lookup", {}, portal), "c4CfRm9Kp2Tx7Wn3Qv8BjY1");
+	assert.ok(widget);
+	for (const role of ["guest", "user", "administrator", "developer", "leaddeveloper", "seo", "root"]) {
+		const session = new STWSession(`cfm-${role}`, {}, portal);
+		session.roles = [role];
+		assert.ok(widget.isVisible(session) & 1, `Confirm widget should be visible to ${role}`);
+	}
+	const renderSession = new STWSession("cfm-render", {}, portal);
+	renderSession.roles = ["leaddeveloper"];
+	const unsafe = 'Delete "DB" & <script>alert(1)</script>?';
+	const req = new Request(`http://localhost/stwc/widgets/confirm?severity=warning&message=${encodeURIComponent(unsafe)}`);
+	renderSession.setPlaceholders(req);
+	const res = await widget.serve(req, renderSession);
+	assert.equal(res.status, 200);
+	const { body: html } = await res.json();
+	assert.match(html, /fa-triangle-exclamation/);
+	assert.match(html, /Delete "DB" &amp; &lt;script&gt;alert\(1\)&lt;\/script&gt;\?/);
+	assert.match(html, /onclick="this\.closest\(`dialog`\)\.close\(\)"[^>]*>Cancel<\/button>/);
+	assert.match(html, /onclick="this\.closest\(`dialog`\)\.close\(`ok`\)"[^>]*>OK<\/button>/);
 });

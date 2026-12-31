@@ -92,20 +92,21 @@ class STWTabs extends STWContent {
 		}
 	}
 	const initial = panel.querySelector("article");
-	if (selected && initial)
+	if (selected && initial && typeof stwWS !== "undefined" && stwWS && stwWS.readyState === 1)
 		stwWS.send(JSON.stringify({ method: "PATCH", resource: selected.getAttribute("data-href"), options: { placeholder: initial.id }, search: location.search }));
 	if (state?.collapsed) setCollapsed(true);
 	list.addEventListener("click", event => {
-    event.stopImmediatePropagation();
-    handleClick(event);
-    saveState();
+    if (handleClick(event)) {
+		event.stopImmediatePropagation();
+		saveState();
+    }
 	});
 	function handleClick(event) {
     if (event.target.tagName === "I" && event.target.classList.contains("fa-xmark")) {
 		const closing = event.target.closest("dt");
 		if (!closing.classList.contains("stwSelected")) {
 			closing.remove();
-			return;
+			return true;
 		}
 		let next = closing.previousElementSibling;
 		while (next && !next.hasAttribute("data-ref")) next = next.previousElementSibling;
@@ -119,7 +120,7 @@ class STWTabs extends STWContent {
 			setCollapsed(false);
 			panel.replaceChildren();
 		}
-		return;
+		return true;
     }
 
     const target = event.target.closest("dt");
@@ -135,9 +136,12 @@ class STWTabs extends STWContent {
        panel.replaceChildren(placeholder);
        event.currentTarget.querySelector("dt.stwSelected")?.classList.remove("stwSelected");
        target.classList.add("stwSelected");
-       stwWS.send(JSON.stringify({ method: "PATCH", resource: target.getAttribute("data-href"), options: { placeholder: placeholder.id } }));
+       if (typeof stwWS !== "undefined" && stwWS && stwWS.readyState === 1)
+          stwWS.send(JSON.stringify({ method: "PATCH", resource: target.getAttribute("data-href"), options: { placeholder: placeholder.id }, search: location.search }));
 		}
+		return true;
     }
+    return false;
 	}
  }
 <\/script>${scripts || ""}`;

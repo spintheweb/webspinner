@@ -57,7 +57,7 @@ test("unknown child element types are skipped with a warning", () => {
 	} finally {
 		console.warn = original;
 	}
-	assert.match(warnings[0], /unknown element type 'Nope'/i);
+	assert.ok(warnings.some((message) => /unknown element type 'Nope'/i.test(message)));
 });
 
 test("area and portal mainpage updates are validated, and areas can clear theirs", () => {

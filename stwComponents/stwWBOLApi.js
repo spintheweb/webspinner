@@ -88,7 +88,7 @@ import { canonicalLocale, localizedValue as resolveLocalizedValue } from "./stwL
 import { saveWebbase, WebbaseSaveConflict } from "./stwWBOLSave.js";
 import { isWBOLModified, exportWBOL, getWBOLFragmentSizes, registerWBOLExportSource, getWBOLOrigin } from "./stwWBOLExport.js";
 import { WBOL, WBOL_SOURCE } from "./stwWBOL.js";
-import { newId } from "./stwIds.js";
+import { isValidId, newId } from "./stwIds.js";
 import { handleStudioFileTree } from "./stwStudioFiles.js";
 import { handleAuthenticationAdminApi } from "./stwOidc.js";
 import { handleAssistantApi } from "./stwAssistant.js";
@@ -880,7 +880,7 @@ async function importWebbaselet(session, parent, xml, mode = "import") {
 	checkIds();
 	const validate = async node => {
 		const prefix = node.type === "Area" ? "a" : node.type === "Page" ? "p" : node.type === "Content" ? "c" : "";
-		if (!prefix || typeof node.uuid !== "string" || !new RegExp(`^${prefix}[0-9A-Za-z]{21,22}$`).test(node.uuid))
+		if (!prefix || !isValidId(node.uuid, prefix))
 			throw new TypeError(`Invalid element UUID: ${node.uuid || "(missing)"}`);
 		const kind = node.subtype || node.type;
 		if (!STWFactory[kind] || kind === "Portal") throw new TypeError(`Unknown element type: ${kind}`);
@@ -2271,9 +2271,9 @@ function assertRoleNotUsedByProtectedWebbaselet(role) {
 		}
 	}
 }
-async function saveConnectorConfigurations(configurations) {
+async function saveConnectorConfigurations(configurations, options) {
 	try {
-		await STWConnectors.saveConfigurations(configurations);
+		await STWConnectors.saveConfigurations(configurations, options);
 	} catch (error) {
 		if (error?.code === "STW_CONNECTOR_RELOAD_FAILED") {
 			console.error("WBOL connectors reload failed:", error);
@@ -2307,7 +2307,7 @@ async function connectorsRoute(request, method, id, isRoot) {
 			throw new AdminApiError(409, "Connector ID already exists");
 		}
 		configurations.push(connector);
-		await saveConnectorConfigurations(configurations);
+		await saveConnectorConfigurations(configurations, { targetId: connector.id });
 		broadcastStudioTreeChange();
 		return jsonResponse(redactConnector(connector), 201);
 	}
@@ -2330,7 +2330,7 @@ async function connectorsRoute(request, method, id, isRoot) {
 				...body, id, name: body.name === void 0 || body.name === "" ? id : body.name
 			}, { explicitPassword: typeof body.password === "string" && body.password.length > 0 });
 			configurations.push(connector);
-			await saveConnectorConfigurations(configurations);
+			await saveConnectorConfigurations(configurations, { targetId: id });
 			broadcastStudioTreeChange();
 			return jsonResponse(redactConnector(connector), 201);
 		}
@@ -2360,7 +2360,7 @@ async function connectorsRoute(request, method, id, isRoot) {
 		}
 		const updated = validateConnector(merged, { explicitPassword });
 		configurations[index] = updated;
-		await saveConnectorConfigurations(configurations);
+		await saveConnectorConfigurations(configurations, { targetId: id });
 		broadcastStudioTreeChange();
 		return jsonResponse(redactConnector(updated));
 	}
@@ -2376,7 +2376,7 @@ async function connectorsRoute(request, method, id, isRoot) {
 			throw new AdminApiError(409, "Connector is used by one or more content elements");
 		}
 		configurations.splice(index, 1);
-		await saveConnectorConfigurations(configurations);
+		await saveConnectorConfigurations(configurations, { targetId: id });
 		broadcastStudioTreeChange();
 		return secureResponse(null, { status: 204 });
 	}

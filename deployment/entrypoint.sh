@@ -120,6 +120,7 @@ for (const path of files) {
     connectors.push({
       id: "adventureworkslt",
       name: "AdventureWorksLT",
+      language: "sql",
       connection,
       password: process.env.STW_DB_PASSWORD
     });

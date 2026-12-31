@@ -268,7 +268,7 @@ var stwInitMenus = (() => {
 			const item = menu?.querySelector(".stwMenuOpen");
 			if (item) {
 				_stwCloseMenu(item);
-				item.querySelector(":scope > div > button, :scope > div[role='button']").focus();
+				item.querySelector(":scope > div > button, :scope > div[role='button']")?.focus();
 				event.preventDefault();
 			}
 		};

@@ -1,0 +1,73 @@
+/*
+ * Spin the Web — Webbase Placeholder Language (WBPL) Grammar
+ * Version: WBPL 1.0
+ * Canonical URI: https://spintheweb.org/schemas/wbpl.ebnf
+ * Notation: W3C EBNF (XML 1.0, Section 6)
+ * Authority: ADR-0001; book/part2-framework/wbpl.tex; webspinner/stwComponents/stwWBPL.js
+ * License: Apache-2.0
+ *
+ * Semantic notes (outside pure context-free syntax):
+ * - Placeholder names are matched case-insensitively.
+ * - Prefix depth (@, @@) selects placeholder source/pass:
+ *   @ = request/cookie/action parameter, @@ = record field or built-in runtime/session key.
+ * - Escaped at-sign (\@) produces a literal '@' and is never substituted.
+ * - Quoted placeholders ('@x', "@x") escape matching quotes using either quote-doubling
+ *   (default, ANSI SQL / general text) or backslash-escaping (JSONata, JSON, MongoDB, Node).
+ * - Value lists ('@x'..., "@x"..., @x...) split comma-separated values.
+ * - BracketClause ([...]) and BraceClause ({...}) act as conditional blocks only when they
+ *   contain at least one placeholder; blocks without placeholders remain literal text.
+ *   Innermost blocks evaluate first. Empty BracketClauses also strip one adjacent comma or
+ *   word operator (right side first, then left side).
+ */
+
+Template            ::= Item*
+
+Item                ::= EscapedAt
+                      | BracketClause
+                      | BraceClause
+                      | QuotedValueList
+                      | UnquotedValueList
+                      | QuotedPlaceholder
+                      | Placeholder
+                      | LiteralChar
+
+EscapedAt           ::= '\@'
+
+QuotedValueList     ::= QuotedPlaceholder '...'
+
+UnquotedValueList   ::= Placeholder '...'
+
+QuotedPlaceholder   ::= ("'" Placeholder "'")
+                      | ('"' Placeholder '"')
+
+Placeholder         ::= AtPrefix Ident
+
+AtPrefix            ::= '@@' | '@'
+
+Ident               ::= IdentBody? IdentEnd
+IdentBody           ::= [a-zA-Z0-9_$.]+
+IdentEnd            ::= [a-zA-Z0-9_]
+
+BracketClause       ::= '[' BracketItem* ']'
+BracketItem         ::= EscapedAt
+                      | BracketClause
+                      | BraceClause
+                      | QuotedValueList
+                      | UnquotedValueList
+                      | QuotedPlaceholder
+                      | Placeholder
+                      | (Char - ('[' | ']'))
+
+BraceClause         ::= '{' BraceItem* '}'
+BraceItem           ::= EscapedAt
+                      | BracketClause
+                      | BraceClause
+                      | QuotedValueList
+                      | UnquotedValueList
+                      | QuotedPlaceholder
+                      | Placeholder
+                      | (Char - ('{' | '}'))
+
+LiteralChar         ::= Char
+
+Char                ::= #x09 | #x0A | #x0D | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]

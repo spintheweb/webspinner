@@ -11,7 +11,7 @@
 	</metadata>
 	<children>
 	
-	<content uuid="cDlgLabels0stwCommon00" origin="a5HkpiOOQZesbwiQfOyF7hB" type="resource">
+	<content uuid="cDlgLabels0stwCommon000" origin="a5HkpiOOQZesbwiQfOyF7hB" type="resource">
 			<name>
 				<text xml:lang="en" slug="messages.json"><![CDATA[Common messages]]></text>
 			</name>
@@ -281,7 +281,7 @@ j('{
 	"domain": "navigation",
 	"usage": "The caller assigns a unique token to the trigger control's data-stw-picker-origin and declares named target mappings in data-stw-picker-map (e.g. 'code=itemCode, #description=description'; shorthand 'country' means 'country=country'). Open this content with PATCH (section: 'modal'), passing pickercontent (the result table UUID), pickertoken (the token), and any extra query parameters. This modal uses standard declarative stwfilter targeting @@pickercontent to refresh the embedded result table in place inside the dialog. The result table marks named values on cells with data-stw-field='name' (or hidden spans via v(';;@@name')\\a('hidden data-stw-field=\"name\"')), or on rows with data-<name> attributes. Selecting a row writes to form controls (.value + input event) or display elements (.textContent), closes the modal, and dispatches a cancelable stw-picker-select event on the trigger before the default form change event."
 }]]></text></metadata>
-				</content><content uuid="c8HsLk3VqP0aWm2NyR6DfZ" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="message" sequence="0">
+				</content><content uuid="c8HsLk3VqP0aWm2NyR6DfZ0" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="message" sequence="0">
 					<name><text xml:lang="en" slug="message">Message</text></name>
 					<query connector="wbol" parameters="/session"><![CDATA[(
 	$s := $lowercase($stwplaceholder("\@severity"));
@@ -301,6 +301,38 @@ b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close()"')]]></tex
 	"purpose": "Reusable modal dialog displaying a severity icon (info, success, warning, error) and message text.",
 	"domain": "navigation",
 	"modified": "2026-12-19T21:22:11.349Z"
+}</text></metadata>
+					<visibility>
+						<role id="guest" visibility="true"/>
+						<role id="user" visibility="true"/>
+						<role id="administrator" visibility="true"/>
+						<role id="developer" visibility="true"/>
+						<role id="leaddeveloper" visibility="true"/>
+						<role id="seo" visibility="true"/>
+						<role id="ai_agent" visibility="true"/>
+						<role id="root" visibility="true"/>
+					</visibility>
+				</content><content uuid="c4CfRm9Kp2Tx7Wn3Qv8BjY1" origin="a5HkpiOOQZesbwiQfOyF7hB" type="form" section="message" sequence="0">
+					<name><text xml:lang="en" slug="confirm">Confirm</text></name>
+					<query connector="wbol" parameters="/session"><![CDATA[(
+	$s := $lowercase($stwplaceholder("\@severity"));
+	$msg := $replace($replace($replace($stwplaceholder("\@message"), "&", "&amp;"), "<", "&lt;"), ">", "&gt;");
+	{
+		"icon_class": $s = "warning" ? "fa-triangle-exclamation"
+			: $s = "error" ? "fa-circle-xmark"
+			: $s = "info" ? "fa-circle-info"
+			: $s = "success" ? "fa-circle-check"
+			: "fa-circle-question",
+		"message": $msg
+	}
+)]]></query>
+					<layout><text xml:lang="en"><![CDATA[\s('caption="Confirm"')
+v(';;"<i class='fa-light fa-2x @@icon_class' aria-hidden='true'></i>"')\t>f\n
+b('')t('Cancel')\a('type="button" onclick="this.closest(`dialog`).close()"')
+b('')t('OK')\a('type="button" onclick="this.closest(`dialog`).close(`ok`)"')]]></text></layout>
+					<metadata><text xml:lang="en">{
+	"purpose": "Reusable confirmation modal dialog displaying a severity icon, message text, and Cancel/OK buttons.",
+	"domain": "navigation"
 }</text></metadata>
 					<visibility>
 						<role id="guest" visibility="true"/>
@@ -500,16 +532,16 @@ b('.;stwsubmit;wbol;/assistant/admin?action=start')\a('@@disable_start')t('Start
 b('.;stwsubmit;wbol;/assistant/admin?action=restart')\a('@@disable_restart')t('Restart')
 b('.;stwsubmit;wbol;/assistant/admin?action=stop')\a('@@disable_stop')t('Stop')
 b('.;stwsubmit;wbol;/assistant/admin?action=test')t('Test')
-\nL('ALLOW_AI')D('ALLOW_AI;@@allow_ai;1;false;true')
-L('Provider')D('STW_ASSISTANT_PROVIDER;@@provider;1;gemini;ollama')
-L('Model')e('text;STW_ASSISTANT_MODEL;@@model;1;gemini-4-hydrogen;gemini-4-argon;gemini-4-neon;gemini-4-carbon;qwen2.5-coder:7b;qwen2.5-coder:1.5b')\a('placeholder="e.g. gemini-4-hydrogen"')
-\nL('Gemini API Key')w('GEMINI_API_KEY')\a('autocomplete="new-password" placeholder="{Configured@@has_api_key(leave blank to keep)}{Paste Gemini API key@@no_api_key}"')
-L('Cloud AI Allowed')D('STW_ASSISTANT_CLOUD_OK;@@cloud_ok;1;true;false')
-L('Max Cloud Privacy (0-5)')e('text;STW_ASSISTANT_MAX_CLOUD_PRIVACY;@@max_cloud_privacy')\a('placeholder="0-5 (blank = no cap)"')
-\nL('Auto-start on Prompt')D('STW_ASSISTANT_AUTOSTART;@@autostart;1;true;false')
-L('Local Port')e('number;STW_ASSISTANT_PORT;@@port')\a('min="1" max="65535"')
-L('Assistant URL (optional)')e('url;STW_ASSISTANT_URL;@@url')\a('placeholder="Blank = local 127.0.0.1:port"')
-L('Ollama Host (optional)')e('text;OLLAMA_HOST;@@ollama_host')\a('placeholder="Blank = 127.0.0.1:11434"')
+\nl('ALLOW_AI')D('ALLOW_AI;@@allow_ai;1;false;true')
+l('Provider')D('STW_ASSISTANT_PROVIDER;@@provider;1;gemini;ollama')
+l('Model')e('text;STW_ASSISTANT_MODEL;@@model;1;gemini-4-hydrogen;gemini-4-argon;gemini-4-neon;gemini-4-carbon;qwen2.5-coder:7b;qwen2.5-coder:1.5b')\a('placeholder="e.g. gemini-4-hydrogen"')
+\nl('Gemini API Key')w('GEMINI_API_KEY')\a('autocomplete="new-password" placeholder="{Configured@@has_api_key(leave blank to keep)}{Paste Gemini API key@@no_api_key}"')
+l('Cloud AI Allowed')D('STW_ASSISTANT_CLOUD_OK;@@cloud_ok;1;true;false')
+l('Max Cloud Privacy (0-5)')e('text;STW_ASSISTANT_MAX_CLOUD_PRIVACY;@@max_cloud_privacy')\a('placeholder="0-5 (blank = no cap)"')
+\nl('Auto-start on Prompt')D('STW_ASSISTANT_AUTOSTART;@@autostart;1;true;false')
+l('Local Port')e('number;STW_ASSISTANT_PORT;@@port')\a('min="1" max="65535"')
+l('Assistant URL (optional)')e('url;STW_ASSISTANT_URL;@@url')\a('placeholder="Blank = local 127.0.0.1:port"')
+l('Ollama Host (optional)')e('text;OLLAMA_HOST;@@ollama_host')\a('placeholder="Blank = 127.0.0.1:11434"')
 \nc('clearApiKey;;2;true;Clear stored Gemini API key')
 v(';;"{Token: configured@@has_token}{Token: auto-generated on save/start@@no_token}"')\a('')
 b('.;stwsubmit;wbol;/assistant/admin?action=regenerate-token')t('Regenerate Token')
@@ -541,15 +573,15 @@ b('.;stwupdate;wbol;/assistant/admin')t('Save AI Settings')]]></text></layout>
 }</text></metadata>
 							<layout><text xml:lang="en">\nv(';;"{&lt;i class='fa-light fa-shield-check' aria-hidden='true'&gt;&lt;/i&gt; Enterprise SSO configured (SSO only)@@sso_only}{&lt;i class='fa-light fa-shield-check' aria-hidden='true'&gt;&lt;/i&gt; Enterprise SSO configured (SSO + Local)@@sso_and_local}{&lt;i class='fa-light fa-key' aria-hidden='true'&gt;&lt;/i&gt; Local password authentication only@@local_only}"')\a('')v(';;"{· @@has_issuer · claim: @@issuer_claim}{· Configure OIDC_ISSUER and OIDC_CLIENT_ID to enable SSO@@no_issuer}"')\a('')
 b('.;stwsubmit;wbol;/authentication?action=test')t('Test Discovery')
-\nL('Local Password Login (AUTH_LOCAL)')D('AUTH_LOCAL;@@auth_local;1;true;false')
-L('OIDC Issuer URL')e('url;OIDC_ISSUER;@@oidc_issuer')\a('placeholder="https://idp.example.com/..."')
-L('OIDC Client ID')e('text;OIDC_CLIENT_ID;@@oidc_client_id')\a('placeholder="spintheweb-portal"')
-\nL('OIDC Client Secret')w('OIDC_CLIENT_SECRET')\a('autocomplete="new-password" placeholder="{Configured@@has_client_secret(leave blank to keep)}{Optional client secret@@no_client_secret}"')
-L('Redirect URI (optional)')e('url;OIDC_REDIRECT_URI;@@oidc_redirect_uri')\a('placeholder="Blank = auto /stw/auth/oidc/callback"')
-L('SSO Button Label')e('text;OIDC_LABEL;@@oidc_label;1;Sign in with SSO;Entra con CIE / SPID;Sign in with Microsoft')\a('placeholder="Sign in with SSO"')
-\nL('Scopes')e('text;OIDC_SCOPES;@@oidc_scopes')\a('placeholder="openid profile email"')
-L('Subject Claim')e('text;OIDC_SUBJECT_CLAIM;@@oidc_subject_claim;1;sub;fiscal_number;https://attributes.eid.gov.it/fiscal_number')\a('placeholder="sub"')
-L('Link by Verified Email')D('OIDC_LINK_BY_EMAIL;@@oidc_link_by_email;1;true;false')
+\nl('Local Password Login (AUTH_LOCAL)')D('AUTH_LOCAL;@@auth_local;1;true;false')
+l('OIDC Issuer URL')e('url;OIDC_ISSUER;@@oidc_issuer')\a('placeholder="https://idp.example.com/..."')
+l('OIDC Client ID')e('text;OIDC_CLIENT_ID;@@oidc_client_id')\a('placeholder="spintheweb-portal"')
+\nl('OIDC Client Secret')w('OIDC_CLIENT_SECRET')\a('autocomplete="new-password" placeholder="{Configured@@has_client_secret(leave blank to keep)}{Optional client secret@@no_client_secret}"')
+l('Redirect URI (optional)')e('url;OIDC_REDIRECT_URI;@@oidc_redirect_uri')\a('placeholder="Blank = auto /stw/auth/oidc/callback"')
+l('SSO Button Label')e('text;OIDC_LABEL;@@oidc_label;1;Sign in with SSO;Entra con CIE / SPID;Sign in with Microsoft')\a('placeholder="Sign in with SSO"')
+\nl('Scopes')e('text;OIDC_SCOPES;@@oidc_scopes')\a('placeholder="openid profile email"')
+l('Subject Claim')e('text;OIDC_SUBJECT_CLAIM;@@oidc_subject_claim;1;sub;fiscal_number;https://attributes.eid.gov.it/fiscal_number')\a('placeholder="sub"')
+l('Link by Verified Email')D('OIDC_LINK_BY_EMAIL;@@oidc_link_by_email;1;true;false')
 \nc('clearClientSecret;;2;true;Clear stored client secret')
 b('.;stwupdate;wbol;/authentication')t('Save Authentication Settings')</text></layout>
 						</content></children>
@@ -625,7 +657,7 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 	$style.subtype = "Resource" and $not($exists($style.readonly) and $style.readonly) and $contains($lowercase($type($style.slug) = "string" ? $style.slug : ($spread($style.slug).*[0] ?: "")), ".css") ? $style : []
 )]]></query>
 							<layout>
-								<text xml:lang="en"><![CDATA[\s('caption="Edit stylesheet CSS" header="Changes are saved to this Style content for the current language."')L('Stylesheet')v(';;@@name')\nL('CSS')m(';layout;@@layout')\a('rows="28" spellcheck="false" autocapitalize="off"')\nb('.;stwupdate;wbol;/@style')t('Save CSS')t(' ')a('pr1TjXGiVOsRzdFXEo2pZYs')t('Back to Appearance')]]></text>
+								<text xml:lang="en"><![CDATA[\s('caption="Edit stylesheet CSS" header="Changes are saved to this Style content for the current language."')l('Stylesheet')v(';;@@name')\nl('CSS')m(';layout;@@layout')\a('rows="28" spellcheck="false" autocapitalize="off"')\nb('.;stwupdate;wbol;/@style')t('Save CSS')t(' ')a('pr1TjXGiVOsRzdFXEo2pZYs')t('Back to Appearance')]]></text>
 							</layout>
 							<metadata>
 								<text xml:lang="en"><![CDATA[{
@@ -687,7 +719,7 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 					</name>
 					<query connector="json"><![CDATA[{"type":"other","status":"open","subject":"","message":""}]]></query>
 					<layout>
-						<text xml:lang="en"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> New Ticket' header="Report a page malfunction, request a feature, or leave a suggestion for this portal."')L('User')v(';;@@stwloginname')\a('')L('Type')D('type;@@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')L('Subject')e(';subject;@@subject')\a('required maxlength="200" placeholder="Short summary of the issue or request"')L('Description')m(';message;@@message')\a('required rows="8" placeholder="Describe what happened or what you need"')L('URL')e(';url;@url')\a('placeholder="/page/path"')h('status;open')h('created_by;@@stwlogin')h('created_by_name;@@stwloginname')h('read_by;@@stwlogin')\nb('p4VkNh6Lu04fsSumWdBZdSd;stwinsert;stw_tickets;SELECT id, type, status, subject, message, url, created_by, created_by_name, read_by FROM stw_tickets')t('Submit')]]></text>
+						<text xml:lang="en"><![CDATA[\s('key="id" caption='<i class="fa-light fa-fw fa-ticket"></i> New Ticket' header="Report a page malfunction, request a feature, or leave a suggestion for this portal."')l('User')v(';;@@stwloginname')\a('')l('Type')D('type;@@type;2;suggestion;Suggestion;request;Request;malfunction;Malfunction;other;Other;faq;FAQ;development;Development')l('Subject')e(';subject;@@subject')\a('required maxlength="200" placeholder="Short summary of the issue or request"')l('Description')m(';message;@@message')\a('required rows="8" placeholder="Describe what happened or what you need"')l('URL')e(';url;@url')\a('placeholder="/page/path"')h('status;open')h('created_by;@@stwlogin')h('created_by_name;@@stwloginname')h('read_by;@@stwlogin')\nb('p4VkNh6Lu04fsSumWdBZdSd;stwinsert;stw_tickets;SELECT id, type, status, subject, message, url, created_by, created_by_name, read_by FROM stw_tickets')t('Submit')]]></text>
 					</layout>
 					<metadata>
 						<text xml:lang="en"><![CDATA[{
@@ -746,7 +778,7 @@ l('Stylesheet')a('pe35gHhXFAhx1cPO8nQKp8E')p('style;@@uuid')t('@@name')\a('title
 v(';;"{Select which SQL database connector should store Tickets data (stw_tickets):@@show_intro}"')\a('')
 h('slot;stw_tickets')h('executeDdl;@@executeddl')
 \n
-L('Connector')\a('class="@@controlsclass"')D('connector;@@target;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/requirements?format=options')\a('onchange="const b=this.form.querySelector(`[value=stwfilter]`);if(b)this.form.requestSubmit(b)"')
+l('Connector')\a('class="@@controlsclass"')D('connector;@@target;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/requirements?format=options')\a('onchange="const b=this.form.querySelector(`[value=stwfilter]`);if(b)this.form.requestSubmit(b)"')
 b(';stwfilter')\a('class="stwHide"')t('Preview')
 b('.;stwsubmit;wbol;/a2fh5wQ6whAJHSwLEXLuMoI/bind-connector')\a('class="@@controlsclass"')t('Bind Connector')
 \nv(';;"{<p>Tickets storage is not configured yet. Ask a portal administrator or lead developer to bind a relational database connector.</p>@@no_configure}{<p>No PostgreSQL connectors are configured yet. Create one in <strong>STW Studio → Connectors</strong>, then reload this page to bind it and create the <code>stw_tickets</code> table.</p>@@no_sql}{<p class='stwSpecial'>Connection error: @@conn_error</p>}{<p>Missing tables on <code>@@missing_chosen</code>: <strong>@@missing_tables</strong>. Click below to execute the @@missing_dialect DDL and bind this connector.</p>}{<p>Table <strong>@@existing_tables</strong> already exists on <code>@@existing_chosen</code>. Click below to bind this connector.</p>}"')\a('')

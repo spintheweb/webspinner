@@ -75,7 +75,8 @@ class STWAccordion extends STWContent {
 <script name="STWAccordion" onload="fnSTWAccordion('${this.uuid}')">
 	function fnSTWAccordion(id) {
 		const accordion = self.document.getElementById(id);
-		const list = accordion.querySelector("dl");
+		const list = accordion?.querySelector("dl");
+		if (!list) return;
 		const stateKey = "stwAccordion:" + id;
 		const angle = dt => dt.querySelector(":scope > i.fa-angle-down, :scope > i.fa-angle-right");
 		const panels = () => {
@@ -98,10 +99,10 @@ class STWAccordion extends STWContent {
 		if (Array.isArray(opened))
 			panels().forEach(({ dt, key }) => setOpen(dt, opened.includes(key)));
 		list.addEventListener("click", event => {
-			event.stopImmediatePropagation();
 			const dt = event.target.closest("dt");
 			const icon = dt && angle(dt);
 			if (!icon || (event.target.tagName === "I" && !event.target.className.includes("fa-angle-"))) return;
+			event.stopImmediatePropagation();
 			setOpen(dt, !icon.classList.contains("fa-angle-down"));
 			try {
 				sessionStorage.setItem(stateKey, JSON.stringify(panels()

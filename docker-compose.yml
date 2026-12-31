@@ -27,7 +27,7 @@ services:
       # Portal Configuration (.data/.env.docker controls defaults so Studio's Webbase switcher persists)
       - PORTAL_ROOT=./public
       # - WEBBASE=./.data/webbase.wbol
-      - COMMON_WEBBASELET=./webbaselets/stwCommon.wbol
+      - WEBBASELETS=./webbaselets
       
       # Upload Configuration
       - MAX_UPLOADSIZE=200

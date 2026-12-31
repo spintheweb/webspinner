@@ -20,7 +20,7 @@
 import { STWFactory } from "../stwComponents/stwFactory.js";
 import { STWIndex } from "./stwIndex.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
-import { newId } from "../stwComponents/stwIds.js";
+import { isValidId, newId } from "../stwComponents/stwIds.js";
 import { localizedValue } from "../stwComponents/stwLocalization.js";
 
 class STWElement {
@@ -40,7 +40,15 @@ class STWElement {
 
 	constructor(element) {
 		this.type = element.type || this.constructor.name.replace("STW", "");
-		this.uuid = element.uuid ? element.uuid : newId(this.type === "Portal" ? "w" : this.type[0].toLowerCase());
+		const expectedPrefix = this.type === "Portal" ? "w" : this.type === "Area" ? "a" : this.type === "Page" ? "p" : "c";
+		if (element.uuid) {
+			this.uuid = element.uuid;
+			if (!isValidId(this.uuid, expectedPrefix)) {
+				console.warn(`Non-canonical ${this.type} UUID "${this.uuid}" (expected "${expectedPrefix}" + 22 base62 chars)`);
+			}
+		} else {
+			this.uuid = newId(expectedPrefix);
+		}
 		this.name = new Map(Object.entries(element.name || { "en": `New ${this.type}` }));
 		if (this.type !== "Portal") {
 			const slugEntries = element.slug ? Object.entries(element.slug) : [];

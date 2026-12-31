@@ -20,6 +20,7 @@ import { readSettings } from "../stwComponents/stwWBLL.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
 import { debugLog } from "../stwComponents/stwConfig.js";
 import { localizedValue } from "../stwComponents/stwLocalization.js";
+import { dialogLabels, escapeAttribute } from "../stwComponents/stwDialogLabels.js";
 
 const TEXT_EXTENSION_MIME = new Map([
 	[".csv", "text/csv; charset=utf-8"],
@@ -85,7 +86,11 @@ function buildContentDisposition(dispositionRaw, filenameRaw, fallbackFilename =
 		return effectiveFilename ? `${kind}; filename="${effectiveFilename}"` : kind;
 	}
 	if (/^(?:inline|attachment)\s*;/i.test(safeDisposition)) {
-		return safeDisposition;
+		const kind = safeDisposition.slice(0, safeDisposition.indexOf(";")).trim().toLowerCase();
+		const filenameMatch = /\bfilename\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s]+))/i.exec(safeDisposition);
+		const parsedFilename = filenameMatch ? sanitizeFilename(filenameMatch[1] ?? filenameMatch[2] ?? filenameMatch[3] ?? "") : safeFilename;
+		const effectiveFilename = parsedFilename || (kind === "attachment" ? safeFallback : "");
+		return effectiveFilename ? `${kind}; filename="${effectiveFilename}"` : kind;
 	}
 	if (safeFilename) {
 		return `attachment; filename="${safeFilename}"`;
@@ -290,27 +295,32 @@ class STWText extends STWContent {
 
 	async serve(req, session, ref) {
 		if (!(this.isVisible(session) & 1) || (ref && !(ref.isVisible(session) & 1))) {
-			return new Promise((resolve) => resolve(secureResponse(null, { status: 204 })));
+			return secureResponse(null, { status: 204 });
 		}
+		const effective = ref || this;
 		if (ref) {
 			debugLog(
-				`${(new Date()).toISOString()}: ${ref.uuid === this.uuid ? " \u25CF" : "\u2502\u2514"} ${this.pathname(session)}  Text@${this.section ? `${this.section}.${this.sequence}` : "embedded"} [${this.uuid}]`
+				`${(new Date()).toISOString()}: ${ref.uuid === this.uuid ? " \u25CF" : "\u2502\u2514"} ${this.pathname(session)}  Text@${effective.section ? `${effective.section}.${effective.sequence}` : "embedded"} [${this.uuid}]`
 			);
 		} else {
 			debugLog(
 				`${(new Date()).toISOString()}: \u251C\u2500 ${this.pathname(session)}  Text@${this.section ? `${this.section}.${this.sequence}` : "embedded"} [${this.uuid}]`
 			);
 		}
-		const records = await STWConnectors.withContent(this, () => STWConnectors.command(session, this));
-		const data = {
-			method: "PUT",
-			pathname: this.pathname(session),
-			id: this.uuid,
-			section: (ref || this).section,
-			sequence: (ref || this).sequence,
-			body: await this.render(req, session, records, ref)
-		};
-		return new Promise((resolve) => resolve(secureResponse(JSON.stringify(data))));
+		try {
+			const records = await STWConnectors.withContent(this, () => STWConnectors.command(session, this));
+			const data = {
+				method: "PUT",
+				pathname: this.pathname(session),
+				id: this.uuid,
+				section: effective.section,
+				sequence: effective.sequence,
+				body: await this.render(req, session, records, ref)
+			};
+			return secureResponse(JSON.stringify(data));
+		} catch (error) {
+			return this.errorResponse(error, session, ref);
+		}
 	}
 
 	async render(_request, session, records, ref) {
@@ -318,22 +328,27 @@ class STWText extends STWContent {
 		if (!meta.bodyTemplate) {
 			return this.renderRawBody(session, records, meta);
 		}
-		const effectiveSection = (ref || this).section;
+		const effective = ref || this;
+		const effectiveSection = effective.section;
 		const isPromotedModal = Boolean(ref) && ["modal", "modeless", "message"].includes(effectiveSection) && effectiveSection !== this.section;
-		const heading = isPromotedModal
-			? `<h1>${this.localize(session, "name") || "Text"} <i class="fa-light fa-xmark" onclick="this.closest('dialog').close()" style="float:right; cursor:pointer;"></i></h1>`
-			: "";
+		let heading = "";
+		if (isPromotedModal) {
+			const labels = dialogLabels(session, this);
+			const closeLabelAttrs = labels.close ? ` title="${escapeAttribute(labels.close)}" aria-label="${escapeAttribute(labels.close)}"` : "";
+			heading = `<h1>${this.localize(session, "name") || "Text"} <i class="fa-light fa-xmark" role="button" tabindex="0"${closeLabelAttrs} onclick="this.closest('dialog').close()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.closest('dialog').close()}" style="float:right; cursor:pointer;"></i></h1>`;
+		}
+		const pathnameAttr = ` data-stw-pathname="${escapeAttribute(this.pathname(session))}"`;
 		if (meta.essence !== "text/html") {
 			const raw = this.renderRawBody(session, records, meta);
-			return `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${this.cssClass || "stwText"}">${heading}<pre>${escapeHtml(raw)}</pre></article>`;
+			return `<article tabindex="0" id="${this.uuid}" data-sequence="${effective.sequence}"${pathnameAttr} class="${effective.cssClass || "stwText"}">${heading}<pre>${escapeHtml(raw)}</pre></article>`;
 		}
-		const layoutText = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${this.cssClass || "stwText"}">${heading}${meta.bodyTemplate}</article>`;
+		const layoutText = `<article tabindex="0" id="${this.uuid}" data-sequence="${effective.sequence}"${pathnameAttr} class="${effective.cssClass || "stwText"}">${heading}${meta.bodyTemplate}</article>`;
 
 		if (records?.rows?.length) {
 			return records.rows.map((row) => {
 				const mergedMap = new Map(session.placeholders);
 				for (const [key, value] of Object.entries(row))
-					mergedMap.set(`@@${key.toLowerCase()}`, String(value));
+					mergedMap.set(`@@${key.toLowerCase()}`, value == null ? "" : String(value));
 				return WBPL(layoutText, mergedMap);
 			}).join("");
 		}

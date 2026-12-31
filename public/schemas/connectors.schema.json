@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spintheweb.org/schemas/connectors.schema.json",
+  "title": "Spin the Web Webspinner Connectors Configuration",
+  "description": "Schema for Webspinner connectors.json files (Connectors 1.0, ADR-0001). Defines host-side connector identities, connection URIs, query language hints, credential references, and OAuth client_credentials settings.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/connector"
+  },
+  "$defs": {
+    "envVarName": {
+      "type": "string",
+      "pattern": "^[A-Z_][A-Z0-9_]*$",
+      "description": "Environment variable name holding a secret value."
+    },
+    "oauthClientCredentials": {
+      "type": "object",
+      "description": "OAuth 2.0 client_credentials configuration for HTTP/HTTPS API connectors.",
+      "additionalProperties": false,
+      "required": ["type", "tokenUrl", "clientId", "clientSecretEnv"],
+      "properties": {
+        "type": {
+          "const": "client_credentials"
+        },
+        "tokenUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^@#\\s]+$",
+          "description": "HTTPS token endpoint URL without embedded credentials or fragments."
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "OAuth client identifier."
+        },
+        "clientSecretEnv": {
+          "$ref": "#/$defs/envVarName",
+          "description": "Environment variable name holding the OAuth client secret."
+        },
+        "clientAuthMethod": {
+          "type": "string",
+          "enum": ["client_secret_post", "client_secret_basic"],
+          "default": "client_secret_post",
+          "description": "Method used to send client credentials to the token endpoint."
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional OAuth scope string (mutually exclusive with resource)."
+        },
+        "resource": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional OAuth resource indicator (mutually exclusive with scope)."
+        },
+        "csrfTokenUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^@#\\s]+$",
+          "description": "Optional HTTPS CSRF token fetch endpoint on the API connector's configured origin."
+        }
+      },
+      "not": {
+        "required": ["scope", "resource"]
+      }
+    },
+    "connector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "connection"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "not": {
+            "enum": ["json", "node", "wbol", "assistant", "names", "reconnect"]
+          },
+          "description": "Unique non-reserved connector identifier referenced from WBOL <query connector=\"...\"> and WBLL actions."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human-readable connector display name (defaults to id when created via Studio/API)."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional description of the backing system or domain (at most 500 characters)."
+        },
+        "language": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$",
+          "default": "text",
+          "examples": ["sql", "jsonata", "xpath", "json", "javascript", "graphql", "dax", "ldap", "text"],
+          "description": "Query language token used by Studio editors and assistant metadata."
+        },
+        "connection": {
+          "type": "string",
+          "pattern": "^(?:https?|mysql|postgres(?:ql)?|mssql|mongodb(?:\\+srv)?|imaps?|smtps?|node|file)://.+$",
+          "description": "Scheme-prefixed connection URI with optional semicolon-delimited options (scheme://user@host:port/db;option=value). Supported options by backend: mysql/postgres (port, user, database), mssql (port, user, database, windowsAuth, odbcDriver), mongodb (user, database), http/https (contentType), imap (port, secure, user), smtp (port, secure, user, from), file (extensions), node (none)."
+        },
+        "password": {
+          "type": "string",
+          "description": "Inline connector password (mutually exclusive with passwordEnv; prefer passwordEnv in production)."
+        },
+        "passwordEnv": {
+          "$ref": "#/$defs/envVarName",
+          "description": "Environment variable name holding the connector password (mutually exclusive with password)."
+        },
+        "etagField": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optimistic-concurrency ETag response field name (supported only for http/https API connectors)."
+        },
+        "oauth": {
+          "$ref": "#/$defs/oauthClientCredentials"
+        }
+      },
+      "allOf": [
+        {
+          "not": {
+            "required": ["password", "passwordEnv"]
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              { "required": ["oauth"] },
+              { "required": ["etagField"] }
+            ]
+          },
+          "then": {
+            "properties": {
+              "connection": {
+                "pattern": "^https?://"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

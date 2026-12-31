@@ -1,0 +1,424 @@
+{
+  "$id": "https://spintheweb.org/schemas/wbll-catalog.json",
+  "title": "Spin the Web WBLL Symbol and Settings Catalog",
+  "version": "1.0",
+  "specification": "WBLL 1.0",
+  "grammar": "https://spintheweb.org/schemas/wbll.ebnf",
+  "license": "Apache-2.0",
+  "authority": [
+    "ADR-0001",
+    "book/part2-framework/wbll.tex",
+    "book/appendices/wbll-tokens.tex",
+    "webspinner/stwComponents/stwWBLL.js",
+    "webspinner/stwElements/stwContent.js"
+  ],
+  "contentTypes": [
+    "api",
+    "error",
+    "text",
+    "table",
+    "pivot",
+    "form",
+    "list",
+    "graph",
+    "chart",
+    "bpmn",
+    "calendar",
+    "tree",
+    "tabs",
+    "accordion",
+    "menus",
+    "geomap",
+    "languages",
+    "breadcrumbs",
+    "keypad",
+    "imagemap",
+    "map",
+    "serverside",
+    "resource",
+    "shortcut"
+  ],
+  "actions": [
+    "stwnone",
+    "stwinsert",
+    "stwupdate",
+    "stwdelete",
+    "stwsearch",
+    "stwfilter",
+    "stwsubmit",
+    "stwlogon",
+    "stwlogoff",
+    "stwpwdreset",
+    "stwreset"
+  ],
+  "membershipExpressions": [
+    "stwismember;<role1,role2,...>",
+    "stwisnotmember;<role1,role2,...>"
+  ],
+  "modifiers": [
+    {
+      "token": "\\s",
+      "argRequired": true,
+      "positionalArgs": ["key=\"value\" ..."],
+      "description": "Sets content-level key/value settings (caption, header, footer, key, rows, mode, visible, enabled, disabled, etc.). Multiple calls merge; later keys override earlier ones."
+    },
+    {
+      "token": "\\a",
+      "argRequired": true,
+      "positionalArgs": ["attr=\"value\" ..."],
+      "description": "Merges HTML attributes onto the immediately preceding emitted element (or wraps in <span> when standalone). Deduplicates class tokens and concatenates style declarations."
+    },
+    {
+      "token": "\\A",
+      "argRequired": true,
+      "positionalArgs": ["attr=\"value\" ..."],
+      "description": "Applies HTML attributes to the current row (<li> or <tr>) in lists/tables, or starts a new flow line with attributes in non-table layouts."
+    },
+    {
+      "token": "\\n",
+      "argRequired": false,
+      "positionalArgs": ["attr=\"value\" ..."],
+      "description": "Starts a new flex flow line (<div class=\"stwLine\">) or table spanning row (<tr><td colspan=\"...\">), optionally with HTML attributes."
+    },
+    {
+      "token": "\\t",
+      "argRequired": false,
+      "positionalArgs": ["attr=\"value\" ..."],
+      "description": "Starts a new flex child (<span class=\"stwTab\">) or table cell (<td>), optionally with HTML attributes."
+    },
+    {
+      "token": "\\r",
+      "argRequired": false,
+      "description": "Inserts a line break (<br> in tables, full-basis flex break in non-table layouts)."
+    },
+    {
+      "token": "<",
+      "argRequired": false,
+      "description": "Moves the active record field cursor backward by one position per '<' character (clamped at 0)."
+    },
+    {
+      "token": ">",
+      "argRequired": false,
+      "description": "Advances the active record field cursor forward by one position per '>' character."
+    }
+  ],
+  "symbols": [
+    {
+      "token": "a",
+      "category": "navigation",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "advances_if_arg_empty",
+      "positionalArgs": ["url"],
+      "description": "Renders an HTML anchor (<a href=\"...\">). Chains with p(), q(), and display tokens."
+    },
+    {
+      "token": "A",
+      "category": "navigation",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "advances_if_arg_empty",
+      "positionalArgs": ["url"],
+      "description": "Renders an HTML anchor with target=\"_blank\"."
+    },
+    {
+      "token": "b",
+      "category": "action",
+      "argRequired": true,
+      "editing": false,
+      "cursorRule": "never",
+      "positionalArgs": ["url", "action", "connector_or_args..."],
+      "description": "Renders a signed server action button (stwinsert, stwupdate, stwdelete, stwsearch, stwfilter, stwsubmit, stwlogon, stwlogoff, stwpwdreset, stwreset, stwnone). Omitted in read-only/disabled mode."
+    },
+    {
+      "token": "c",
+      "category": "choice",
+      "argRequired": false,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["name", "value", "arity_or_connector", "options_or_query..."],
+      "choiceArities": [1, 2, 3],
+      "description": "Renders a standalone checkbox or checkbox group from inline or connector choice data (arity 1 uses power-of-two bitmask values)."
+    },
+    {
+      "token": "C",
+      "category": "choice",
+      "argRequired": false,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["name", "value", "arity_or_connector", "options_or_query..."],
+      "choiceArities": [1, 2, 3],
+      "description": "Renders a tristate checkbox (data-stw-tristate) supporting true, false, and indeterminate states."
+    },
+    {
+      "token": "d",
+      "category": "choice",
+      "argRequired": true,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["name", "value", "arity_or_connector", "options_or_query..."],
+      "choiceArities": [1, 2, 3],
+      "description": "Renders a single-select <select> with a leading blank option. Downgrades to n() in read-only mode."
+    },
+    {
+      "token": "D",
+      "category": "choice",
+      "argRequired": true,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["name", "value", "arity_or_connector", "options_or_query..."],
+      "choiceArities": [1, 2, 3],
+      "description": "Renders a single-select <select> without a leading blank option. Downgrades to n() in read-only mode."
+    },
+    {
+      "token": "e",
+      "category": "input",
+      "argRequired": false,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["format", "name", "value", "arity_or_connector", "options_or_query..."],
+      "choiceArities": [1],
+      "description": "Renders an HTML <input> with optional HTML5 type, numeric/date format mask, and optional arity-1 datalist choices. Downgrades to f() in read-only mode."
+    },
+    {
+      "token": "f",
+      "category": "display",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "always",
+      "positionalArgs": ["format"],
+      "description": "Renders the active record field value with an optional numeric or date format mask."
+    },
+    {
+      "token": "h",
+      "category": "input",
+      "argRequired": false,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["name", "value"],
+      "description": "Renders <input type=\"hidden\">. Omitted in read-only mode."
+    },
+    {
+      "token": "i",
+      "category": "display",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "advances_if_value_implicit",
+      "positionalArgs": ["url_or_arity_or_connector", "options_or_query..."],
+      "choiceArities": [1, 2],
+      "description": "Renders an <img> from a direct URL or mapped from the active field value via inline/connector choices."
+    },
+    {
+      "token": "j",
+      "category": "script",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "advances_if_arg_empty",
+      "positionalArgs": ["code"],
+      "description": "Emits a <script> block evaluated when content is inserted into the DOM. Supports \\' escaping inside its argument."
+    },
+    {
+      "token": "k",
+      "category": "state",
+      "argRequired": true,
+      "editing": false,
+      "cursorRule": "advances_if_value_omitted",
+      "positionalArgs": ["name", "value"],
+      "description": "Stores a value in session state without producing HTML output."
+    },
+    {
+      "token": "l",
+      "category": "structure",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "never",
+      "positionalArgs": ["label", "sortField", "footer"],
+      "description": "Renders a wrapping form <label for=\"...\">, or defines a table column heading (<th> with optional sort field), body cell (<td>), and optional footer summary cell."
+    },
+    {
+      "token": "m",
+      "category": "input",
+      "argRequired": false,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["format", "name", "value"],
+      "description": "Renders a multiline editor (plain/textarea, Ace modes text/javascript/html/css/json/wbll/sql, or Quill wysiwyg). Downgrades to f() with <br> in read-only mode."
+    },
+    {
+      "token": "n",
+      "category": "display",
+      "argRequired": true,
+      "editing": false,
+      "cursorRule": "always",
+      "positionalArgs": ["arity_or_connector", "options_or_query..."],
+      "choiceArities": [1, 2],
+      "description": "Maps the active field value to a display label from inline or connector choices."
+    },
+    {
+      "token": "o",
+      "category": "embed",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "never",
+      "positionalArgs": ["url"],
+      "description": "Embeds a local portal content placeholder (<article href=\"...\"> loaded over WebSocket) or fetches/inlines a vetted remote HTTP(S) URL via stwNetGuard."
+    },
+    {
+      "token": "O",
+      "category": "embed",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "never",
+      "positionalArgs": ["url"],
+      "description": "Renders a full-width borderless <iframe> pointing to the target URL."
+    },
+    {
+      "token": "p",
+      "category": "parameter",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "advances_if_value_omitted",
+      "positionalArgs": ["name", "value"],
+      "description": "Appends a query parameter to the preceding a, A, b, o, or O token; p('.') copies @@query_string."
+    },
+    {
+      "token": "q",
+      "category": "parameter",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "advances_if_arg_empty",
+      "positionalArgs": ["queryString"],
+      "description": "Merges all parameters from a query string into the preceding a, A, b, o, or O token; q('.') copies @@query_string."
+    },
+    {
+      "token": "r",
+      "category": "choice",
+      "argRequired": true,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["name", "value", "arity_or_connector", "options_or_query..."],
+      "choiceArities": [1, 2, 3],
+      "description": "Renders a radio button group from inline or connector choice data."
+    },
+    {
+      "token": "s",
+      "category": "choice",
+      "argRequired": true,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["name", "value", "arity_or_connector", "options_or_query..."],
+      "choiceArities": [1, 2, 3],
+      "description": "Renders a multiple-select <select multiple> with a leading blank option. Downgrades to n() in read-only mode."
+    },
+    {
+      "token": "S",
+      "category": "choice",
+      "argRequired": true,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["name", "value", "arity_or_connector", "options_or_query..."],
+      "choiceArities": [1, 2, 3],
+      "description": "Renders a multiple-select <select multiple> without a leading blank option. Downgrades to n() in read-only mode."
+    },
+    {
+      "token": "t",
+      "category": "display",
+      "argRequired": true,
+      "editing": false,
+      "cursorRule": "never",
+      "positionalArgs": ["text"],
+      "description": "Emits literal or WBPL-expanded text/HTML into the current output stream or labels the preceding a/A/b token."
+    },
+    {
+      "token": "u",
+      "category": "input",
+      "argRequired": false,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["name", "saveas"],
+      "description": "Renders <input type=\"file\"> and registers a signed upload target path. Omitted in read-only mode."
+    },
+    {
+      "token": "v",
+      "category": "display",
+      "argRequired": true,
+      "editing": false,
+      "cursorRule": "never",
+      "positionalArgs": ["format", "name", "value"],
+      "description": "Formats and emits a literal/WBPL value; when name is provided (not starting with 'stw'), also binds @@<name> in session and record placeholders."
+    },
+    {
+      "token": "w",
+      "category": "input",
+      "argRequired": false,
+      "editing": true,
+      "cursorRule": "advances_if_name_omitted",
+      "positionalArgs": ["name", "value"],
+      "description": "Renders <input type=\"password\">. Downgrades to f() in read-only mode."
+    },
+    {
+      "token": "x",
+      "category": "visualization",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "never",
+      "positionalArgs": ["format_or_ratio", "label", "unit"],
+      "contentTypes": ["chart", "*"],
+      "description": "In Chart contents, declares the horizontal X axis; outside charts, renders an ARIA progressbar for a ratio in [0, 1]."
+    },
+    {
+      "token": "y",
+      "category": "visualization",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "advances_if_arg_empty",
+      "positionalArgs": ["format", "label", "unit"],
+      "contentTypes": ["chart", "*"],
+      "description": "In Chart contents, declares a Y series axis; outside charts, emits WBPL-expanded text or active field value."
+    },
+    {
+      "token": "z",
+      "category": "visualization",
+      "argRequired": false,
+      "editing": false,
+      "cursorRule": "advances_if_arg_empty",
+      "positionalArgs": ["format", "label", "unit"],
+      "contentTypes": ["chart", "*"],
+      "description": "In Chart contents, declares an optional color dimension; outside charts, emits WBPL-expanded text or active field value."
+    }
+  ],
+  "settings": [
+    { "key": "caption", "contentTypes": ["*"], "valueType": "html", "description": "Heading/caption for the content article or dialog." },
+    { "key": "header", "contentTypes": ["*"], "valueType": "html", "description": "Header markup rendered above the content body (or prepended on Text resources)." },
+    { "key": "footer", "contentTypes": ["*"], "valueType": "html", "description": "Footer markup rendered below the content body (or appended on Text resources)." },
+    { "key": "nodata", "contentTypes": ["*"], "valueType": "html", "description": "Fallback HTML displayed when the content query returns no rows." },
+    { "key": "visible", "contentTypes": ["*"], "valueType": "boolean_or_membership", "description": "Controls whether the content renders; supports stwismember/stwisnotmember expressions." },
+    { "key": "enabled", "contentTypes": ["form", "table", "bpmn", "graph", "imagemap"], "valueType": "boolean_or_membership", "description": "When false, switches interactive controls to read-only output; supports stwismember/stwisnotmember." },
+    { "key": "disabled", "contentTypes": ["form", "table", "bpmn", "graph", "imagemap"], "valueType": "boolean", "description": "When true, switches interactive controls to read-only output." },
+    { "key": "collapsible", "contentTypes": ["*"], "valueType": "boolean", "description": "Allows collapsing the content article body." },
+    { "key": "expandable", "contentTypes": ["*"], "valueType": "boolean", "description": "Adds an expand/restore control to modal and modeless dialog headings." },
+    { "key": "style", "contentTypes": ["*"], "valueType": "string", "description": "Inline CSS appended to the content <article> element." },
+    { "key": "key", "contentTypes": ["form", "table", "graph", "imagemap"], "valueType": "string", "description": "Primary key column name used for CRUD actions and keyed row editing." },
+    { "key": "rows", "contentTypes": ["table", "list", "pivot"], "valueType": "integer_or_string", "description": "Maximum rows rendered per page in table/list (default 25), or row dimension field list in pivot." },
+    { "key": "break", "contentTypes": ["table"], "valueType": "string", "description": "Field name whose value change inserts a table group-break header row." },
+    { "key": "rownumber", "contentTypes": ["list"], "valueType": "boolean", "description": "Renders an ordered list (<ol>) instead of an unordered list (<ul>)." },
+    { "key": "closable", "contentTypes": ["accordion", "tabs"], "valueType": "boolean", "description": "Controls whether accordion panels or tabs can be closed." },
+    { "key": "mode", "contentTypes": ["bpmn", "breadcrumbs", "calendar", "chart", "geomap", "graph", "imagemap", "keypad", "menus", "pivot", "tabs"], "valueType": "string", "description": "Content-type-specific presentation or interaction mode." },
+    { "key": "field", "contentTypes": ["bpmn", "calendar", "geomap", "graph", "imagemap", "tree"], "valueType": "string", "description": "Names the data/structural field(s) consumed by specialized content renderers." },
+    { "key": "date", "contentTypes": ["calendar"], "valueType": "string", "description": "Initial ISO date focused by the calendar view." },
+    { "key": "edges", "contentTypes": ["graph"], "valueType": "string", "description": "Edge definition or connector binding for graph contents." },
+    { "key": "src", "contentTypes": ["imagemap"], "valueType": "string", "description": "Background image URL for imagemap contents." },
+    { "key": "alt", "contentTypes": ["imagemap"], "valueType": "string", "description": "Alternative text for the imagemap background image." },
+    { "key": "cols", "contentTypes": ["pivot"], "valueType": "string", "description": "Comma-separated column dimension field names for pivot tables." },
+    { "key": "values", "contentTypes": ["pivot"], "valueType": "string", "description": "Comma-separated value measure field names for pivot tables." },
+    { "key": "aggregator", "contentTypes": ["pivot"], "valueType": "string", "description": "Default aggregation function for pivot tables." },
+    { "key": "filters", "contentTypes": ["pivot"], "valueType": "string", "description": "Comma-separated filter dimension field names for pivot tables." },
+    { "key": "totals", "contentTypes": ["pivot"], "valueType": "string", "description": "Totals display setting for pivot tables." },
+    { "key": "heatmap", "contentTypes": ["pivot"], "valueType": "boolean_or_string", "description": "Enables heatmap shading in pivot tables." },
+    { "key": "sortrows", "contentTypes": ["pivot"], "valueType": "string", "description": "Row sort directive for pivot tables." },
+    { "key": "sortcols", "contentTypes": ["pivot"], "valueType": "string", "description": "Column sort directive for pivot tables." },
+    { "key": "mime", "contentTypes": ["text"], "valueType": "string", "description": "HTTP Content-Type MIME type for Text resource responses." },
+    { "key": "disposition", "contentTypes": ["text"], "valueType": "string", "description": "HTTP Content-Disposition header (inline or attachment) for Text resource responses." },
+    { "key": "filename", "contentTypes": ["text"], "valueType": "string", "description": "Download filename included in Content-Disposition for Text resource responses." }
+  ]
+}

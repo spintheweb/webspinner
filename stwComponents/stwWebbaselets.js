@@ -5,9 +5,26 @@
  * @module stwWebbaselets
  * @license AGPL-3.0-or-later
  */
+import { join } from "node:path";
 import { envGet } from "./stwConfig.js";
 import { serializeSTWElement, snapshotSTWElement } from "../stwElements/stwElement.js";
 import { linkedRoot } from "./stwLinkedWebbaselets.js";
+
+const DEFAULT_WEBBASELETS_DIR = "./webbaselets";
+const PROJECT_WEBBASELET_FILES = Object.freeze({
+	common: "stwCommon.wbol",
+	studio: "stwStudio.wbol"
+});
+
+function webbaseletPath(kind) {
+	const filename = PROJECT_WEBBASELET_FILES[kind];
+	if (!filename) throw new TypeError(`Unknown project webbaselet kind: ${kind}`);
+	const base = (envGet("WEBBASELETS") || "").trim() || DEFAULT_WEBBASELETS_DIR;
+	if (/^https?:\/\//i.test(base)) {
+		return new URL(filename, base.endsWith("/") ? base : `${base}/`).href;
+	}
+	return join(base, filename);
+}
 
 const webbaselets = new WeakMap();
 const loadedWebbaselets = new WeakMap();
@@ -106,4 +123,4 @@ function canDevelopElement(session, element) {
 		(Boolean(webbaseletKind(element)) || Boolean(element.isVisible(session, "developer") & 1));
 }
 
-export { registerWebbaselet, webbaseletKind, isWebbaseletElementModified, changedWebbaselets, markWebbaseletPersisted, isDeployed, isProtectedWebbaselet, canDevelopElement };
+export { webbaseletPath, registerWebbaselet, webbaseletKind, isWebbaseletElementModified, changedWebbaselets, markWebbaseletPersisted, isDeployed, isProtectedWebbaselet, canDevelopElement };

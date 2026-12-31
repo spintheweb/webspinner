@@ -12,6 +12,7 @@
  */
 import { registerElement } from "../stwComponents/stwFactory.js";
 import { STWContent } from "../stwElements/stwContent.js";
+import { parseSettingBoolean } from "../stwComponents/stwWBLL.js";
 
 class STWList extends STWContent {
 	icon = "list";
@@ -34,7 +35,7 @@ class STWList extends STWContent {
 			body += (await layout.render(records.fields, placeholders, session, "li", this.uuid, `stwFA${this.uuid}`)).HTML;
 		}
 
-		if (settings.get("rownumber"))
+		if (settings.has("rownumber") && parseSettingBoolean(settings.get("rownumber")))
 			return `<ol>${body}</ol>`;
 		return `<ul>${body}</ul>`;
 	}

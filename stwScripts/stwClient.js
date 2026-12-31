@@ -23,8 +23,10 @@ let stwStudioReady;
 let stwResourcesReady;
 const stwMessages = Object.create(null);
 if (typeof window !== "undefined") window.stwMessages = stwMessages;
-const stwMessageResource = "c8HsLk3VqP0aWm2NyR6DfZ";
+const stwMessageResource = "c8HsLk3VqP0aWm2NyR6DfZ0";
 const stwPendingMessages = [];
+const stwConfirmResource = "c4CfRm9Kp2Tx7Wn3Qv8BjY1";
+const stwPendingConfirms = [];
 
 function stwMsg(key, params) {
 	let text = stwMessages[key];
@@ -61,6 +63,32 @@ function stwMessage(message, severity = "info") {
 	}
 	window.alert(text);
 	return false;
+}
+
+function stwConfirm(message, severity = "question") {
+	const text = message instanceof Error ? message.message : String(message ?? "");
+	const level = ["question", "info", "success", "warning", "error"].includes(severity) ? severity : "question";
+	const openState = typeof WebSocket !== "undefined" ? WebSocket.OPEN : 1;
+	if (stwWS && stwWS.readyState === openState && typeof stwWS.send === "function") {
+		return new Promise((resolve) => {
+			const entry = { text, resolve };
+			stwPendingConfirms.push(entry);
+			try {
+				const params = new URLSearchParams({ severity: level, message: text });
+				stwWS.send(JSON.stringify({
+					method: "PATCH",
+					resource: stwConfirmResource,
+					options: { placeholder: "" },
+					search: `?${params.toString()}`
+				}));
+			} catch {
+				const index = stwPendingConfirms.indexOf(entry);
+				if (index >= 0) stwPendingConfirms.splice(index, 1);
+				resolve(Boolean(window.confirm(text)));
+			}
+		});
+	}
+	return Promise.resolve(Boolean(window.confirm(text)));
 }
 
 function toggleSidebar(event) {
@@ -875,6 +903,11 @@ function stwStartWebsocket() {
 				window.alert(stwPendingMessages.shift());
 				return;
 			}
+			if (data.id === stwConfirmResource && stwPendingConfirms.length) {
+				const pending = stwPendingConfirms.shift();
+				pending.resolve(Boolean(window.confirm(pending.text)));
+				return;
+			}
 			document.getElementById(data.placeholder || data.id)?.remove();
 			return;
 		}
@@ -882,6 +915,9 @@ function stwStartWebsocket() {
 		if (data.id === stwMessageResource && stwPendingMessages.length) {
 			stwPendingMessages.shift();
 		}
+		const pendingConfirm = data.id === stwConfirmResource && stwPendingConfirms.length
+			? stwPendingConfirms.shift()
+			: null;
 
 		if (data.placeholder) {
 			const placeholder = document.getElementById(data.placeholder);
@@ -905,8 +941,10 @@ function stwStartWebsocket() {
 			const element = dialogSection
 				? (existing?.closest?.("dialog") ? existing : null)
 				: existing;
+			let confirmDialog = null;
 			if (element) {
 				const dialog = dialogSection ? element.closest("dialog") : null;
+				confirmDialog = dialog;
 				element.insertAdjacentHTML("afterend", data.body);
 				const inserted = element.nextElementSibling;
 				element.remove();
@@ -950,6 +988,7 @@ function stwStartWebsocket() {
 				if (dialog && data.section === "modal" && data.menuPosition !== undefined)
 					_stwPositionModalMenu(dialog, data.menuPosition);
 				if (dialog) _stwMakeDialogDraggable(dialog);
+				confirmDialog = dialog;
 			} else {
 				let insertion = document.getElementById(data.section);
 				insertion?.querySelectorAll("article[data-sequence]").forEach((article) => {
@@ -958,6 +997,15 @@ function stwStartWebsocket() {
 					}
 				});
 				insertion?.insertAdjacentHTML(insertion.id === data.section ? "afterbegin" : "afterend", data.body);
+			}
+			if (pendingConfirm) {
+				if (confirmDialog && typeof confirmDialog.addEventListener === "function") {
+					confirmDialog.addEventListener("close", () => {
+						pendingConfirm.resolve(confirmDialog.returnValue === "ok");
+					}, { once: true });
+				} else {
+					pendingConfirm.resolve(Boolean(window.confirm(pendingConfirm.text)));
+				}
 			}
 		}
 

@@ -105,7 +105,7 @@ function WBPL(text, placeholders, options = {}) {
 	};
 	let result = text.replace(/\\@/gm, ESCAPED_AT);
 	result = result.replace(
-		/(['"])(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\1\.\.\./gm,
+		/(['"])(@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\1\.\.\./gm,
 		(_, quote, ph) => {
 			const val = resolvePlaceholder(ph);
 			if (!val) return quote + EMPTY + quote;
@@ -113,7 +113,7 @@ function WBPL(text, placeholders, options = {}) {
 		}
 	);
 	result = result.replace(
-		/(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\.\.\./gm,
+		/(@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\.\.\./gm,
 		(_, ph) => {
 			const val = resolvePlaceholder(ph);
 			const items = val.split(",").map((v) => v.trim()).filter(Boolean);
@@ -122,7 +122,7 @@ function WBPL(text, placeholders, options = {}) {
 		}
 	);
 	result = result.replace(
-		/(['"])(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\1/gm,
+		/(['"])(@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\1/gm,
 		(_, quote, ph) => {
 			const val = resolvePlaceholder(ph);
 			if (!val) return quote + EMPTY + quote;
@@ -130,7 +130,7 @@ function WBPL(text, placeholders, options = {}) {
 		}
 	);
 	result = result.replace(
-		/(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])/gm,
+		/(@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])/gm,
 		(ph) => {
 			const val = resolvePlaceholder(ph);
 			return val ? VALUED + val : EMPTY;

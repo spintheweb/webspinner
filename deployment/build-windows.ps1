@@ -710,10 +710,12 @@ function Setup-PostgresDatabase([hashtable]$PostgresInfo, [string]$NodeBin) {
         Write-Host "Existing 'SalesLT' schema found in 'adventureworkslt'; skipping AdventureWorksLT seed."
     }
 
-    $ConnectorJson = @{
-        id = "adventureworkslt"; name = "AdventureWorksLT"; type = "postgres"
-        host = "localhost"; port = 5432; database = "adventureworkslt"
-        user = "webspinner"; password = $DbPass
+    $ConnectorJson = [ordered]@{
+        id = "adventureworkslt"
+        name = "AdventureWorksLT"
+        language = "sql"
+        connection = "postgres://webspinner@localhost:5432/adventureworkslt"
+        password = $DbPass
     } | ConvertTo-Json -Compress
     Register-DbConnector -ConnectorJson $ConnectorJson -NodeBin $NodeBin
 }
@@ -1249,7 +1251,7 @@ SESSION_TIMEOUT=1
 MAX_USERS=0
 PORTAL_ROOT=./public
 WEBBASE=./.data/webbase.wbol
-COMMON_WEBBASELET=./webbaselets/stwCommon.wbol
+WEBBASELETS=./webbaselets
 MAX_UPLOADSIZE=$MaxUploadSize
 CONNECTORS=./.data/connectors.json
 NODE_LAUNCHER=$NodeLauncherPath

@@ -28,7 +28,7 @@ Notes:
 - Embedded PostgreSQL listens only on container loopback (`127.0.0.1:5432`) and registers the `adventureworkslt` connector (database `adventureworkslt`, role `webspinner`) in both `/app/.data/connectors.json` and `/app/.data/.sample/connectors.json` on first boot. Set `EMBEDDED_POSTGRES=false` if you want to connect to an external database instead. Set `ADVENTUREWORKSLT_SQL` to override the bundled `AdventureWorksLT2025.ddl` seed script path.
 - Docker settings are stored in `/app/.data/.env.docker` and survive container recreation (`ALLOW_DEV=true`, `ALLOW_ROOT=true`, `ALLOW_AI=true`, `STW_ASSISTANT_PROVIDER=gemini`, `STW_ASSISTANT_MODEL=gemini-4-hydrogen`, `STW_ASSISTANT_CLOUD_OK=true`, `STW_ASSISTANT_AUTOSTART=true`). Changes require a restart; explicitly supplied environment variables take precedence.
 - The demo users have a publicly known password and root access is enabled out of the box for local evaluation. Change or remove them and set `ALLOW_ROOT=false` before exposing the service. Loopback port binding does not restrict access from other Docker containers.
-- Environment variables supported include `PORT`, `PORTAL_ROOT`, `WEBBASE`, `COMMON_WEBBASELET`, `ALLOW_ROOT`, and `SESSION_TIMEOUT` (in hours, default 1). HTTP requests, WebSocket messages, and heartbeat responses keep sessions active. After the last WebSocket closes, the session is removed after 30 seconds unless it reconnects sooner.
+- Environment variables supported include `PORT`, `PORTAL_ROOT`, `WEBBASE`, `WEBBASELETS`, `ALLOW_ROOT`, and `SESSION_TIMEOUT` (in hours, default 1). HTTP requests, WebSocket messages, and heartbeat responses keep sessions active. After the last WebSocket closes, the session is removed after 30 seconds unless it reconnects sooner.
 - The standard Docker image supports SQL Server username/password connections but omits the native `msnodesqlv8` addon. SQL Server integrated authentication (`windowsAuth`) requires a custom image with that addon, a compatible ODBC driver, and the necessary authentication configuration.
 
 ### Bundled AI Assistant
@@ -137,7 +137,7 @@ Root or administrator sessions can manage accounts; root or LeadDeveloper can ma
 - `GET /wbol/roles` lists only roles declared in the webbase's top-level visibility registry for LeadDeveloper and root, excluding predefined roles. Roles found only in user assignments or descendant visibility are not included. `POST` with `{"role":"editors"}` adds a registry entry without granting portal access; `PATCH /wbol/roles/<role>` with `{"role":"new-name"}` renames it; `DELETE` removes it from the registry, accounts, and in-memory visibility rules. Save the webbase to persist registry and visibility changes; user assignment changes are written immediately. The separate `ROLES` file is no longer used. Predefined roles cannot be renamed or deleted. `GET /wbol/roles/visibility` lists all known roles, including predefined roles, for developers, LeadDeveloper and root.
 - `GET /wbol/connectors/names` lists available connector IDs and display names for developers and root. Root and LeadDeveloper can use `GET /wbol/connectors` to list definitions with credentials redacted, `POST` to create one, `PATCH /wbol/connectors/<id>` to update it, and `DELETE` to remove it when no content references it. IDs are unique and immutable; display names can be changed and default to the ID on creation. Only root can create, modify, or remove Node connectors. Updated definitions are written to the configured `CONNECTORS` file and reloaded. Root or LeadDeveloper can use `POST /wbol/connectors/reconnect` to reconnect configured connectors.
 
-The predefined `node` connector needs no entry in `connectors.json`; its ID is reserved and appears in connector choices. Set `NODE_LAUNCHER` to the absolute path of an administrator-provisioned restricted launcher when `DEPLOYED=true`. Custom Node connectors still use their configured `host` path. Both use a minimal environment and a 30-second timeout in deployed mode; missing launchers are errors.
+The predefined `node` connector needs no entry in `connectors.json`; its ID is reserved and appears in connector choices. Set `NODE_LAUNCHER` to the absolute path of an administrator-provisioned restricted launcher when `DEPLOYED=true`. Custom Node connectors use their configured `node://` launcher path in `connection`. Both use a minimal environment and a 30-second timeout in deployed mode; missing launchers are errors.
 
 With `DEPLOYED=false`, Node connector scripts run directly as Webspinner with its full environment and no timeout; `NODE_LAUNCHER` and custom launchers are ignored. This exposes Webspinner's permissions and credentials to those scripts and is suitable only for trusted development.
 
@@ -163,33 +163,26 @@ Then configure a connector with ID `adventureworkslt` (for example `postgresql:/
 
 ## Mail connector setup
 
-The Common WBOL mail page uses connector IDs `imapApi` and `smtpApi`, with connector types `imap` and `smtp`. Configure both in the JSON array at `CONNECTORS` (default: `.data/connectors.json`). Supply credentials through environment variables using `passwordEnv` rather than storing passwords in the connector file:
+The Common WBOL mail page uses connector IDs `imapApi` and `smtpApi` (`imap://`/`imaps://` and `smtp://`/`smtps://` schemes). Configure both in the JSON array at `CONNECTORS` (default: `.data/connectors.json`). Supply credentials through environment variables using `passwordEnv` rather than storing passwords in the connector file:
 
 ```json
 [
   {
     "id": "imapApi",
     "name": "imapApi",
-    "type": "imap",
-    "host": "imap.example.com",
-    "user": "mailbox@example.com",
+    "connection": "imaps://imap.example.com;user=mailbox@example.com",
     "passwordEnv": "MAIL_PASSWORD"
   },
   {
     "id": "smtpApi",
     "name": "smtpApi",
-    "type": "smtp",
-    "host": "smtp.example.com",
-    "port": 587,
-    "secure": false,
-    "user": "mailbox@example.com",
-    "passwordEnv": "MAIL_PASSWORD",
-    "from": "mailbox@example.com"
+    "connection": "smtp://smtp.example.com:587;user=mailbox@example.com;secure=false;from=mailbox@example.com",
+    "passwordEnv": "MAIL_PASSWORD"
   }
 ]
 ```
 
-IMAP connections always require verified TLS. SMTP uses verified TLS and requires STARTTLS when `secure` is `false`; port 465 defaults to implicit TLS. The mail page currently accesses a shared mailbox and is visible only to `root` and `leaddeveloper`.
+IMAP connections always require verified TLS (port 993 by default). SMTP uses verified TLS and requires STARTTLS when `secure=false` (port 587 by default); `smtps://` or port 465 defaults to implicit TLS. The mail page currently accesses a shared mailbox and is visible only to `root` and `leaddeveloper`.
 
 ## Quick start (docker-compose)
 

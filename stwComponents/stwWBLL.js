@@ -11,9 +11,10 @@
  */
 import { WBPL } from "./stwWBPL.js";
 import { signAction } from "./stwActionToken.js";
-import { newId } from "./stwIds.js";
+import { isResolvableId, newId } from "./stwIds.js";
 import { isPrivateOrLoopbackHost } from "./stwNetGuard.js";
 import { decodeSlugSegment } from "../stwElements/stwElement.js";
+import { STWIndex } from "../stwElements/stwIndex.js";
 
 const MAX_EMBED_SIZE = 1024 * 1024;
 const EMBED_FETCH_TIMEOUT_MS = 10000;
@@ -68,7 +69,7 @@ async function fetchSafeEmbed(initialUrl) {
 	throw new Error(`Too many redirects for embed URL: ${initialUrl}`);
 }
 
-const WBLL = { a, A, b, c, C, d, D, e, f, h, i, j, k, l, L, m, n, o, O, r, s, S, t, u, v, w, x, y, z, $s, $a, $A, $r, $n, $t, $mc, $formatAttrs: formatAttrs };
+const WBLL = { a, A, b, c, C, d, D, e, f, h, i, j, k, l, m, n, o, O, r, s, S, t, u, v, w, x, y, z, $s, $a, $A, $r, $n, $t, $mc, $formatAttrs: formatAttrs };
 const FLAGS = {
 	stwnone: 0,
 	stwinsert: 1,
@@ -209,7 +210,7 @@ const WBLL_SYMBOLS = new RegExp(
 		/(\\[aAs])(?:\('([^]*?)'\))/,
 		/(\\[nt])(?:\('([^]*?)'\))?/,
 		/(j)(?:\('((?:\\'|\\(?!')|[^\\])*?)'\))?/,
-		/(?:([aAcCefhilLmoOpquwxyz]))(?:\('([^]*?)'\))?/,
+		/(?:([aAcCefhilmoOpquwxyz]))(?:\('([^]*?)'\))?/,
 		/(?:([bdDnrsStvk]))(?:\('([^]*?)'\))/,
 		/\/\/.*$/,
 		/\/\*[^]*?\*\//,
@@ -587,18 +588,17 @@ function resolveElementDestination(raw, runtime) {
 	const session = runtime?.Session;
 	const portal = session?.portal;
 	if (!portal) return raw;
-	const uuidMatch = trimmed.match(/^([xwapc][0-9a-zA-Z]{21,22})([?#][\s\S]*)?$/i);
-	if (uuidMatch) {
-		const [, uuid, suffix = ""] = uuidMatch;
-		const resolved = portal.resolve?.(session, uuid);
+	const { target: candidate, suffix: uuidSuffix } = splitDestinationSuffix(trimmed);
+	if (!candidate.startsWith("/") && isResolvableId(candidate, STWIndex)) {
+		const resolved = portal.resolve?.(session, candidate);
 		if (!resolved) {
-			const found = portal.find?.(session, uuid);
-			return found ? `${found.pathname(session)}${suffix}` : raw;
+			const found = portal.find?.(session, candidate);
+			return found ? `${found.pathname(session)}${uuidSuffix}` : raw;
 		}
 		const pathname = resolved.node !== resolved.target
 			? resolved.pathname(session)
 			: (portal.pathnameFor?.(session, resolved.target, session.mountTrail) ?? resolved.pathname(session));
-		return pathname ? `${pathname}${suffix}` : raw;
+		return pathname ? `${pathname}${uuidSuffix}` : raw;
 	}
 	const pathMatch = trimmed.match(/^(\/[^?#]*)([?#][\s\S]*)?$/);
 	if (!pathMatch || pathMatch[1] === "/") return raw;
@@ -721,7 +721,7 @@ class AnchorSymbol extends BaseSymbol {
 }
 class LabelSymbol extends BaseSymbol {
 	mode;
-	constructor(args, runtime, wrapping = false) {
+	constructor(args, runtime) {
 		const mode = runtime.RenderIn === "thead" ? "header"
 			: runtime.RenderIn === "tfoot" ? "footer"
 			: runtime.RenderIn === "tbody" ? "cell"
@@ -753,8 +753,7 @@ class LabelSymbol extends BaseSymbol {
 		}
 		if (mode === "form") {
 			runtime.Wrappers.push("label");
-			if (!wrapping)
-				this.attrs.set("for", `stwE${runtime.FormFields}`);
+			this.attrs.set("for", `stwE${runtime.FormFields}`);
 		}
 	}
 
@@ -1376,7 +1375,8 @@ class EmbedSymbol extends BaseSymbol {
 		return this.relativeUrl ? `${this.url.pathname}${this.url.search}${this.url.hash}` : this.url.toString();
 	}
 	contentUrl() {
-		const pathname = /^[xwapc][0-9a-zA-Z]{21,22}(?:[?#]|$)/i.test(this.args[0])
+		const rawTarget = (this.args[0] || "").split(/[?#]/, 1)[0];
+		const pathname = isResolvableId(rawTarget, STWIndex)
 			? this.url.pathname.slice(1) : this.url.pathname;
 		return `${pathname}${this.url.search}${this.url.hash}`;
 	}
@@ -1500,14 +1500,7 @@ function l(args, index, runtime) {
 	closeAllBlocks(runtime);
 	if (args != null)
 		args = WBPL(args, runtime.Placeholders);
-	return new LabelSymbol(args, runtime, false);
-}
-function L(args, index, runtime) {
-	runtime.Index = index;
-	closeAllBlocks(runtime);
-	if (args != null)
-		args = WBPL(args, runtime.Placeholders);
-	return new LabelSymbol(args, runtime, true);
+	return new LabelSymbol(args, runtime);
 }
 function m(args, index, runtime) {
 	runtime.Index = index;
@@ -1976,9 +1969,9 @@ function humanizeLayoutUuids(wbll, portal, session) {
 		if (!trimmed) return raw;
 		const { target, suffix } = splitDestinationSuffix(trimmed);
 		if (target.includes("@")) return raw;
-		const uuidMatch = target.match(/^\/?([xwapc][0-9a-zA-Z]{21,22})$/i);
-		if (!uuidMatch) return raw;
-		const element = portal.find?.(session, uuidMatch[1]);
+		const candidate = target.startsWith("/") ? target.slice(1) : target;
+		if (!isResolvableId(candidate, STWIndex)) return raw;
+		const element = portal.find?.(session, candidate);
 		if (!element || !isPortalDescendant(portal, element)) return raw;
 		const pathname = element.pathname(session);
 		if (!pathname) return raw;
@@ -2018,7 +2011,8 @@ function normalizeLayoutSlugPaths(wbll, portal, session, defaultLanguage = porta
 		if (/^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/)/.test(trimmed)) return raw;
 		const { target, suffix } = splitDestinationSuffix(trimmed);
 		if (!target || target.includes("@")) return raw;
-		if (!target.startsWith("/") || /^\/?[xwapc][0-9a-zA-Z]{21,22}$/i.test(target)) return raw;
+		const candidate = target.startsWith("/") ? target.slice(1) : target;
+		if (!target.startsWith("/") || isResolvableId(candidate, STWIndex)) return raw;
 		if (/^\/(?:stw|wbol|media|styles|scripts|schemas|\.well-known)(?:\/|$)|^\/(?:favicon\.ico|robots\.txt|sitemap\.xml)$/i.test(target)) {
 			return raw;
 		}

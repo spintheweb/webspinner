@@ -973,13 +973,13 @@ CERTFILE=$CERTFILE
 KEYFILE=$KEYFILE
 SESSION_TIMEOUT=$SESSION_TIMEOUT
 MAX_USERS=$MAX_USERS
-PORTAL_ROOT="./public"
-WEBBASE="./.data/webbase.wbol"
-COMMON_WEBBASELET="./webbaselets/stwCommon.wbol"
+PORTAL_ROOT=./public
+WEBBASE=./.data/webbase.wbol
+WEBBASELETS=./webbaselets
 MAX_UPLOADSIZE=$MAX_UPLOADSIZE
-CONNECTORS="./.data/connectors.json"
+CONNECTORS=./.data/connectors.json
 NODE_LAUNCHER=$NODE_LAUNCHER_PATH
-USERS="./.data/users.json"
+USERS=./.data/users.json
 DEPLOYED=$DEPLOYED
 ALLOW_DEV=$ALLOW_DEV
 ALLOW_ROOT=$ALLOW_ROOT
@@ -1042,15 +1042,20 @@ fi
 STW_CONNECTORS_FILES="$INSTALL_DIR/.data/connectors.json,$INSTALL_DIR/.sample/connectors.json" STW_DB_PASSWORD="$DB_PASS" STW_DB_NAME="$DB_NAME" STW_DB_USER="$DB_USER" "$NODE_BIN" --input-type=module <<'NODE'
 import { readFileSync, writeFileSync } from "node:fs";
 const files = (process.env.STW_CONNECTORS_FILES || "").split(",").filter(Boolean);
+const dbUser = process.env.STW_DB_USER || "webspinner";
+const dbName = process.env.STW_DB_NAME || "adventureworkslt";
+const connection = `postgres://${encodeURIComponent(dbUser)}@localhost:5432/${encodeURIComponent(dbName)}`;
 for (const path of files) {
   const connectors = JSON.parse(readFileSync(path, "utf8"));
   if (!Array.isArray(connectors) || connectors.some((connector) => connector.id === "adventureworkslt")) {
     throw new Error(`Cannot add AdventureWorksLT connector to ${path}: invalid configuration or duplicate ID`);
   }
   connectors.push({
-    id: "adventureworkslt", name: "AdventureWorksLT", type: "postgres",
-    host: "localhost", port: 5432, database: process.env.STW_DB_NAME || "adventureworkslt",
-    user: process.env.STW_DB_USER || "webspinner", password: process.env.STW_DB_PASSWORD
+    id: "adventureworkslt",
+    name: "AdventureWorksLT",
+    language: "sql",
+    connection,
+    password: process.env.STW_DB_PASSWORD
   });
   writeFileSync(path, JSON.stringify(connectors, null, 2) + "\n", { mode: 0o600 });
 }

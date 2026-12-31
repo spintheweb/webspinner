@@ -14,6 +14,7 @@ import { getCookies, serveFile, setCookie } from "./stwNode.js";
 import { STWPortal } from "../stwElements/stwPortal.js";
 import { decodeSlugSegment } from "../stwElements/stwElement.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
+import { isResolvableId } from "./stwIds.js";
 import { STWContent } from "../stwElements/stwContent.js";
 import { resolveAPIContent } from "../stwContents/stwAPI.js";
 import { secureResponse } from "./stwResponse.js";
@@ -41,9 +42,9 @@ function elementBelongsToPortal(element, portal) {
 function resolveAgentElement(portal, session, pathname) {
 	const clean = pathname.replace(/\/+$/, "") || "/";
 	if (clean === "/") return portal;
-	const uuidMatch = clean.match(/^\/([xwapc][0-9a-zA-Z]{21,22})$/i);
-	if (uuidMatch) {
-		const found = STWIndex.get(uuidMatch[1]);
+	const candidate = clean.startsWith("/") ? clean.slice(1) : clean;
+	if (isResolvableId(candidate, STWIndex)) {
+		const found = STWIndex.get(candidate);
 		return found && elementBelongsToPortal(found, portal) ? found : null;
 	}
 	const slugs = clean.split("/");

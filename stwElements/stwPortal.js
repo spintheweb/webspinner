@@ -24,9 +24,10 @@
 import { STWArea } from "./stwArea.js";
 import { decodeSlugSegment, STWElement, validateMainpage } from "./stwElement.js";
 import { STWIndex } from "./stwIndex.js";
+import { isResolvableId } from "../stwComponents/stwIds.js";
 import { secureResponse } from "../stwComponents/stwResponse.js";
 import { debugLog, envGet, readBooleanSetting } from "../stwComponents/stwConfig.js";
-import { registerWebbaselet } from "../stwComponents/stwWebbaselets.js";
+import { registerWebbaselet, webbaseletPath } from "../stwComponents/stwWebbaselets.js";
 import { WBOL, WBOL_SOURCE } from "../stwComponents/stwWBOL.js";
 import { initializeWBOLExport, registerWBOLExportSource, exportWBOL, getWBOLExportSources } from "../stwComponents/stwWBOLExport.js";
 import { initializeWebbaseSave, initializeWebbaseletSave } from "../stwComponents/stwWBOLSave.js";
@@ -87,9 +88,9 @@ class STWPortal extends STWElement {
 			const wbol = WBOL(source);
 			STWPortal.#instance = new STWPortal(wbol);
 			initializeWebbaseSave(STWPortal.#instance, webbase, source);
-			STWPortal.#instance.#webbaseletLoads.push(STWPortal.#instance.addWebbaselet(envGet("COMMON_WEBBASELET") || "./webbaselets/stwCommon.wbol", "common"));
+			STWPortal.#instance.#webbaseletLoads.push(STWPortal.#instance.addWebbaselet(webbaseletPath("common"), "common"));
 			if (readBooleanSetting("ALLOW_DEV"))
-				STWPortal.#instance.#webbaseletLoads.push(STWPortal.#instance.addWebbaselet(envGet("STUDIO_WEBBASELET") || "./webbaselets/stwStudio.wbol", "studio"));
+				STWPortal.#instance.#webbaseletLoads.push(STWPortal.#instance.addWebbaselet(webbaseletPath("studio"), "studio"));
 		}
 		return STWPortal.#instance;
 	}
@@ -152,9 +153,9 @@ class STWPortal extends STWElement {
 	find(session, ref) {
 		if (typeof ref !== "string" || !ref) return null;
 		const target = ref.split(/[?#]/, 1)[0];
-		const uuidMatch = target.match(/^\/?([xwapc][0-9a-zA-Z]{21,22})$/i);
-		if (uuidMatch) {
-			return STWPortal.index.get(uuidMatch[1]) || null;
+		const candidate = target.startsWith("/") ? target.slice(1) : target;
+		if (isResolvableId(candidate, STWPortal.index)) {
+			return STWPortal.index.get(candidate) || null;
 		}
 		if (target === "/") {
 			return STWPortal.index.get(this.mainpage) || null;
@@ -167,9 +168,9 @@ class STWPortal extends STWElement {
 		if (this.find !== STWPortal.prototype.find)
 			return resolveNode(this.find(session, ref));
 		const targetRef = ref.split(/[?#]/, 1)[0];
-		const uuidMatch = targetRef.match(/^\/?([xwapc][0-9a-zA-Z]{21,22})$/i);
-		if (uuidMatch)
-			return resolveNode(STWPortal.index.get(uuidMatch[1]));
+		const candidate = targetRef.startsWith("/") ? targetRef.slice(1) : targetRef;
+		if (isResolvableId(candidate, STWPortal.index))
+			return resolveNode(STWPortal.index.get(candidate));
 		if (targetRef === "/")
 			return resolveNode(STWPortal.index.get(this.mainpage));
 		const trail = this.recurseTrail(session, this.children, targetRef.split("/"), 1);

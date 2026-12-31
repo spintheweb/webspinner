@@ -1,0 +1,135 @@
+{
+  "$id": "https://spintheweb.org/schemas/wbpl-builtins.json",
+  "title": "Spin the Web WBPL Built-in Placeholders",
+  "version": "1.0",
+  "specification": "WBPL 1.0",
+  "grammar": "https://spintheweb.org/schemas/wbpl.ebnf",
+  "license": "Apache-2.0",
+  "authority": [
+    "ADR-0001",
+    "book/part2-framework/wbpl.tex",
+    "webspinner/stwComponents/stwWBPL.js",
+    "webspinner/stwComponents/stwSession.js"
+  ],
+  "precedence": [
+    "url_query_params",
+    "http_cookies",
+    "http_headers_and_session_builtins",
+    "action_submitted_fields",
+    "record_fields"
+  ],
+  "escapeModes": {
+    "double": {
+      "description": "Doubles matching enclosing quotes (' -> '', \" -> \"\"). Default mode used for ANSI SQL and general text.",
+      "connectors": ["mysql", "postgres", "mssql", "api", "imap", "smtp", "fs"]
+    },
+    "backslash": {
+      "description": "Escapes backslashes, matching quotes, control characters (\\b, \\f, \\n, \\r, \\t, \\uXXXX), and Unicode line separators (\\u2028, \\u2029).",
+      "connectors": ["wbol", "json", "mongodb", "node"]
+    }
+  },
+  "builtins": [
+    {
+      "name": "@@stwlogin",
+      "category": "identity",
+      "scope": "session",
+      "description": "Current authenticated username (or 'guest' for unauthenticated sessions)."
+    },
+    {
+      "name": "@@stwloginname",
+      "category": "identity",
+      "scope": "session",
+      "description": "Current user's display name."
+    },
+    {
+      "name": "@@stwloginid",
+      "category": "identity",
+      "scope": "session",
+      "description": "Persistent user identifier (string form; '-3' for guest)."
+    },
+    {
+      "name": "@@stwroles",
+      "category": "identity",
+      "scope": "session",
+      "description": "Comma-separated list of effective session roles, including implied roles."
+    },
+    {
+      "name": "@@stwlanguage",
+      "category": "localization",
+      "scope": "session",
+      "description": "Active session BCP 47 language tag, including any region subtag."
+    },
+    {
+      "name": "@@stwdefaultlanguage",
+      "category": "localization",
+      "scope": "session",
+      "description": "Webbase default authoring language (first entry in langs, or 'en')."
+    },
+    {
+      "name": "@@stwversion",
+      "category": "runtime",
+      "scope": "application",
+      "description": "Running Webspinner runtime version string."
+    },
+    {
+      "name": "@@stwnow",
+      "category": "runtime",
+      "scope": "evaluation",
+      "description": "Current local timestamp formatted as YYYY-MM-DDTHH:mm:ss, evaluated lazily and cached per WBPL pass."
+    },
+    {
+      "name": "@@stwallow_ai",
+      "category": "feature",
+      "scope": "application",
+      "description": "'true' when ALLOW_AI is enabled in server configuration, otherwise 'false'."
+    },
+    {
+      "name": "@@stwoidc_enabled",
+      "category": "sso",
+      "scope": "application",
+      "description": "'true' when OIDC single sign-on is configured; omitted otherwise."
+    },
+    {
+      "name": "@@stwoidc_label",
+      "category": "sso",
+      "scope": "application",
+      "description": "Display label of the configured OIDC provider; omitted when OIDC is not configured."
+    },
+    {
+      "name": "@@query_string",
+      "category": "request",
+      "scope": "request",
+      "description": "Current request query string without the leading '?'."
+    },
+    {
+      "name": "@@stwrows",
+      "category": "action",
+      "scope": "action",
+      "description": "JSON payload of submitted rows during bulk table update actions."
+    },
+    {
+      "name": "@@stwkeyvalue",
+      "category": "action",
+      "scope": "action",
+      "description": "Primary key value returned by an insert or update action, available in post-action redirects and parameters."
+    },
+    {
+      "name": "@stworderby",
+      "category": "content",
+      "scope": "content",
+      "description": "Content-scoped ORDER BY clause backed by the compact stwOrderBy cookie and live WebSocket overrides."
+    },
+    {
+      "name": "@@stworigin",
+      "category": "content",
+      "scope": "content",
+      "description": "UUID of the currently rendering content element."
+    },
+    {
+      "name": "@@stwuuid",
+      "category": "content",
+      "scope": "content",
+      "description": "UUID of the currently rendering table content element."
+    }
+  ]
+}

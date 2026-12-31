@@ -103,6 +103,11 @@ test("Deployments align on .data and AdventureWorksLT .sample with conflict hand
 	assert.equal(existsSync(new URL("deployment/AdventureWorksLT/AdventureWorksLT2025.ddl", root)), true);
 	assert.equal(existsSync(new URL("deployment/AdventureWorksLT/AdventureWorksLT2025.mssql.sql", root)), false);
 	assert.match(entrypoint, /EXIT_CODE.*42/);
+	// All three installers must write Connectors 1.0 schema (connection URI, not legacy type/host/database).
+	for (const [name, text] of [["entrypoint.sh", entrypoint], ["build-linux.sh", source], ["build-windows.ps1", winScript]]) {
+		assert.match(text, /postgres:\/\//, `${name} must register adventureworkslt with a postgres:// connection URI`);
+		assert.doesNotMatch(text, /type:\s*"postgres"|type\s*=\s*"postgres"/, `${name} must not write legacy connector type/host fields`);
+	}
 	assert.match(source, /Drop and recreate database/);
 	assert.match(source, /Reuse existing role\/database/);
 	assert.match(winScript, /Install-PostgresServer/);

@@ -47,9 +47,12 @@ deployment documentation.
   keep `<query>` commands data-only (no `@@stwlanguage` branching or HTML
   markup), put localized labels/markup in `<layout><text xml:lang="...">`,
   keep JS minimal (no DOM/HTML injection or JS localization), preserve native
-  STW CSS/UX, omit redundant `header`/`caption` inside `tabs` panels, and
-  assign distinct integer `sequence` parts to siblings that should render
-  together (same integer part forms an RBV-only exclusive fallback group).
+  STW CSS/UX, omit redundant `header`/`caption` inside `tabs` panels, assign
+  distinct integer `sequence` parts to siblings that should render together
+  (same integer part forms an RBV-only exclusive fallback group), always use
+  canonical 23-character UUIDs (`[wapc]` + 22 base62 chars, matching
+  `schemas/wbol.xsd` and `stwIds.js`), and use `stwMessage()` /
+  `await stwConfirm()` instead of raw `window.alert()` / `window.confirm()`.
 - For runtime changes, run `npm test`; use `npm run build:client` or
   `npm run dev:tasks` when the affected client assets or schema synchronization
   require them. Do not claim checks that were not run.

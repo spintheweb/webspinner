@@ -18,11 +18,12 @@ class STWCalendar extends STWContent {
 	async render(_request, session, records) {
 		const fields = records.fields;
 		const firstRow = records.rows[0];
+		const tz = session.tz || "UTC";
 		const firstPlaceholders = new Map(session.placeholders);
 		firstPlaceholders.set("@@stworigin", this.uuid);
 		if (firstRow)
 			for (const [name, value] of Object.entries(firstRow))
-				firstPlaceholders.set(`@@${name.toLowerCase()}`, String(value));
+				firstPlaceholders.set(`@@${name.toLowerCase()}`, value === 0 ? "0" : value ?? "");
 		const layout = this.getLayout(session, "lf\\r".repeat(fields.length));
 		const firstRender = await layout.render(fields, firstPlaceholders, session, "cell", this.uuid, `stwFA${this.uuid}`);
 		const settings = firstRender.settings;
@@ -37,7 +38,7 @@ class STWCalendar extends STWContent {
 			const rowPlaceholders = new Map(session.placeholders);
 			rowPlaceholders.set("@@stworigin", this.uuid);
 			for (const [name, value] of Object.entries(row))
-				rowPlaceholders.set(`@@${name.toLowerCase()}`, String(value));
+				rowPlaceholders.set(`@@${name.toLowerCase()}`, value === 0 ? "0" : value ?? "");
 			return (await layout.render(fields, rowPlaceholders, session, "cell", this.uuid, `stwFA${this.uuid}`)).HTML;
 		};
 
@@ -47,24 +48,25 @@ class STWCalendar extends STWContent {
 			if (!dt || isNaN(dt.getTime())) continue;
 			let key = "";
 			if (mode === "month" || mode === "week") {
-				key = dt.toISOString().slice(0, 10);
+				key = toLocalDateString(dt, tz);
 			} else if (mode === "day") {
-				key = dt.toISOString().slice(0, 13);
+				key = toLocalHourString(dt, tz);
 			}
 			if (!recordMap[key]) recordMap[key] = [];
 			recordMap[key].push(row);
 		}
 		
 		let body = "";
+		const { year, month, day } = getDateParts(today, tz);
 		if (mode === "week") {
 			const firstDayOfWeek = getFirstDayOfWeek(session);
-			const weekStart = new Date(today);
-			const offset = (today.getDay() - firstDayOfWeek + 7) % 7;
-			weekStart.setDate(today.getDate() - offset);
+			const cursor = new Date(Date.UTC(year, month - 1, day));
+			const offset = (cursor.getUTCDay() - firstDayOfWeek + 7) % 7;
+			cursor.setUTCDate(cursor.getUTCDate() - offset);
 			for (let i = 0; i < 7; i++) {
-				const day = new Date(weekStart);
-				day.setDate(weekStart.getDate() + i);
-				const dateStr = day.toISOString().slice(0, 10);
+				const current = new Date(cursor);
+				current.setUTCDate(cursor.getUTCDate() + i);
+				const dateStr = current.toISOString().slice(0, 10);
 				body += `<div class="stwCalendarGroup" data-group="${dateStr}"><div class="stwCalendarDayHeader">${dateStr}</div>`;
 				for (const row of recordMap[dateStr] || []) {
 					body += await renderRow(row);
@@ -72,7 +74,7 @@ class STWCalendar extends STWContent {
 				body += `</div>`;
 			}
 		} else if (mode === "day") {
-			const dateStr = today.toISOString().slice(0, 10);
+			const dateStr = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 			for (let h = 0; h < 24; h++) {
 				const hourStr = `${dateStr}T${String(h).padStart(2, "0")}`;
 				body += `<div class="stwCalendarGroup" data-group="${hourStr}"><div class="stwCalendarHourHeader">${hourStr}:00</div>`;
@@ -82,34 +84,32 @@ class STWCalendar extends STWContent {
 				body += `</div>`;
 			}
 		} else {
-			const year = today.getFullYear();
-			const month = today.getMonth();
-			const firstDay = new Date(year, month, 1);
-			const lastDay = new Date(year, month + 1, 0);
-			const daysInMonth = lastDay.getDate();
+			const firstDay = new Date(Date.UTC(year, month - 1, 1));
+			const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
 			const firstDayOfWeek = getFirstDayOfWeek(session);
 			const weekDays = [];
 			const locale = session.placeholders.get("@@stwlanguage");
 			for (let i = 0; i < 7; i++) {
-				const day = new Date(Date.UTC(2023, 0, 1 + (i + firstDayOfWeek) % 7));
-				weekDays.push(day.toLocaleDateString(locale, { weekday: "short", timeZone: "UTC" }));
+				const wd = new Date(Date.UTC(2023, 0, 1 + (i + firstDayOfWeek) % 7));
+				weekDays.push(wd.toLocaleDateString(locale, { weekday: "short", timeZone: "UTC" }));
 			}
-			const monthName = today.toLocaleDateString(locale, { month: "long", year: "numeric" });
+			const monthName = new Date(Date.UTC(year, month - 1, 15)).toLocaleDateString(locale, { month: "long", year: "numeric", timeZone: "UTC" });
+			const todayStr = toLocalDateString(new Date(), tz);
 			body += `<div class="stwCalendarMonthHeader">${monthName}</div>`;
 			body += `<table><thead><tr>`;
 			for (const wd of weekDays) body += `<th>${wd}</th>`;
 			body += `</tr></thead><tbody><tr>`;
-			const firstWeekday = (firstDay.getDay() - firstDayOfWeek + 7) % 7;
+			const firstWeekday = (firstDay.getUTCDay() - firstDayOfWeek + 7) % 7;
 			for (let i = 0; i < firstWeekday; i++) body += `<td></td>`;
-			for (let day = 1; day <= daysInMonth; day++) {
-				const dateStr = toLocalDateString(new Date(year, month, day), session);
-				const isToday = dateStr === toLocalDateString(new Date(), session);
-				body += `<td${isToday ? ' class="stwCalendarToday"' : ""}><div class="stwCalendarDayNum">${day}</div>`;
+			for (let d = 1; d <= daysInMonth; d++) {
+				const dateStr = `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+				const isToday = dateStr === todayStr;
+				body += `<td${isToday ? ' class="stwCalendarToday"' : ""}><div class="stwCalendarDayNum">${d}</div>`;
 				for (const row of recordMap[dateStr] || []) {
 					body += `<div>` + await renderRow(row) + `</div>`;
 				}
 				body += `</td>`;
-				if ((firstWeekday + day) % 7 === 0 && day !== daysInMonth)
+				if ((firstWeekday + d) % 7 === 0 && d !== daysInMonth)
 					body += `</tr><tr>`;
 			}
 			const trailing = (firstWeekday + daysInMonth) % 7;
@@ -128,18 +128,31 @@ function getFirstDayOfWeek(session) {
 	return sundayRegions.has(locale.maximize().region) ? 0 : 1;
 }
 
-function toLocalDateString(date, session) {
-	const formatter = new Intl.DateTimeFormat(session.langs[0], {
-		timeZone: session.tz,
+function getDateParts(date, timeZone) {
+	const formatter = new Intl.DateTimeFormat("en-CA", {
+		timeZone,
 		year: "numeric",
 		month: "2-digit",
-		day: "2-digit"
+		day: "2-digit",
+		hour: "2-digit",
+		hourCycle: "h23"
 	});
 	const parts = formatter.formatToParts(date);
-	const year = parts.find((p) => p.type === "year")?.value;
-	const month = parts.find((p) => p.type === "month")?.value;
-	const day = parts.find((p) => p.type === "day")?.value;
-	return `${year}-${month}-${day}`;
+	const year = Number(parts.find((p) => p.type === "year")?.value);
+	const month = Number(parts.find((p) => p.type === "month")?.value);
+	const day = Number(parts.find((p) => p.type === "day")?.value);
+	const hour = Number(parts.find((p) => p.type === "hour")?.value);
+	return { year, month, day, hour };
+}
+
+function toLocalDateString(date, timeZone) {
+	const { year, month, day } = getDateParts(date, timeZone);
+	return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function toLocalHourString(date, timeZone) {
+	const { year, month, day, hour } = getDateParts(date, timeZone);
+	return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}`;
 }
 
 registerElement("Calendar", STWCalendar);

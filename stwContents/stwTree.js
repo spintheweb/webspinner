@@ -29,7 +29,7 @@ class STWTree extends STWContent {
 		const { settings } = await layout.render(fields, initialPlaceholders, session, "cell", this.uuid);
 		const pathField = String(settings.get("field") || "path");
 		if (!this.isHierarchicalData(records.rows) && !fields.includes(pathField))
-			throw new Error("In order to construct a tree from flat data, 'field' must be set to a valid field name containing path information&mdash;the path separator must be /.");
+			throw new Error("In order to construct a tree from flat data, 'field' must be set to a valid field name containing path information — the path separator must be /.");
 		const treeData = this.isHierarchicalData(records.rows) ? records.rows[0] : this.buildTreeFromPaths(records.rows, pathField);
 		const escapeAttribute = value => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 		const renderNode = async (node, depth = 0, key = "") => {
@@ -101,9 +101,9 @@ class STWTree extends STWContent {
 		scroller._stwTreeSave = setTimeout(save, 100);
 	}, { passive: true });
 	article.addEventListener("click", event => {
-		event.stopImmediatePropagation();
 		const li = event.target.closest("li");
 		if (!li) return;
+		event.stopImmediatePropagation();
 		event.currentTarget.querySelector("div.stwSelected")?.classList.remove("stwSelected");
 		li.firstElementChild?.classList.add("stwSelected");
 		const toggle = toggleOf(li);
@@ -130,7 +130,7 @@ class STWTree extends STWContent {
 	buildTreeFromPaths(rows, pathField) {
 		const root = { children: [] };
 		const nodeMap = new Map();
-		const sortedRows = rows.sort((a, b) => {
+		const sortedRows = [...rows].sort((a, b) => {
 			const pathA = a[pathField] || "";
 			const pathB = b[pathField] || "";
 			return pathA.localeCompare(pathB);

@@ -61,22 +61,23 @@ class STWResource extends STWContent {
 		if (!(this.isVisible(session) & 1) || (ref && !(ref.isVisible(session) & 1)))
 			return secureResponse(null, { status: 204 });
 		const { ext, contentType } = this.resolveMime(session);
+		const effective = ref || this;
 		const url = encodeURI(this.pathname(session));
 		let body;
 		if (ext === ".js" || ext === ".mjs") {
-			body = `<article id="${this.uuid}" data-sequence="${this.sequence}"><script src="${url}"></script></article>`;
+			body = `<article id="${this.uuid}" data-sequence="${effective.sequence}"><script src="${url}"></script></article>`;
 		} else if (ext === ".css") {
-			body = `<article id="${this.uuid}" data-sequence="${this.sequence}"><link rel="stylesheet" href="${url}"></article>`;
+			body = `<article id="${this.uuid}" data-sequence="${effective.sequence}"><link rel="stylesheet" href="${url}"></article>`;
 		} else {
 			const raw = localizedValue(this.layout, session, this.getLocalizationDefaultLanguage(session)) ?? "";
 			const inner = contentType.startsWith("text/html") ? raw : `<pre>${escapeHtml(raw)}</pre>`;
-			body = `<article tabindex="0" id="${this.uuid}" data-sequence="${this.sequence}" class="${(ref || this).cssClass || "stwResource"}">${inner}</article>`;
+			body = `<article tabindex="0" id="${this.uuid}" data-sequence="${effective.sequence}" class="${effective.cssClass || "stwResource"}">${inner}</article>`;
 		}
 		return secureResponse(JSON.stringify({
 			method: "PUT",
 			id: this.uuid,
-			section: (ref || this).section,
-			sequence: (ref || this).sequence,
+			section: effective.section,
+			sequence: effective.sequence,
 			body
 		}), { headers: { "Content-Type": "application/json" } });
 	}

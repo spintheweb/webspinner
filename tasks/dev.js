@@ -12,7 +12,6 @@
  */
 import { watch } from "node:fs";
 import { copyFile, mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 // Import the merge-css watcher as a promise
 import "./merge-css.js";
@@ -32,26 +31,36 @@ watch(clientSourceDir, (_event, filename) => {
 });
 console.log(`Watching ${clientSourceDir} for JS changes...`);
 
-const schemaSource = fileURLToPath(new URL("../../schemas/wbol.xsd", import.meta.url));
-const schemaTarget = fileURLToPath(new URL("../public/schemas/wbol.xsd", import.meta.url));
-const schemaSourceDirectory = dirname(schemaSource);
+const SCHEMA_FILES = [
+	"wbol.xsd",
+	"wbpl.ebnf",
+	"wbll.ebnf",
+	"wbpl-builtins.json",
+	"wbll-catalog.json",
+	"connectors.schema.json"
+];
+const schemaSourceDirectory = fileURLToPath(new URL("../../schemas", import.meta.url));
+const schemaTargetDirectory = fileURLToPath(new URL("../public/schemas", import.meta.url));
 let schemaCopyTimer;
 
-async function copyWbolSchema() {
-	await mkdir(dirname(schemaTarget), { recursive: true });
-	await copyFile(schemaSource, schemaTarget);
-	console.log(`Copied WBOL schema to ${schemaTarget}`);
+async function copySchemas() {
+	await mkdir(schemaTargetDirectory, { recursive: true });
+	for (const file of SCHEMA_FILES) {
+		await copyFile(`${schemaSourceDirectory}/${file}`, `${schemaTargetDirectory}/${file}`);
+	}
+	console.log(`Copied ${SCHEMA_FILES.length} schema artifacts to ${schemaTargetDirectory}`);
 }
 
-await copyWbolSchema();
+await copySchemas();
 watch(schemaSourceDirectory, (_event, filename) => {
-	if (filename?.toString() !== "wbol.xsd") return;
+	const name = filename?.toString();
+	if (!name || !SCHEMA_FILES.includes(name)) return;
 	if (schemaCopyTimer) clearTimeout(schemaCopyTimer);
 	schemaCopyTimer = setTimeout(() => {
 		schemaCopyTimer = undefined;
-		void copyWbolSchema().catch((error) => console.error("WBOL schema copy failed:", error));
+		void copySchemas().catch((error) => console.error("Schema sync failed:", error));
 	}, 200);
 });
-console.log(`Watching ${schemaSource} for changes...`);
+console.log(`Watching ${schemaSourceDirectory} for schema changes...`);
 
 console.log("Development tasks started. Watching for changes...");

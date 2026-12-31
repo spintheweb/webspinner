@@ -420,9 +420,10 @@ function parseConnectorConnection(rawConnection = "") {
 function resolveConnectorConfiguration(configuration) {
 	if (!configuration || typeof configuration !== "object") return configuration;
 	const parsed = parseConnectorConnection(configuration.connection ?? "");
-	const password = configuration.passwordEnv ? envGet(configuration.passwordEnv) : configuration.password;
+	const { password: rawPassword, ...rest } = configuration;
+	const password = configuration.passwordEnv ? envGet(configuration.passwordEnv) : rawPassword;
 	return {
-		...configuration,
+		...rest,
 		...parsed,
 		...(password !== undefined ? { password } : {})
 	};
@@ -635,6 +636,24 @@ function connectorErrorMessage(error) {
 	return String(error);
 }
 
+function clearOAuthCacheForConnector(id) {
+	for (const key of oauthTokens.keys()) {
+		try {
+			if (JSON.parse(key)[0] === id) oauthTokens.delete(key);
+		} catch {
+			// Ignore malformed cache keys
+		}
+	}
+	for (const key of oauthTokenRequests.keys()) {
+		try {
+			if (JSON.parse(key)[0] === id) oauthTokenRequests.delete(key);
+		} catch {
+			// Ignore malformed cache keys
+		}
+	}
+	oauthGeneration++;
+}
+
 function connectorReloadErrorMessages(error) {
 	if (error instanceof AggregateError && error.errors.length) {
 		return error.errors.flatMap(connectorReloadErrorMessages);
@@ -699,8 +718,11 @@ class STWConnectors {
 			throw error;
 		}
 	}
-	static async saveConfigurations(configurations) {
+	static async saveConfigurations(configurations, options = {}) {
 		validateConnectorIdentities(configurations);
+		const targetId = typeof options?.targetId === "string" && options.targetId.length > 0
+			? options.targetId
+			: null;
 		const path = envGet("CONNECTORS") || "./.data/connectors.json";
 		await mkdir(dirname(path), { recursive: true });
 		let previousConfiguration;
@@ -711,47 +733,138 @@ class STWConnectors {
 			previousConfiguration = null;
 		}
 		await writeFile(path, JSON.stringify(configurations, null, 2));
+		if (targetId !== null) {
+			const nextRaw = configurations.find((item) => item.id === targetId);
+			if (!this.#initializationPromise) {
+				try {
+					await this.initialize();
+					if (this.#initializationError) throw this.#initializationError;
+					if (nextRaw && this.#connectorErrors.has(targetId)) {
+						throw this.#connectorErrors.get(targetId);
+					}
+					return;
+				} catch (error) {
+					await this.#rollbackSavedConfigurations(path, previousConfiguration, error, true);
+				}
+			}
+			await this.#initializationPromise;
+			const previousConnector = this.connectors.get(targetId);
+			if (!nextRaw) {
+				this.connectors.delete(targetId);
+				this.connectorConfigs.delete(targetId);
+				this.#connectorErrors.delete(targetId);
+				this.#sqlReconnectPromises.delete(targetId);
+				clearOAuthCacheForConnector(targetId);
+				if (isDatabaseConnection(previousConnector)) {
+					try {
+						await closeDatabaseConnection(previousConnector);
+					} catch (closeError) {
+						console.warn(
+							`Connector "${targetId}" closed with error after deletion: ${connectorErrorMessage(closeError)}`
+						);
+					}
+				}
+				return;
+			}
+			let settings;
+			let nextEntry;
+			try {
+				({ settings, entry: nextEntry } = await this.#createRuntimeConnector(nextRaw));
+			} catch (error) {
+				const wrapped = new Error(
+					`Connector "${targetId}" failed to initialize: ${connectorErrorMessage(error)}`,
+					{ cause: error }
+				);
+				await this.#rollbackSavedConfigurations(path, previousConfiguration, wrapped, false);
+			}
+			if (SQL_CONNECTOR_TYPES.has(settings.type) || settings.type === "mongodb") {
+				this.connectorConfigs.set(targetId, settings);
+			} else {
+				this.connectorConfigs.delete(targetId);
+			}
+			this.connectors.set(targetId, nextEntry);
+			this.#connectorErrors.delete(targetId);
+			this.#sqlReconnectPromises.delete(targetId);
+			clearOAuthCacheForConnector(targetId);
+			if (isDatabaseConnection(previousConnector)) {
+				try {
+					await closeDatabaseConnection(previousConnector);
+				} catch (closeError) {
+					console.warn(
+						`Previous connection for connector "${targetId}" closed with error: ${connectorErrorMessage(closeError)}`
+					);
+				}
+			}
+			return;
+		}
 		try {
 			await this.resetRuntime();
 			await this.initialize(true);
 		} catch (error) {
-			const details = connectorReloadErrorMessages(error).join("; ");
-			let resetError;
+			await this.#rollbackSavedConfigurations(path, previousConfiguration, error, true);
+		}
+	}
+	static async #rollbackSavedConfigurations(path, previousConfiguration, error, reloadRuntime) {
+		const details = connectorReloadErrorMessages(error).join("; ");
+		let resetError;
+		if (reloadRuntime) {
 			try {
 				await this.resetRuntime();
 			} catch (error2) {
 				resetError = error2;
 			}
-			try {
-				if (previousConfiguration === null) {
-					await rm(path);
-				} else {
-					await writeFile(path, previousConfiguration);
-				}
-				await this.initialize();
-			} catch (restoreError) {
-				throw createConnectorReloadError(
-					details
-						? `${details} (previous configuration could not be restored)`
-						: "Connector reload failed and the previous configuration could not be restored",
-					{ errors: [error, ...resetError === void 0 ? [] : [resetError], restoreError] }
-				);
+		}
+		try {
+			if (previousConfiguration === null) {
+				await rm(path);
+			} else {
+				await writeFile(path, previousConfiguration);
 			}
-			if (resetError !== void 0) {
-				throw createConnectorReloadError(
-					details
-						? `${details} (previous configuration restored, but a connection did not close cleanly)`
-						: "Connector reload failed; the previous configuration was restored but a connection did not close cleanly",
-					{ errors: [error, resetError] }
-				);
-			}
+			if (reloadRuntime) await this.initialize();
+		} catch (restoreError) {
 			throw createConnectorReloadError(
 				details
-					? `${details} (previous configuration restored)`
-					: "Connector reload failed; the previous configuration was restored",
-				{ cause: error }
+					? `${details} (previous configuration could not be restored)`
+					: "Connector reload failed and the previous configuration could not be restored",
+				{ errors: [error, ...resetError === void 0 ? [] : [resetError], restoreError] }
 			);
 		}
+		if (resetError !== void 0) {
+			throw createConnectorReloadError(
+				details
+					? `${details} (previous configuration restored, but a connection did not close cleanly)`
+					: "Connector reload failed; the previous configuration was restored but a connection did not close cleanly",
+				{ errors: [error, resetError] }
+			);
+		}
+		throw createConnectorReloadError(
+			details
+				? `${details} (previous configuration restored)`
+				: "Connector reload failed; the previous configuration was restored",
+			{ cause: error }
+		);
+	}
+	static async #createRuntimeConnector(rawSettings) {
+		const settings = resolveConnectorConfiguration(rawSettings);
+		let entry;
+		switch (settings.type) {
+			case "api":
+			case "imap":
+			case "smtp":
+			case "node":
+			case "fs":
+				entry = settings;
+				break;
+			case "mysql":
+			case "postgres":
+			case "mssql":
+			case "mongodb":
+				entry = await this.connectDatabase(settings);
+				break;
+			default:
+				throw new TypeError(`Unsupported connector type: ${settings.type}`);
+		}
+		return { settings, entry };
 	}
 	static async resetRuntime() {
 		const closeErrors = [];
@@ -1311,6 +1424,9 @@ function requireSqlConnection(name, connection) {
 	return connection;
 }
 async function createDatabaseConnection(settings) {
+	if (settings.passwordEnv && (typeof settings.password !== "string" || !settings.password)) {
+		throw new TypeError(`Environment variable ${settings.passwordEnv} is not set`);
+	}
 	switch (settings.type) {
 		case "mysql": {
 			const client = createPool({

@@ -11,7 +11,7 @@ import { existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSy
 import { dirname, join, resolve } from "node:path";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { envGet } from "./stwConfig.js";
-import { isProtectedWebbaselet, markWebbaseletPersisted, webbaseletKind } from "./stwWebbaselets.js";
+import { isProtectedWebbaselet, markWebbaseletPersisted, webbaseletKind, webbaseletPath } from "./stwWebbaselets.js";
 import { linkedRoot } from "./stwLinkedWebbaselets.js";
 import { WBOL } from "./stwWBOL.js";
 import { newId } from "./stwIds.js";
@@ -85,8 +85,8 @@ function sourceFor(uuid, { webbaseOnly = false } = {}) {
 	const matches = [];
 	const paths = [...new Set([
 		webbaseConfigured,
-		envGet("COMMON_WEBBASELET") || "./webbaselets/stwCommon.wbol",
-		envGet("STUDIO_WEBBASELET") || "./webbaselets/stwStudio.wbol"
+		webbaseletPath("common"),
+		webbaseletPath("studio")
 	].filter((path) => !/^https?:\/\//i.test(path)).map((path) => resolve(path)))].filter(existsSync);
 	for (const path of paths) {
 		const source = readFileSync(path, "utf8");

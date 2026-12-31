@@ -1,0 +1,90 @@
+/*
+ * Spin the Web — Webbase Layout Language (WBLL) Grammar
+ * Version: WBLL 1.0
+ * Canonical URI: https://spintheweb.org/schemas/wbll.ebnf
+ * Notation: W3C EBNF (XML 1.0, Section 6)
+ * Authority: ADR-0001; book/part2-framework/wbll.tex; book/appendices/wbll-tokens.tex;
+ *            webspinner/stwComponents/stwWBLL.js
+ * License: Apache-2.0
+ *
+ * Semantic notes:
+ * - WBLL is tokenized sequentially; any non-whitespace character not starting a valid
+ *   comment or token is a syntax error.
+ * - Inside ArgList ('...'), positional arguments are separated by ';' and evaluated with
+ *   WBPL at render time. Standard arguments do not support escaped single quotes (use HTML
+ *   entities or double quotes); ScriptToken j('...') supports backslash-escaped quotes (\').
+ * - Symbol semantics, cursor-advancement rules, and content-type applicability of \s('...')
+ *   settings are specified in wbll-catalog.json (https://spintheweb.org/schemas/wbll-catalog.json).
+ */
+
+Layout              ::= (Whitespace | Comment | Token)*
+
+Whitespace          ::= (#x09 | #x0A | #x0D | #x20)+
+
+Comment             ::= LineComment | BlockComment
+LineComment         ::= '//' (Char - (#x0A | #x0D))*
+BlockComment        ::= '/*' ((Char - '*') | ('*' (Char - '/')))* '*/'
+
+Token               ::= CursorShift
+                      | FlowBreak
+                      | ModifierRequired
+                      | ModifierOptional
+                      | ScriptToken
+                      | SymbolOptional
+                      | SymbolRequired
+
+CursorShift         ::= '<'+ | '>'+
+
+FlowBreak           ::= '\r'
+
+ModifierRequired    ::= ('\a' | '\A' | '\s') ArgList
+
+ModifierOptional    ::= ('\n' | '\t') ArgList?
+
+ScriptToken         ::= 'j' ScriptArg?
+ScriptArg           ::= "('" ScriptBody "')"
+ScriptBody          ::= ("\'" | ('\' (Char - "'")) | (Char - ('\' | "'")))*
+
+SymbolOptional      ::= [aAcCefhilmoOpquwxyz] ArgList?
+
+SymbolRequired      ::= [bdDnrsStvk] ArgList
+
+ArgList             ::= "('" ArgContent "')"
+ArgContent          ::= ((Char - "'") | ("'" (Char - ')')))*
+
+/* Structured argument sub-grammars (applied after WBPL expansion) */
+
+PositionalArgs      ::= ArgSegment (';' ArgSegment)*
+ArgSegment          ::= (Char - ';')*
+
+SettingsBody        ::= (Whitespace? SettingEntry)* Whitespace?
+SettingEntry        ::= SettingKey (Whitespace? '=' Whitespace? SettingValue)?
+SettingKey          ::= (Char - (Whitespace | '=' | '/' | '>'))+
+SettingValue        ::= ('"' (Char - '"')* '"')
+                      | ("'" (Char - "'")* "'")
+                      | (Char - (Whitespace | '>'))+
+
+AttrList            ::= (Whitespace? AttrEntry)* Whitespace?
+AttrEntry           ::= AttrName (Whitespace? '=' Whitespace? AttrValue)?
+AttrName            ::= [A-Za-z0-9:\-.]+
+AttrValue           ::= ('"' (Char - '"')* '"')
+                      | ("'" (Char - "'")* "'")
+                      | (Char - (Whitespace | '"' | "'" | '=' | '<' | '>' | '`'))+
+
+ChoiceSource        ::= InlineChoice | ConnectorChoice
+InlineChoice        ::= ('1' | '2' | '3') (';' ArgSegment)+
+ConnectorChoice     ::= ConnectorId ';' ArgSegment
+ConnectorId         ::= [A-Za-z0-9_-]+
+
+NumberMask          ::= MaskText? [0#,]+ ('.' [0#]+)? MaskText?
+MaskText            ::= (Char - [0#,.])+
+
+DateMask            ::= (DateQuoted | DateToken | Char)*
+DateQuoted          ::= ('"' (Char - '"')* '"') | ("'" (Char - "'")* "'")
+DateToken           ::= 'dddd' | 'ddd' | 'dd' | 'd'
+                      | 'MMMM' | 'MMM' | 'MM' | 'M'
+                      | 'yyyy' | 'yy'
+                      | 'HH' | 'H' | 'hh' | 'h'
+                      | 'mm' | 'm' | 'ss' | 's'
+
+Char                ::= #x09 | #x0A | #x0D | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]

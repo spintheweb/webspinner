@@ -85,13 +85,13 @@
 
 	<xs:simpleType name="WebbaseUuidType">
 		<xs:restriction base="xs:token">
-			<xs:pattern value="w[0-9A-Za-z]+" />
+			<xs:pattern value="w[0-9A-Za-z]{22}" />
 		</xs:restriction>
 	</xs:simpleType>
 
 	<xs:simpleType name="AreaUuidType">
 		<xs:restriction base="xs:token">
-			<xs:pattern value="a[0-9A-Za-z]+" />
+			<xs:pattern value="a[0-9A-Za-z]{22}" />
 		</xs:restriction>
 	</xs:simpleType>
 
@@ -101,13 +101,13 @@
 
 	<xs:simpleType name="PageUuidType">
 		<xs:restriction base="xs:token">
-			<xs:pattern value="p[0-9A-Za-z]+" />
+			<xs:pattern value="p[0-9A-Za-z]{22}" />
 		</xs:restriction>
 	</xs:simpleType>
 
 	<xs:simpleType name="ContentUuidType">
 		<xs:restriction base="xs:token">
-			<xs:pattern value="c[0-9A-Za-z]+" />
+			<xs:pattern value="c[0-9A-Za-z]{22}" />
 		</xs:restriction>
 	</xs:simpleType>
 

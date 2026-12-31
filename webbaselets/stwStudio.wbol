@@ -51,8 +51,18 @@ async function _stwStudioLoadMessages() {
 	const data = await _stwStudioFetch("/stws/messages.json");
 	if (data && typeof data === "object" && !Array.isArray(data)) {
 		stwStudioMessages = Object.assign(Object.create(null), data);
+		_stwStudioUpdateSplitterLabels();
 	}
 	return stwStudioMessages;
+}
+
+function _stwStudioUpdateSplitterLabels() {
+	if (typeof document === "undefined") return;
+	const frame = document.getElementById("frame");
+	const leftBar = frame?.querySelector("#leftPanel + .stwStudioSplitter");
+	const rightBar = frame?.querySelector("#main + .stwStudioSplitter");
+	if (leftBar) leftBar.setAttribute("aria-label", _stwStudioMsg("splitter.leftWidth"));
+	if (rightBar) rightBar.setAttribute("aria-label", _stwStudioMsg("splitter.rightWidth"));
 }
 
 function _stwStudioMsg(key, params) {
@@ -80,6 +90,12 @@ function _stwStudioMessage(message, severity = "info") {
 	if (typeof stwMessage === "function") return stwMessage(text, severity);
 	window.alert(text);
 	return false;
+}
+
+function _stwStudioConfirm(message, severity = "question") {
+	const text = message instanceof Error ? message.message : String(message ?? "");
+	if (typeof stwConfirm === "function") return stwConfirm(text, severity);
+	return Promise.resolve(Boolean(window.confirm(text)));
 }
 
 function _stwStudioReportError(error) {
@@ -157,7 +173,7 @@ function _stwStudioSyncUrl(loaded = false) {
 	}
 }
 
-function _stwStudioChangeLanguage(url) {
+async function _stwStudioChangeLanguage(url) {
 	const frame = _stwStudioFrame();
 	if (stwStudioLanguageSwitchPending) return;
 	if (!frame?.contentWindow || !URL.canParse(url, window.location.origin)) {
@@ -173,7 +189,7 @@ function _stwStudioChangeLanguage(url) {
 		document.querySelector("[data-ai-input]")?.value.trim() ||
 		document.querySelector('[data-ai-action="stop"]') ||
 		stwStudioOpeningEditors.size;
-	if (openWork && !window.confirm(_stwStudioMsg("lang.switchConfirm"))) return;
+	if (openWork && !(await _stwStudioConfirm(_stwStudioMsg("lang.switchConfirm"), "warning"))) return;
 	stwStudioLanguageSwitchPending = true;
 	try {
 		frame.contentWindow.postMessage({ type: "stwStudio:changeLanguage", url: destination.href }, window.location.origin);
@@ -746,19 +762,105 @@ new MutationObserver(records => {
 let stwStudioWBLLMode;
 let stwStudioJSONataMode;
 let stwStudioXPathMode;
-const stwStudioWBLLSymbols = [
-	["a", "Link"], ["A", "External link"], ["b", "Button"], ["c", "Checkbox"],
-	["d", "Select with blank"], ["D", "Select"], ["e", "Input"], ["f", "Field"],
-	["h", "Hidden input"], ["i", "Image"], ["j", "JavaScript"], ["k", "Placeholder"],
-	["l", "Label"], ["L", "Label"], ["m", "Multiline input"], ["n", "Choice"],
-	["o", "Content"], ["O", "Embed"], ["p", "Parameter"], ["q", "Query"],
-	["r", "Radio"], ["s", "Multiple select with blank"], ["S", "Multiple select"],
-	["t", "Text"], ["u", "File input"], ["v", "Value"], ["w", "Password input"],
-	["x", "X axis"], ["y", "Y axis"], ["z", "Z axis"],
-	["\\a", "Attributes"], ["\\A", "Line attributes"], ["\\s", "Settings"],
-	["\\r", "Carriage return"], ["\\n", "New line"], ["\\t", "Tab"],
-	["<", "Previous field"], [">", "Next field"]
+let stwStudioSchemaCatalogsPromise;
+const stwStudioConnectorSchemas = new Map();
+const stwStudioSQLKeywords = [
+	"SELECT", "DISTINCT", "FROM", "WHERE", "JOIN", "INNER JOIN", "LEFT JOIN", "RIGHT JOIN",
+	"FULL OUTER JOIN", "CROSS JOIN", "ON", "GROUP BY", "HAVING", "ORDER BY", "ASC", "DESC",
+	"LIMIT", "OFFSET", "TOP", "AS", "AND", "OR", "NOT", "IN", "EXISTS", "IS NULL", "IS NOT NULL",
+	"LIKE", "ILIKE", "BETWEEN", "CASE", "WHEN", "THEN", "ELSE", "END", "INSERT INTO", "VALUES",
+	"UPDATE", "SET", "DELETE FROM", "UNION", "UNION ALL", "WITH", "COUNT", "SUM", "AVG", "MIN",
+	"MAX", "COALESCE", "CAST", "EXEC", "CALL"
 ];
+
+function _stwStudioLoadSchemaCatalogs() {
+	if (!stwStudioSchemaCatalogsPromise) {
+		stwStudioSchemaCatalogsPromise = Promise.all([
+			fetch("/schemas/wbll-catalog.json").then(r => r.ok ? r.json() : null).catch(() => null),
+			fetch("/schemas/wbpl-builtins.json").then(r => r.ok ? r.json() : null).catch(() => null)
+		]).then(([wbll, wbpl]) => ({
+			symbols: Array.isArray(wbll?.symbols) ? wbll.symbols : [],
+			modifiers: Array.isArray(wbll?.modifiers) ? wbll.modifiers : [],
+			settings: Array.isArray(wbll?.settings) ? wbll.settings : [],
+			actions: Array.isArray(wbll?.actions) ? wbll.actions : [],
+			membership: Array.isArray(wbll?.membershipExpressions) ? wbll.membershipExpressions : [],
+			builtins: Array.isArray(wbpl?.builtins) ? wbpl.builtins : []
+		}));
+	}
+	return stwStudioSchemaCatalogsPromise;
+}
+
+function _stwStudioIndexSchemaTree(root) {
+	const meta = String(root?.meta || "").toLowerCase();
+	const dialect = meta.startsWith("postgres") ? "postgres"
+		: meta.startsWith("mssql") ? "mssql"
+		: meta.startsWith("mysql") ? "mysql"
+		: "";
+	const tables = [];
+	const allColumns = [];
+	const unescape = value => String(value || "")
+		.replaceAll("&quot;", '"').replaceAll("&#39;", "'")
+		.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+	const walk = (node) => {
+		if (!node || typeof node !== "object") return;
+		if (node.kind === "table" || node.kind === "view") {
+			const tableName = unescape(node.insert || node.name);
+			const columns = [];
+			for (const child of node.children || []) {
+				if (child?.kind !== "column") continue;
+				const colName = unescape(child.insert || child.name);
+				const colMeta = unescape(child.meta || "").replace(/\s+—.*$/, "");
+				const col = { name: colName, table: tableName, meta: colMeta || tableName };
+				columns.push(col);
+				allColumns.push(col);
+			}
+			tables.push({ name: tableName, kind: node.kind === "view" ? "View" : "Table", columns });
+			return;
+		}
+		for (const child of node.children || []) walk(child);
+	};
+	walk(root);
+	return { dialect, tables, allColumns };
+}
+
+function _stwStudioGetConnectorSchema(connectorId, force = false) {
+	const id = String(connectorId || "").trim();
+	if (!id || ["json", "wbol", "node"].includes(id)) return Promise.resolve(null);
+	if (force) stwStudioConnectorSchemas.delete(id);
+	if (!stwStudioConnectorSchemas.has(id)) {
+		const promise = _stwStudioFetch(`/wbol/query-builder/schema?connector=${encodeURIComponent(id)}`)
+			.then(tree => _stwStudioIndexSchemaTree(tree))
+			.catch(() => null);
+		stwStudioConnectorSchemas.set(id, promise);
+	}
+	return stwStudioConnectorSchemas.get(id);
+}
+
+function _stwStudioFormatSqlIdent(name, dialect, alreadyQuoted) {
+	if (alreadyQuoted) return name;
+	if (dialect === "postgres") {
+		return name.split(".").map(part => /^[a-z_][a-z0-9_]*$/.test(part) ? part : `"${part}"`).join(".");
+	}
+	return name;
+}
+
+function _stwStudioExtractSqlAliases(sql) {
+	const aliases = new Map();
+	const clean = ident => ident.replace(/["`\[\]]/g, "");
+	const re = /\b(?:FROM|JOIN|UPDATE|INTO)\s+((?:["`\[][^"`\]]+["`\]]|[A-Za-z_][A-Za-z0-9_$]*)(?:\.(?:["`\[][^"`\]]+["`\]]|[A-Za-z_][A-Za-z0-9_$]*))?)(?:\s+(?:AS\s+)?([A-Za-z_][A-Za-z0-9_$]*))?/gi;
+	const stop = new Set(["WHERE", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "OUTER", "ON", "SET", "GROUP", "ORDER", "HAVING", "LIMIT", "OFFSET", "UNION", "VALUES", "SELECT", "AS"]);
+	for (const match of String(sql || "").matchAll(re)) {
+		const table = clean(match[1]);
+		const alias = match[2];
+		if (alias && !stop.has(alias.toUpperCase())) {
+			aliases.set(alias.toLowerCase(), table);
+		}
+		const short = table.includes(".") ? table.split(".").pop() : table;
+		aliases.set(table.toLowerCase(), table);
+		aliases.set(short.toLowerCase(), table);
+	}
+	return aliases;
+}
 
 function _stwStudioWBLLMode() {
 	if (stwStudioWBLLMode) return stwStudioWBLLMode;
@@ -768,7 +870,7 @@ function _stwStudioWBLLMode() {
 		constructor() {
 			super();
 			const argument = [
-				{ token: "constant.language", regex: "@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]" },
+				{ token: "constant.language", regex: "@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]" },
 				{ token: "string", regex: "\\\\@" },
 				{ token: "string", regex: "'\\)", next: "start" },
 				{ token: "string", regex: "." }
@@ -778,8 +880,8 @@ function _stwStudioWBLLMode() {
 					{ token: "comment", regex: "//.*$" },
 					{ token: "comment", regex: "/\\*", next: "comment" },
 					{ token: ["keyword", "string"], regex: "(j)(\\(')", next: "scriptArgument" },
-					{ token: ["keyword", "string"], regex: "(\\\\[aAsnt]|[aAcefhilLmoOpquwxyzbdDnrsStvk])(\\(')", next: "argument" },
-					{ token: "keyword", regex: "\\\\[aAsrnt]|[aAcefhilLmoOpquwxyzjbdDnrsStvk]|[<>]+" },
+					{ token: ["keyword", "string"], regex: "(\\\\[aAsnt]|[aAcCefhilmoOpquwxyzbdDnrsStvk])(\\(')", next: "argument" },
+					{ token: "keyword", regex: "\\\\[aAsrnt]|[aAcCefhilmoOpquwxyzjbdDnrsStvk]|[<>]+" },
 					{ token: "text", regex: "\\s+" },
 					{ token: "invalid", regex: "." }
 				],
@@ -820,7 +922,7 @@ function _stwStudioJSONataMode() {
 					{ token: "comment", regex: "/\\*", next: "comment" },
 					{ token: "string", regex: '"(?:\\\\.|[^"\\\\])*"' },
 					{ token: "string", regex: "'(?:\\\\.|[^'\\\\])*'" },
-					{ token: "constant.language", regex: "@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]" },
+					{ token: "constant.language", regex: "@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]" },
 					{ token: "variable.language", regex: "\\$[a-zA-Z_][a-zA-Z0-9_]*|\\$" },
 					{ token: "keyword", regex: "\\b(?:and|or|in|function|true|false|null)\\b" },
 					{ token: "keyword.operator", regex: ":=|~>|\\.\\." },
@@ -858,7 +960,7 @@ function _stwStudioXPathMode() {
 					{ token: "comment", regex: "\\(:", next: "comment" },
 					{ token: "string", regex: '"[^"]*"' },
 					{ token: "string", regex: "'[^']*'" },
-					{ token: "constant.language", regex: "@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]" },
+					{ token: "constant.language", regex: "@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]" },
 					{ token: "keyword", regex: "\\b(?:ancestor|ancestor-or-self|attribute|child|descendant|descendant-or-self|following|following-sibling|namespace|parent|preceding|preceding-sibling|self)::" },
 					{ token: "variable.language", regex: "\\$[a-zA-Z_][a-zA-Z0-9_.-]*" },
 					{ token: "variable.parameter", regex: "@[a-zA-Z_*][a-zA-Z0-9_.:-]*" },
@@ -912,54 +1014,263 @@ function _stwStudioAceCompletionParent(editor, parent) {
 	if (editor.completer.popup?.container) parent.append(editor.completer.popup.container);
 }
 
+function _stwStudioFormatWBLLSignature(entry, displayToken) {
+	const args = Array.isArray(entry.positionalArgs) && entry.positionalArgs.length
+		? entry.positionalArgs.join(";")
+		: "";
+	if (!args) return displayToken;
+	return entry.argRequired ? `${displayToken}('${args}')` : `${displayToken}[('${args}')]`;
+}
+
+function _stwStudioBuildWBLLCompleter(getContentType) {
+	return {
+		identifierRegexps: [/[a-zA-Z_0-9$@-]/],
+		getCompletions(current, session, position, prefix, callback) {
+			_stwStudioLoadSchemaCatalogs().then(catalogs => {
+				const line = session.getLine(position.row);
+				const before = line.slice(0, position.column);
+				const previous = position.row ? session.getState(position.row - 1) : "start";
+				const state = session.getMode().getTokenizer().getLineTokens(before, previous).state;
+
+				// Inside arguments or scripts: WBPL built-ins, \s(...) settings, b(...) actions, or active parameter hint.
+				if (state !== "start") {
+					const items = [];
+					if (prefix.startsWith("@") || /@{1,2}$/.test(before)) {
+						const atPrefix = prefix.toLowerCase();
+						for (const b of catalogs.builtins) {
+							if (!atPrefix || b.name.toLowerCase().startsWith(atPrefix)) {
+								items.push({ caption: b.name, value: b.name, meta: b.category || "builtin", docText: b.description, score: 120 });
+							}
+						}
+						return callback(null, items);
+					}
+					const upToCursor = session.getTextRange({ start: { row: Math.max(0, position.row - 10), column: 0 }, end: position });
+					const settingMatch = /\\s\('([^']*)$/.exec(upToCursor);
+					if (settingMatch) {
+						const inside = settingMatch[1];
+						if (/(?:visible|enabled)\s*=\s*["']?[^"'\s]*$/i.test(inside)) {
+							for (const expr of ["stwismember;", "stwisnotmember;"]) {
+								items.push({ caption: expr, value: expr, meta: "role check", score: 110 });
+							}
+						} else {
+							const contentType = String(getContentType?.() || "").toLowerCase();
+							for (const setting of catalogs.settings) {
+								if (!contentType || setting.contentTypes.includes("*") || setting.contentTypes.includes(contentType)) {
+									items.push({
+										caption: setting.key,
+										value: setting.valueType === "boolean" ? setting.key : `${setting.key}=""`,
+										meta: "setting",
+										docText: setting.description,
+										score: 100
+									});
+								}
+							}
+						}
+						return callback(null, items);
+					}
+					if (/\bb\('[^';]*;[^';]*$/.test(upToCursor)) {
+						for (const action of catalogs.actions) {
+							items.push({ caption: action, value: action, meta: "action", score: 100 });
+						}
+						return callback(null, items);
+					}
+					// Show the active symbol's positional parameter signature when completing inside its argument.
+					const openSym = /(\\[aAsnt]|[a-zA-Z])\('((?:[^']|'(?!\)))*)$/.exec(upToCursor);
+					if (openSym) {
+						const token = openSym[1];
+						const argIndex = openSym[2].split(";").length - 1;
+						const entry = catalogs.symbols.find(s => s.token === token)
+							|| catalogs.modifiers.find(m => m.token === token);
+						if (entry?.positionalArgs?.length) {
+							const params = entry.positionalArgs.map((p, idx) =>
+								idx === Math.min(argIndex, entry.positionalArgs.length - 1) ? `[${p}]` : p
+							).join(";");
+							items.push({
+								caption: `${token}('${params}')`,
+								value: prefix,
+								meta: `arg ${argIndex + 1}`,
+								docText: entry.description,
+								score: 90
+							});
+						}
+					}
+					return callback(null, items);
+				}
+
+				// Top-level WBLL token position: symbols and modifiers with parameter signatures from wbll-catalog.json.
+				const escaped = !prefix && before.endsWith("\\");
+				const head = prefix.slice(0, -1);
+				const last = prefix.slice(-1);
+				const allEntries = [
+					...catalogs.symbols.map(s => ({
+						token: s.token,
+						argRequired: s.argRequired,
+						positionalArgs: s.positionalArgs,
+						meta: s.category || "symbol",
+						docText: s.description
+					})),
+					...catalogs.modifiers.map(m => ({
+						token: m.token,
+						argRequired: m.argRequired,
+						positionalArgs: m.positionalArgs,
+						meta: "modifier",
+						docText: m.description
+					}))
+				];
+				const candidates = allEntries.filter(entry =>
+					escaped ? entry.token.startsWith("\\") : !last || entry.token.startsWith(last));
+				callback(null, candidates.map(entry => {
+					const bare = head + (escaped ? entry.token.slice(1) : entry.token);
+					return {
+						caption: _stwStudioFormatWBLLSignature(entry, bare),
+						value: bare,
+						meta: entry.meta,
+						docText: entry.docText,
+						score: 100
+					};
+				}));
+			}).catch(() => callback(null, []));
+		}
+	};
+}
+
+function _stwStudioBuildSQLCompleter(getConnector) {
+	return {
+		identifierRegexps: [/[a-zA-Z_0-9$@-]/],
+		getCompletions(current, session, position, prefix, callback) {
+			const connectorId = getConnector?.() || "";
+			Promise.all([
+				_stwStudioLoadSchemaCatalogs(),
+				_stwStudioGetConnectorSchema(connectorId)
+			]).then(([catalogs, schema]) => {
+				const line = session.getLine(position.row);
+				const before = line.slice(0, position.column);
+				const beforePrefix = prefix ? before.slice(0, -prefix.length) : before;
+				const alreadyQuoted = beforePrefix.endsWith('"');
+				const items = [];
+
+				// WBPL built-in placeholders when typing @ / @@
+				if (prefix.startsWith("@") || /@{1,2}$/.test(before)) {
+					const atPrefix = prefix.toLowerCase();
+					for (const b of catalogs.builtins) {
+						if (!atPrefix || b.name.toLowerCase().startsWith(atPrefix)) {
+							items.push({ caption: b.name, value: b.name, meta: b.category || "wbpl", docText: b.description, score: 180 });
+						}
+					}
+					return callback(null, items);
+				}
+
+				const dialect = schema?.dialect || "";
+				// Dot-qualified completion: alias.col, table.col, or schema.table
+				const dotMatch = /((?:["`\[][^"`\]]+["`\]]|[A-Za-z_][A-Za-z0-9_$]*)(?:\.(?:["`\[][^"`\]]+["`\]]|[A-Za-z_][A-Za-z0-9_$]*))?)\."?$/.exec(beforePrefix);
+				if (dotMatch && schema) {
+					const rawQual = dotMatch[1].replace(/["`\[\]]/g, "");
+					const qualLower = rawQual.toLowerCase();
+					const aliases = _stwStudioExtractSqlAliases(session.getValue());
+					const resolvedTable = aliases.get(qualLower);
+					const matchedTables = schema.tables.filter(t => {
+						const tLower = t.name.toLowerCase();
+						const tShort = tLower.includes(".") ? tLower.split(".").pop() : tLower;
+						return (resolvedTable && tLower === resolvedTable.toLowerCase()) || tLower === qualLower || tShort === qualLower;
+					});
+					if (matchedTables.length) {
+						for (const t of matchedTables) {
+							for (const col of t.columns) {
+								items.push({
+									caption: col.name,
+									value: _stwStudioFormatSqlIdent(col.name, dialect, alreadyQuoted),
+									meta: col.meta,
+									score: 200
+								});
+							}
+						}
+						return callback(null, items);
+					}
+					// Schema prefix match (e.g. SalesLT. -> Product, Customer...)
+					const schemaTables = schema.tables.filter(t => t.name.includes(".") && t.name.split(".")[0].toLowerCase() === qualLower);
+					if (schemaTables.length) {
+						for (const t of schemaTables) {
+							const shortName = t.name.split(".").slice(1).join(".");
+							items.push({
+								caption: shortName,
+								value: _stwStudioFormatSqlIdent(shortName, dialect, alreadyQuoted),
+								meta: t.kind,
+								score: 200
+							});
+						}
+						return callback(null, items);
+					}
+				}
+
+				// Tables, views, columns, and SQL keywords
+				if (schema) {
+					for (const t of schema.tables) {
+						items.push({
+							caption: t.name,
+							value: _stwStudioFormatSqlIdent(t.name, dialect, alreadyQuoted),
+							meta: t.kind,
+							score: 150
+						});
+					}
+					for (const col of schema.allColumns) {
+						items.push({
+							caption: col.name,
+							value: _stwStudioFormatSqlIdent(col.name, dialect, alreadyQuoted),
+							meta: col.meta,
+							score: 110
+						});
+					}
+				}
+				if (!alreadyQuoted) {
+					for (const kw of stwStudioSQLKeywords) {
+						items.push({ caption: kw, value: kw, meta: "SQL", score: 80 });
+					}
+				}
+				callback(null, items);
+			}).catch(() => callback(null, []));
+		}
+	};
+}
+
+function _stwStudioEnableCompleter(textarea, editor, completer, expectedModeId) {
+	_stwLoadScript("https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.3/ext-language_tools.min.js").then(() => {
+		if (!textarea.isConnected) return;
+		if (expectedModeId && editor.session.getMode().$id !== expectedModeId) return;
+		ace.require("ace/ext/language_tools");
+		editor.setOption("enableBasicAutocompletion", true);
+		editor.completers = [completer];
+		editor.completer ||= new (ace.require("ace/autocomplete").Autocomplete)();
+		_stwStudioAceCompletionParent(editor, editor.container.closest("dialog") || document.body);
+	}).catch(error => {
+		console.error("Could not load Ace completion:", error);
+		_stwStudioMessage(_stwStudioMsg("editor.wbllCompletionError", { message: error.message }), "error");
+	});
+}
+
+function _stwStudioSetupSQLCompletion(textarea, editor, getConnector) {
+	const completer = _stwStudioBuildSQLCompleter(getConnector);
+	void _stwStudioGetConnectorSchema(getConnector?.());
+	_stwStudioEnableCompleter(textarea, editor, completer, "ace/mode/sql");
+}
+
 function _stwStudioSetupWBLL(textarea, editor) {
 	const command = (textarea.name === "query" || textarea.name === "command") && textarea.dataset.stwEditor === "wbll";
 	if (textarea.name !== "layout" && !command) return;
 	const type = textarea.form?.querySelector('select[name="type"]');
 	const slug = textarea.form?.querySelector('input[name="slug"]');
 	if (!type && !command) return;
-	const completer = {
-		getCompletions(current, session, position, prefix, callback) {
-			const previous = position.row ? session.getState(position.row - 1) : "start";
-			const state = session.getMode().getTokenizer()
-				.getLineTokens(session.getLine(position.row).slice(0, position.column), previous).state;
-			if (state !== "start") return callback(null, []);
-			const before = session.getLine(position.row).slice(0, position.column);
-			const escaped = !prefix && before.endsWith("\\");
-			const head = prefix.slice(0, -1);
-			const last = prefix.slice(-1);
-			const candidates = stwStudioWBLLSymbols.filter(([symbol]) =>
-				escaped ? symbol.startsWith("\\") : !last || symbol.startsWith(last));
-			callback(null, candidates.map(([symbol, description]) => ({
-				caption: head + (escaped ? symbol.slice(1) : symbol),
-				value: head + (escaped ? symbol.slice(1) : symbol),
-				meta: description,
-				score: 1
-			})));
-		}
-	};
-	let languageToolsLoaded = false;
-	const update = () => {
+	const completer = _stwStudioBuildWBLLCompleter(() => type?.value || "");
+	const update = async () => {
 		const lang = command ? "wbll" : _stwStudioLayoutLanguage(type.value, slug?.value || "");
 		const wbll = lang === "wbll";
 		textarea.dataset.stwEditor = lang;
-		void window.stwSetEditorLanguage(textarea, lang);
+		await window.stwSetEditorLanguage(textarea, lang);
+		if (!textarea.isConnected) return;
 		if (!wbll) {
-			if (languageToolsLoaded) editor.setOption("enableBasicAutocompletion", false);
+			if (editor.completers) editor.setOption("enableBasicAutocompletion", false);
 			return;
 		}
-		_stwLoadScript("https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.3/ext-language_tools.min.js").then(() => {
-			languageToolsLoaded = true;
-			if (!textarea.isConnected || editor.session.getMode().$id !== "ace/mode/wbll") return;
-			ace.require("ace/ext/language_tools");
-			editor.setOption("enableBasicAutocompletion", true);
-			editor.completers = [completer];
-			editor.completer ||= new (ace.require("ace/autocomplete").Autocomplete)();
-			_stwStudioAceCompletionParent(editor, editor.container.closest("dialog") || document.body);
-		}).catch(error => {
-			console.error("Could not load WBLL completion:", error);
-			_stwStudioMessage(_stwStudioMsg("editor.wbllCompletionError", { message: error.message }), "error");
-		});
+		_stwStudioEnableCompleter(textarea, editor, completer, "ace/mode/wbll");
 	};
 	type?.addEventListener("change", update);
 	slug?.addEventListener("input", update);
@@ -1370,7 +1681,7 @@ async function _stwStudioMove(anchor, placement) {
 	const destination = _stwStudioMoveDestination(anchor, placement);
 	if (!destination) return;
 	const { option, ...body } = destination;
-	if (option && !window.confirm(_stwStudioMsg("option.addRefConfirm"))) return;
+	if (option && !(await _stwStudioConfirm(_stwStudioMsg("option.addRefConfirm")))) return;
 	const uuid = stwStudioMoveSource.uuid;
 	_stwStudioCancelMove();
 	try {
@@ -1699,10 +2010,10 @@ async function _stwStudioOptionsInit() {
 				changed();
 				render();
 			};
-			const removeOption = path => {
+			const removeOption = async path => {
 				if (readonly || saving) return;
 				const item = locate(path);
-				if (item.options?.length && !window.confirm(_stwStudioMsg("option.deleteConfirm"))) return;
+				if (item.options?.length && !(await _stwStudioConfirm(_stwStudioMsg("option.deleteConfirm"), "warning"))) return;
 				cancelMove();
 				const items = siblings(path);
 				items.splice(items.indexOf(item), 1);
@@ -2546,9 +2857,9 @@ function _stwStudioOptionEditorInit(token) {
 		try { context.apply(draft); dialog.close(); }
 		catch (error) { _stwStudioReportError(error); }
 	});
-	remove.addEventListener("click", event => {
+	remove.addEventListener("click", async event => {
 		event.preventDefault();
-		if (draft.options?.length && !window.confirm(_stwStudioMsg("option.deleteConfirm"))) return;
+		if (draft.options?.length && !(await _stwStudioConfirm(_stwStudioMsg("option.deleteConfirm"), "warning"))) return;
 		try { context.apply(draft, true); dialog.close(); }
 		catch (error) { _stwStudioReportError(error); }
 	});
@@ -2577,13 +2888,145 @@ function _stwStudioOptionVisibilityInit(token) {
 }
 
 const stwStudioQueryBuilders = new Map();
+const STW_STUDIO_QB_STORAGE_PREFIX = "stwStudio.qb.";
+let stwStudioConnectorMenuTarget = null;
+
+function _stwStudioQBLoadScratchpad(connector) {
+	if (!connector) return null;
+	try {
+		const raw = localStorage.getItem(`${STW_STUDIO_QB_STORAGE_PREFIX}${connector}`);
+		if (!raw) return null;
+		const data = JSON.parse(raw);
+		return data && typeof data === "object" ? data : null;
+	} catch {
+		return null;
+	}
+}
+
+function _stwStudioQBSaveScratchpad(context) {
+	if (!context?.standalone || !context.connector) return;
+	try {
+		const payload = {
+			command: _stwStudioQBGetCommand(context),
+			params: _stwStudioQBGetParams(context),
+			placeholders: Object.fromEntries(context.placeholderValues)
+		};
+		localStorage.setItem(`${STW_STUDIO_QB_STORAGE_PREFIX}${context.connector}`, JSON.stringify(payload));
+	} catch {
+		// Ignore storage quota or privacy restrictions
+	}
+}
+
+function _stwStudioOpenConnectorQueryBuilder(target) {
+	if (!target?.id) return;
+	const existing = [...stwStudioQueryBuilders.values()].find(item => item.standalone && item.connector === target.id);
+	if (existing?.dialog?.open) {
+		_stwStudioFocusDialog(existing.dialog);
+		return;
+	}
+	if (!_stwStudioConnected()) {
+		_stwStudioMessage(_stwStudioMsg("conn.unavailable"), "error");
+		return;
+	}
+	const saved = _stwStudioQBLoadScratchpad(target.id);
+	const initialCommand = typeof saved?.command === "string" ? saved.command : "";
+	const initialParams = typeof saved?.params === "string" ? saved.params : "";
+	const placeholderValues = new Map(
+		saved?.placeholders && typeof saved.placeholders === "object"
+			? Object.entries(saved.placeholders).map(([key, value]) => [key, String(value ?? "")])
+			: []
+	);
+	const token = crypto.randomUUID();
+	const context = {
+		token,
+		standalone: true,
+		queryTextarea: null,
+		paramsInput: null,
+		ownerDialog: null,
+		connector: target.id,
+		connectorLabel: target.name || target.id,
+		params: initialParams,
+		rawParams: initialParams,
+		language: target.language || "text",
+		initialCommand,
+		rawCommand: initialCommand,
+		previewWBPL: false,
+		suppressChange: false,
+		readonly: false,
+		placeholderValues,
+		renderedPlaceholderKeys: null,
+		running: false,
+		runGeneration: 0
+	};
+	stwStudioQueryBuilders.set(token, context);
+	_stwStudioSend("/stws/edit/query-builder", { stwQueryToken: token, connector: target.id });
+}
+
+function _stwStudioConnectorMenuClick(event) {
+	event.preventDefault();
+	event.stopPropagation();
+	const anchor = event.currentTarget.closest("li")?.querySelector("a[data-stw-connector]");
+	if (!anchor) return;
+	stwStudioConnectorMenuTarget = {
+		id: anchor.dataset.stwConnector,
+		name: anchor.textContent.trim() || anchor.dataset.stwConnector,
+		language: anchor.dataset.stwLanguage || "text"
+	};
+	stwOpenModalMenu("c6ConnMenu4R8tW2pK9vN3x", stwMenuPosition(event));
+}
+
+function _stwStudioPrepareConnectorMenu() {
+	const menu = document.getElementById("c6ConnMenu4R8tW2pK9vN3x");
+	const dialog = menu?.closest("dialog");
+	const target = stwStudioConnectorMenuTarget;
+	if (!dialog || !target) {
+		dialog?.close();
+		return;
+	}
+	for (const link of menu.querySelectorAll('a[href^="#stw-connector-"]')) {
+		const action = link.getAttribute("href").slice("#stw-connector-".length);
+		link.addEventListener("click", event => {
+			event.preventDefault();
+			dialog.close();
+			if (action === "schema") _stwStudioOpenConnectorQueryBuilder(target);
+			else if (action === "delete") void _stwStudioDeleteConnector(target);
+		});
+	}
+}
+
+async function _stwStudioDeleteConnector(target) {
+	if (!target?.id) return;
+	if (!_stwStudioConnected()) {
+		_stwStudioMessage(_stwStudioMsg("conn.unavailable"), "error");
+		return;
+	}
+	if (!(await _stwStudioConfirm(_stwStudioMsg("connector.deleteConfirm", { name: target.name || target.id }), "warning"))) return;
+	try {
+		await _stwStudioFetch(`/wbol/connectors/${encodeURIComponent(target.id)}`, "DELETE");
+		for (const ctx of stwStudioQueryBuilders.values()) {
+			if (ctx.standalone && ctx.connector === target.id && ctx.dialog?.open) {
+				ctx.standalone = false;
+				ctx.dialog.close();
+			}
+		}
+		try { localStorage.removeItem(`${STW_STUDIO_QB_STORAGE_PREFIX}${target.id}`); } catch {}
+		const openDialog = document.querySelector("#c2u2Flw6W2U9xibuP0SGltA")?.closest("dialog");
+		if (openDialog?.open && openDialog.querySelector('input[name="id"]')?.value === target.id) {
+			openDialog.close();
+		}
+		const connList = document.getElementById("c3Gqrbh4m2zi4TLz40zUWSI");
+		if (connList) _stwStudioSend("c3Gqrbh4m2zi4TLz40zUWSI", "");
+	} catch (error) {
+		_stwStudioReportError(error);
+	}
+}
 
 function _stwStudioQBExtractPlaceholders(text) {
 	if (!text) return [];
 	const cleaned = String(text).replace(/\\@/g, " ");
 	const seen = new Set();
 	const result = [];
-	for (const match of cleaned.matchAll(/@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]/g)) {
+	for (const match of cleaned.matchAll(/@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]/g)) {
 		const token = match[0];
 		const key = token.toLowerCase();
 		if (seen.has(key)) continue;
@@ -2603,7 +3046,7 @@ function _stwStudioQBEncodePayload(value) {
 
 function _stwStudioQBExpandPath(path, values) {
 	const raw = String(path || "/").trim() || "/";
-	const expanded = raw.replace(/@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]/g, token =>
+	const expanded = raw.replace(/@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_]/g, token =>
 		values.get(token.toLowerCase()) ?? "");
 	return expanded.startsWith("/") ? expanded : `/${expanded}`;
 }
@@ -2613,7 +3056,7 @@ function _stwStudioQBApplyWBPL(text, placeholders) {
 	const ESCAPED_AT = "\u0001", EMPTY = "\u0002", VALUED = "\u0003", AFTER = "\u0004", BEFORE = "\u0005";
 	let result = String(text).replace(/\\@/gm, ESCAPED_AT);
 	result = result.replace(
-		/(['"])(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\1\.\.\./gm,
+		/(['"])(@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\1\.\.\./gm,
 		(_, quote, ph) => {
 			const val = placeholders.get(ph.toLowerCase())?.toString() ?? "";
 			if (!val) return quote + EMPTY + quote;
@@ -2621,7 +3064,7 @@ function _stwStudioQBApplyWBPL(text, placeholders) {
 		}
 	);
 	result = result.replace(
-		/(['"])(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\1/gm,
+		/(['"])(@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])\1/gm,
 		(_, quote, ph) => {
 			const val = placeholders.get(ph.toLowerCase())?.toString() ?? "";
 			if (!val) return quote + EMPTY + quote;
@@ -2629,7 +3072,7 @@ function _stwStudioQBApplyWBPL(text, placeholders) {
 		}
 	);
 	result = result.replace(
-		/(@{1,3}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])/gm,
+		/(@{1,2}[a-zA-Z0-9_$.]*[a-zA-Z0-9_])/gm,
 		ph => {
 			const val = placeholders.get(ph.toLowerCase())?.toString() ?? "";
 			return val ? VALUED + val : EMPTY;
@@ -2769,6 +3212,7 @@ function _stwStudioQBSyncPlaceholders(token) {
 		input.setAttribute("aria-label", _stwStudioMsg("query.valueFor", { name }));
 		input.addEventListener("input", () => {
 			context.placeholderValues.set(key, input.value);
+			_stwStudioQBSaveScratchpad(context);
 			if (context.previewWBPL) _stwStudioQBRefreshWBPLPreview(token);
 		});
 		input.addEventListener("keydown", event => {
@@ -2831,6 +3275,7 @@ function _stwStudioQBRefreshSchema(token) {
 		_stwStudioMessage(_stwStudioMsg("conn.unavailable"), "error");
 		return;
 	}
+	if (context.connector) stwStudioConnectorSchemas.delete(context.connector);
 	const dd = context.article.querySelector('dt[data-ref="c7ItKXDErNNXNIMchSzFaxi"] + dd');
 	const target = dd?.querySelector("article");
 	if (!target) return;
@@ -2864,6 +3309,7 @@ async function _stwStudioQBRun(token) {
 		for (const input of container.querySelectorAll("input[data-qb-ph]"))
 			context.placeholderValues.set(input.dataset.qbPh, input.value);
 	}
+	_stwStudioQBSaveScratchpad(context);
 	const rightPane = context.article.querySelector(".stwStudioQBRight");
 	const resultsArticle = rightPane?.querySelector(":scope > article");
 	if (!resultsArticle) return;
@@ -3016,7 +3462,10 @@ function _stwStudioQueryBuilderInit(token) {
 			context.rawParams = paramsField.value;
 		}
 		clearTimeout(syncTimer);
-		syncTimer = setTimeout(() => _stwStudioQBSyncPlaceholders(token), 120);
+		syncTimer = setTimeout(() => {
+			_stwStudioQBSyncPlaceholders(token);
+			_stwStudioQBSaveScratchpad(context);
+		}, 120);
 	};
 	editorField.addEventListener("input", schedulePlaceholderSync);
 	if (paramsField) {
@@ -3042,6 +3491,7 @@ function _stwStudioQueryBuilderInit(token) {
 				editor.setReadOnly(context.readonly);
 			}
 			if (context.language === "wbll") _stwStudioSetupWBLL(editorField, editor);
+			else if (context.language === "sql") _stwStudioSetupSQLCompletion(editorField, editor, () => context.connector);
 			editor.commands.addCommand({
 				name: "stwStudioQBRunCommand",
 				bindKey: { win: "Ctrl-Enter|F5", mac: "Command-Enter|F5" },
@@ -3090,24 +3540,29 @@ function _stwStudioQueryBuilderInit(token) {
 		wbplBtn.classList.toggle("stwSelected", enabled);
 	});
 	if (okBtn) {
-		okBtn.disabled = context.readonly;
-		okBtn.addEventListener("click", () => {
-			if (context.readonly) return;
-			const value = _stwStudioQBGetCommand(context);
-			const paramsValue = _stwStudioQBGetParams(context);
-			if (context.queryTextarea.isConnected) {
-				context.queryTextarea.value = value;
-				context.queryTextarea.dispatchEvent(new Event("input", { bubbles: true }));
-				context.queryTextarea.dispatchEvent(new Event("change", { bubbles: true }));
-			}
-			if (context.paramsInput?.isConnected) {
-				context.paramsInput.value = paramsValue;
-				context.paramsInput.dispatchEvent(new Event("input", { bubbles: true }));
-				context.paramsInput.dispatchEvent(new Event("change", { bubbles: true }));
-			}
-			dialog.close();
-		});
+		if (context.standalone) {
+			okBtn.hidden = true;
+		} else {
+			okBtn.disabled = context.readonly;
+			okBtn.addEventListener("click", () => {
+				if (context.readonly) return;
+				const value = _stwStudioQBGetCommand(context);
+				const paramsValue = _stwStudioQBGetParams(context);
+				if (context.queryTextarea?.isConnected) {
+					context.queryTextarea.value = value;
+					context.queryTextarea.dispatchEvent(new Event("input", { bubbles: true }));
+					context.queryTextarea.dispatchEvent(new Event("change", { bubbles: true }));
+				}
+				if (context.paramsInput?.isConnected) {
+					context.paramsInput.value = paramsValue;
+					context.paramsInput.dispatchEvent(new Event("input", { bubbles: true }));
+					context.paramsInput.dispatchEvent(new Event("change", { bubbles: true }));
+				}
+				dialog.close();
+			});
+		}
 	}
+	if (cancelBtn && context.standalone) cancelBtn.textContent = _stwStudioMsg("query.close");
 	cancelBtn?.addEventListener("click", () => dialog.close());
 
 	dialog.addEventListener("keydown", event => {
@@ -3175,6 +3630,7 @@ function _stwStudioQueryBuilderInit(token) {
 
 	dialog.addEventListener("close", () => {
 		clearTimeout(syncTimer);
+		_stwStudioQBSaveScratchpad(context);
 		resultsObserver.disconnect();
 		sidebarObserver.disconnect();
 		ownerObserver.disconnect();
@@ -3300,6 +3756,13 @@ function _stwStudioPrepareCommandLanguage(dialog) {
 			if (current !== generation || !command.isConnected || connector.value !== selected) return;
 			const language = choices.find(item => item.id === selected)?.language || "text";
 			await window.stwSetEditorLanguage(command, language);
+			const host = command.nextElementSibling;
+			if (host?.classList.contains("stwCodeeditor") && window.ace) {
+				const editor = window.ace.edit(host);
+				if (language === "sql") _stwStudioSetupSQLCompletion(command, editor, () => connector.value);
+				else if (language === "wbll") _stwStudioSetupWBLL(command, editor);
+				else if (editor.completers) editor.setOption("enableBasicAutocompletion", false);
+			}
 		} catch (error) {
 			_stwStudioReportError(error);
 		}
@@ -3747,7 +4210,7 @@ function _stwStudioWarnSlugConflicts(result) {
 }
 
 async function _stwStudioExport(anchor) {
-	if (!window.confirm(_stwStudioMsg("tree.exportConfirm"))) return;
+	if (!(await _stwStudioConfirm(_stwStudioMsg("tree.exportConfirm"), "warning"))) return;
 	const result = await _stwStudioFetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/export`);
 	const name = (result.name || "element").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "") || "element";
 	const url = URL.createObjectURL(new Blob([result.wbol], { type: "application/xml;charset=utf-8" }));
@@ -3785,7 +4248,7 @@ function _stwStudioImport(anchor) {
 async function _stwStudioPaste(anchor) {
 	if (!stwStudioClipboard) return;
 	const { uuid, mode } = stwStudioClipboard;
-	if (mode === "cut" && !window.confirm(_stwStudioMsg("tree.moveAmbiguousConfirm"))) return;
+	if (mode === "cut" && !(await _stwStudioConfirm(_stwStudioMsg("tree.moveAmbiguousConfirm"), "warning"))) return;
 	_stwStudioWarnSlugConflicts(await _stwStudioFetch(
 		`/wbol/${encodeURIComponent(uuid)}/${mode === "cut" ? "move" : "copy"}`, "POST", { parentId: anchor.dataset.uuid }));
 	if (mode === "cut") stwStudioClipboard = undefined;
@@ -3795,11 +4258,11 @@ async function _stwStudioTreeAction(action, anchor) {
 	try {
 		if (action === "portal") _stwStudioPreviewElement(anchor);
 		else if (action === "approve") {
-			if (!window.confirm(_stwStudioMsg("tree.approveDevConfirm"))) return;
+			if (!(await _stwStudioConfirm(_stwStudioMsg("tree.approveDevConfirm")))) return;
 			await _stwStudioFetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/approve-development`, "POST", {});
 		}
 		else if (action === "verify") {
-			if (!window.confirm(_stwStudioMsg("tree.verifyConfirm"))) return;
+			if (!(await _stwStudioConfirm(_stwStudioMsg("tree.verifyConfirm")))) return;
 			await _stwStudioFetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}/verify`, "POST",
 				{ modified: Number(anchor.dataset.stwModified) });
 		}
@@ -3807,12 +4270,12 @@ async function _stwStudioTreeAction(action, anchor) {
 		else if (action === "import") _stwStudioImport(anchor);
 		else if (action === "link") _stwStudioSend("/stws/edit/webbaselet-link");
 		else if (action === "cut" || action === "copy") {
-			if (action === "copy" && !window.confirm(_stwStudioMsg("tree.copyConfirm"))) return;
+			if (action === "copy" && !(await _stwStudioConfirm(_stwStudioMsg("tree.copyConfirm")))) return;
 			stwStudioClipboard = { mode: action, uuid: anchor.dataset.uuid, type: anchor.dataset.stwType };
 			_stwStudioMoveStatus(action === "cut" ? _stwStudioMsg("tree.cutStatus") : _stwStudioMsg("tree.copiedStatus"));
 		} else if (action === "paste") await _stwStudioPaste(anchor);
 		else if (action === "delete") {
-			if (!window.confirm(_stwStudioMsg("tree.deleteConfirm"))) return;
+			if (!(await _stwStudioConfirm(_stwStudioMsg("tree.deleteConfirm"), "warning"))) return;
 			await _stwStudioFetch(`/wbol/${encodeURIComponent(anchor.dataset.uuid)}`, "DELETE");
 		} else {
 			_stwStudioSelectTreeAnchor(anchor);
@@ -4200,7 +4663,7 @@ function _stwSetupSplitters() {
 		rightBar.hidden = !rightVisible;
 		for (const [bar, value, other] of [[leftBar, leftWidth, rightVisible ? rightWidth : 0], [rightBar, rightWidth, actualLeftWidth]]) {
 			bar.setAttribute("aria-valuemin", String(Math.round(minimum)));
-			bar.setAttribute("aria-valuemax", String(Math.round(Math.min(maximum, available - other))));
+			bar.setAttribute("aria-valuemax", String(Math.round(Math.max(minimum, Math.min(maximum, available - other)))));
 			bar.setAttribute("aria-valuenow", String(Math.round(value)));
 		}
 	};
@@ -5324,7 +5787,7 @@ dialog.stwStudioAceFullscreen .stwCodeeditor {
 		grid-column: 5;
 	}
 
-	#rightPanel.stwStudioAssistantHidden > #c2qbIP9n0eN3sladhfm26yB {
+	#rightPanel.stwStudioAssistantHidden > .stwStudioAssistant {
 		display: none;
 	}
 
@@ -5335,15 +5798,24 @@ dialog.stwStudioAceFullscreen .stwCodeeditor {
 
 	.stwStudioSplitter {
 		position: relative;
+		z-index: 10;
+		grid-row: 1;
+		align-self: stretch;
+		justify-self: stretch;
 		background-color: var(--border);
 		cursor: ew-resize;
 		touch-action: none;
+	}
+
+	.stwStudioSplitter[hidden] {
+		display: none;
 	}
 
 	.stwStudioSplitter::before {
 		content: "";
 		position: absolute;
 		inset: 0 -4px;
+		cursor: ew-resize;
 	}
 
 	.stwStudioSplitter:hover,
@@ -7089,6 +7561,8 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 	"query.valueFor": "Value for {name}",
 	"query.noConnector": "Select a connector in the Content editor first.",
 	"query.titleNoConnector": "Query (No connector selected)",
+	"query.close": "Close",
+	"connector.deleteConfirm": "Delete connector \"{name}\"? This cannot be undone.",
 	"section.header": "Header",
 	"section.leftPanel": "Left panel",
 	"section.main": "Main",
@@ -7166,7 +7640,7 @@ dialog:has(> .stwStudioElementPickerDialog) > article > footer button {
 <template id="stwTplManifestPolicyItem"><div class="stwManifestPolicyItem"><input type="text" data-stw-policy-field="id" placeholder="Policy ID (e.g. GDPR, travel-policy)"><select data-stw-policy-field="category"><option value="">Category</option><option value="regulatory">regulatory</option><option value="trade">trade</option><option value="travel">travel</option><option value="service">service</option><option value="corporate">corporate</option><option value="security">security</option></select><input type="text" data-stw-policy-field="summary" placeholder="Summary (optional)"><input type="text" data-stw-policy-field="uri" placeholder="Policy URI (optional)"><button type="button" class="stwManifestBtn" data-stw-manifest-remove>Remove</button></div></template>
 <template id="stwTplManifestTagItem"><div class="stwManifestArrayItem"><input type="text" data-stw-tag-input placeholder="Tag"><button type="button" class="stwManifestBtn" data-stw-manifest-remove>Remove</button></div></template>
 <template id="stwTplManifestProvenance"><div class="stwManifestProvenance"></div></template>
-<template id="stwTplAssistantToggle"><dt class="stwStudioAssistantToggle"><button type="button" title="Show or hide AI Assistant" aria-label="Show or hide AI Assistant" aria-controls="c2qbIP9n0eN3sladhfm26yB"><i class="fa-light fa-2x fa-sparkles" aria-hidden="true"></i></button></dt></template>
+<template id="stwTplAssistantToggle"><dt class="stwStudioAssistantToggle"><button type="button" title="Show or hide AI Assistant" aria-label="Show or hide AI Assistant" aria-controls="c75TeuM2mX8shrmHxLIQpXW"><i class="fa-light fa-2x fa-sparkles" aria-hidden="true"></i></button></dt></template>
 <a id="stwStudioExportLink" hidden></a>
 <input type="file" id="stwStudioImportInput" accept=".wbol,application/xml,text/xml" hidden>]]></text></layout>
 		<metadata><text xml:lang="en">{
@@ -7451,16 +7925,17 @@ t(' ')\a('role="status"')]]></text>
 				<metadata><text xml:lang="en">{
 	"purpose": "In-tab preview viewer for image assets in the public directory.",
 	"domain": "studio"
-}</text></metadata></content><content uuid="c75TeuM2mX8shrmHxLIQpXW" ref="c2qbIP9n0eN3sladhfm26yB" origin="a1SbDf6uzrOfBICdIgscZx4" type="shortcut" section="rightPanel" class="stwStudioAssistant">
+}</text></metadata></content><content uuid="c75TeuM2mX8shrmHxLIQpXW" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" section="rightPanel" class="stwStudioAssistant" sequence="1">
 			<name>
 				<text xml:lang="en" slug="assistant-panel"><![CDATA[AI Assistant]]></text>
 			</name>
 		<metadata><text xml:lang="en">{
 	"purpose": "Right-panel shortcut mounting the AI Assistant inside Studio.",
-	"domain": "studio"
-}</text></metadata></content></children>
+	"domain": "studio",
+	"modified": "2026-12-30T07:52:04.729Z"
+}</text></metadata><layout><text xml:lang="en">\s('visible="@@stwallow_ai"')t('&lt;div class="stwAiShell stwStudioAssistantRoot" data-stw-assistant-root&gt;&lt;header class="stwAiHeader"&gt;&lt;span class="stwAiTitle"&gt;&lt;span&gt;AI ASSISTANT&lt;/span&gt;&lt;/span&gt;&lt;div class="stwAiHeaderActions"&gt;&lt;button type="button" class="stwAiIconBtn" data-ai-action="toggle-scope" title="Inspect webbase.wbol &amp;amp; connector schemas" aria-expanded="false"&gt;&lt;i class="fa-light fa-database" aria-hidden="true"&gt;&lt;/i&gt;&lt;span class="stwAiScopeCount" data-ai-scope-count&gt;&lt;/span&gt;&lt;/button&gt;&lt;button type="button" class="stwAiIconBtn" data-ai-action="reset" title="New conversation" aria-label="New conversation"&gt;&lt;i class="fa-light fa-pen-to-square" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;&lt;button type="button" class="stwAiIconBtn" data-ai-action="close" title="Close AI Assistant" aria-label="Close AI Assistant"&gt;&lt;i class="fa-light fa-xmark" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;/header&gt;&lt;div class="stwAiScopePanel" data-ai-scope-panel hidden&gt;&lt;div class="stwAiScopeHead"&gt;&lt;span&gt;&lt;i class="fa-light fa-shield-check" aria-hidden="true"&gt;&lt;/i&gt; &lt;strong&gt;webbase.wbol&lt;/strong&gt; &amp;amp; schemas only (no data)&lt;/span&gt;&lt;button type="button" class="stwAiMiniBtn" data-ai-action="refresh-schemas" title="Reload connector schemas"&gt;&lt;i class="fa-light fa-arrows-rotate" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;div class="stwAiScopeBody" data-ai-scope-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="stwAiThread" data-ai-thread role="log" aria-live="polite"&gt;&lt;/div&gt;&lt;div class="stwAiComposer"&gt;&lt;label class="stwAiConsent" data-ai-consent-row&gt;&lt;input type="checkbox" data-ai-consent&gt;&lt;span&gt;Share &lt;code&gt;webbase.wbol&lt;/code&gt; &amp;amp; connector schemas with local model&lt;/span&gt;&lt;/label&gt;&lt;div class="stwAiContextBar"&gt;&lt;span class="stwAiSelectedSlot" data-ai-selected&gt;&lt;span class="stwAiNoSelection" data-ai-no-selection&gt;No webbase element selected&lt;/span&gt;&lt;span class="stwAiChip" data-ai-chip hidden&gt;&lt;i class="fa-light fa-fw" data-ai-chip-icon aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-chip-name&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="stwAiScopePill" title="Restricted strictly to webbase.wbol and connector schemas"&gt;webbase.wbol&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiInputBox"&gt;&lt;textarea class="stwAiInput" data-ai-input rows="2" placeholder="Ask about webbase.wbol, schemas, WBLL, or request an edit…"&gt;&lt;/textarea&gt;&lt;button type="button" class="stwAiSendBtn" data-ai-action="send" title="Send (Enter)" aria-label="Send message"&gt;&lt;i class="fa-light fa-arrow-up" data-ai-icon-send aria-hidden="true"&gt;&lt;/i&gt;&lt;i class="fa-light fa-stop" data-ai-icon-stop aria-hidden="true" hidden&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;template data-stw-tpl="ai-scope-summary"&gt;&lt;div class="stwAiScopeSummary"&gt;&lt;span data-ai-scope-before&gt;&lt;/span&gt;&lt;code&gt;webbase.wbol&lt;/code&gt;&lt;span data-ai-scope-after&gt;&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-no-connectors"&gt;&lt;div class="stwAiScopeSummary"&gt;No connectors configured.&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-scope-item"&gt;&lt;div class="stwAiScopeItem"&gt;&lt;i class="fa-light fa-fw fa-plug" aria-hidden="true"&gt;&lt;/i&gt;&lt;strong data-ai-conn-id&gt;&lt;/strong&gt;&lt;span class="stwAiScopeMeta" data-ai-conn-meta&gt;&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-scope-err"&gt;&lt;span class="stwAiErrText"&gt;&lt;/span&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-disabled"&gt;&lt;div class="stwAiEmpty"&gt;&lt;i class="fa-light fa-2x fa-sparkles" aria-hidden="true"&gt;&lt;/i&gt;&lt;h3&gt;AI Assistant disabled&lt;/h3&gt;&lt;p data-ai-disabled-body&gt;Set ALLOW_AI=true in Webspinner configuration to enable the local Studio assistant.&lt;/p&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-hero"&gt;&lt;div class="stwAiEmpty"&gt;&lt;div class="stwAiHeroIcon"&gt;&lt;i class="fa-light fa-sparkles" aria-hidden="true"&gt;&lt;/i&gt;&lt;/div&gt;&lt;h3&gt;Webbase Assistant&lt;/h3&gt;&lt;p&gt;Works strictly on &lt;code&gt;webbase.wbol&lt;/code&gt; using your contents and connector schemas — never row data.&lt;/p&gt;&lt;div class="stwAiStarters"&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="Summarize the structure and contents of webbase.wbol"&gt;Summarize webbase.wbol structure&lt;/button&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="List the configured connectors and their available tables/schemas"&gt;Inspect connector schemas&lt;/button&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="Review the selected element and suggest improvements"&gt;Review selected element&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-msg-user"&gt;&lt;div class="stwAiMsg stwAiMsgUser"&gt;&lt;div class="stwAiMsgContext" data-ai-msg-context hidden&gt;&lt;i class="fa-light fa-at" aria-hidden="true"&gt;&lt;/i&gt; &lt;span data-ai-msg-context-name&gt;&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiMsgBody" data-ai-msg-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-msg-assistant"&gt;&lt;div class="stwAiMsg stwAiMsgAssistant"&gt;&lt;div class="stwAiAppliedBadge" data-ai-applied-badge hidden&gt;&lt;i class="fa-light fa-circle-check" aria-hidden="true"&gt;&lt;/i&gt; Saved to webbase.wbol&lt;/div&gt;&lt;div class="stwAiMsgBody" data-ai-msg-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-proposal"&gt;&lt;div class="stwAiProposal"&gt;&lt;div class="stwAiProposalHead"&gt;&lt;i class="fa-light fa-file-pen" aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-proposal-heading&gt;&lt;/span&gt;&lt;span data-ai-proposal-ref&gt;&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiProposalDiffs" data-ai-proposal-diffs&gt;&lt;/div&gt;&lt;div class="stwAiProposalActions"&gt;&lt;button type="button" class="stwAiBtnPrimary" data-ai-action="apply"&gt;&lt;i class="fa-light fa-check" aria-hidden="true"&gt;&lt;/i&gt; Apply&lt;/button&gt;&lt;button type="button" class="stwAiBtnGhost" data-ai-action="reject"&gt;Dismiss&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-diff"&gt;&lt;div class="stwAiDiff"&gt;&lt;div class="stwAiDiffField" data-ai-diff-field&gt;&lt;/div&gt;&lt;pre class="stwAiDiffDel" data-ai-diff-del hidden&gt;&lt;/pre&gt;&lt;pre class="stwAiDiffAdd" data-ai-diff-add hidden&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-thinking"&gt;&lt;div class="stwAiThinking"&gt;&lt;i class="fa-light fa-loader fa-spin" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;Thinking… (Esc to stop)&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-error"&gt;&lt;div class="stwAiError"&gt;&lt;i class="fa-light fa-triangle-exclamation" aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-error-text&gt;&lt;/span&gt;&lt;button type="button" data-ai-action="clear-error" aria-label="Dismiss error"&gt;&amp;times;&lt;/button&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-elem-ref"&gt;&lt;a href="#" class="stwAiElemRef"&gt;&lt;i class="fa-light fa-fw" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;&lt;/span&gt;&lt;/a&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-code-block"&gt;&lt;div class="stwAiCodeBlock"&gt;&lt;div class="stwAiCodeHead"&gt;&lt;span class="stwAiCodeLang"&gt;&lt;/span&gt;&lt;button type="button" class="stwAiCopyBtn" title="Copy code"&gt;&lt;i class="fa-light fa-copy" data-ai-copy-icon aria-hidden="true"&gt;&lt;/i&gt;&lt;i class="fa-light fa-check" data-ai-copied-icon aria-hidden="true" hidden&gt;&lt;/i&gt; &lt;span data-ai-copy-label&gt;Copy&lt;/span&gt;&lt;/button&gt;&lt;/div&gt;&lt;pre&gt;&lt;code&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-p"&gt;&lt;p&gt;&lt;/p&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-br"&gt;&lt;br&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-h3"&gt;&lt;h3&gt;&lt;/h3&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-h4"&gt;&lt;h4&gt;&lt;/h4&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-ul"&gt;&lt;ul&gt;&lt;/ul&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-ol"&gt;&lt;ol&gt;&lt;/ol&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-li"&gt;&lt;li&gt;&lt;/li&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-code"&gt;&lt;code&gt;&lt;/code&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-strong"&gt;&lt;strong&gt;&lt;/strong&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-em"&gt;&lt;em&gt;&lt;/em&gt;&lt;/template&gt;&lt;/div&gt;')j('_stwStudioAssistantInit()')</text></layout></content></children>
 		<metadata><text xml:lang="en">{
-	"modified": "2026-12-17T12:44:55.445Z"
+	"modified": "2026-12-30T07:49:08.311Z"
 }</text></metadata></page><area uuid="a5wXwkYIpPIMpKrI67gZJ23" origin="a1SbDf6uzrOfBICdIgscZx4">
 			<name><text xml:lang="en" slug="edit">WBOL Edit</text></name>
 			<children>
@@ -7513,6 +7988,18 @@ t(' ')\a('role="status"')]]></text>
 				<metadata><text xml:lang="en">{
 	"purpose": "Context menu for content option tree actions.",
 	"domain": "studio"
+}</text></metadata></content><content uuid="c6ConnMenu4R8tW2pK9vN3x" origin="a1SbDf6uzrOfBICdIgscZx4" type="menus" section="modal" class="stwMenus stwStudioTreeMenu">
+					<name>
+						<text xml:lang="en" slug="connector-actions"><![CDATA[Connector actions]]></text>
+					</name>
+					<layout>
+						<text xml:lang="en"><![CDATA[j('_stwStudioPrepareConnectorMenu()')]]></text>
+					</layout>
+					<options><option ref="#stw-connector-schema"><text xml:lang="en">&lt;i class="fa-light fa-fw fa-sitemap" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;Schema&lt;/span&gt;</text></option><option><text xml:lang="en"></text></option><option ref="#stw-connector-delete"><text xml:lang="en">&lt;i class="fa-light fa-fw fa-trash" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;Delete&lt;/span&gt;</text></option></options>
+				<metadata><text xml:lang="en">{
+	"purpose": "Context menu for connector list actions (Schema and Delete).",
+	"domain": "configuration",
+	"modified": "2026-12-31T07:01:13.329Z"
 }</text></metadata></content><content uuid="c2wTDvvpusYceXR3MtZdGZQ" origin="a1SbDf6uzrOfBICdIgscZx4" type="tabs" section="modeless">
 					<name>
 						<text xml:lang="en" slug="edit"><![CDATA[Element editor]]></text>
@@ -7593,7 +8080,7 @@ t(' ')\a('role="status"')]]></text>
 					<layout><text xml:lang="en">\nv(';;"&lt;strong&gt;@@slot_esc&lt;/strong&gt; {(Bound to @@ready_bound (@@ready_dialect) — ready)}{(Bound to @@missing_bound — missing: @@missing_status)}{(Unbound@@is_unbound}"')\a('')
 \nv(';;@@description')\a('')
 \nh('uuid;@@uuid')h('slot;@@slot')h('executeDdl;@@executeddl')
-L('Connector')\a('class="@@controlsclass"')D('connector;@@target;wbol;/@uuid/requirements?format=options')\a('class="@@controlsclass"')
+l('Connector')\a('class="@@controlsclass"')D('connector;@@target;wbol;/@uuid/requirements?format=options')\a('class="@@controlsclass"')
 b('.;stwsubmit;wbol;/@@uuid/bind-connector')\a('class="@@controlsclass"')t('Bind Connector')
 \nv(';;"{&lt;p&gt;No PostgreSQL connectors configured yet. Create one in Connectors first.&lt;/p&gt;@@no_sql}"')\a('')
 \nv(';;"{&lt;p class='stwSpecial'&gt;@@conn_error&lt;/p&gt;}{&lt;p&gt;Missing tables or views: &lt;code&gt;@@detail_missing&lt;/code&gt;&lt;/p&gt;}{&lt;p&gt;Tables and views ready: &lt;code&gt;@@detail_existing&lt;/code&gt;&lt;/p&gt;}"')\a('')
@@ -7896,11 +8383,11 @@ ft(' ')f\a('data-qb-insert="@@insert" data-qb-kind="@@kind" title="@@meta" {role
 		$replace($replace($replace($replace($replace($string($value), "&amp;", "&amp;amp;"), "&lt;", "&amp;lt;"), "&gt;", "&amp;gt;"), '"', "&amp;quot;"), "'", "&amp;#39;")
 	};
 	$map($, function($item) {
-		{"displayName": $escape($item.name), "id": $item.id}
+		{"displayName": $escape($item.name), "id": $item.id, "language": $item.language ? $item.language : "text"}
 	})
 )</query>
 					<layout><text xml:lang="en">\s('nodata="No connectors configured" rows="1000"')
-t('&lt;i class="fa-light fa-fw fa-database" aria-hidden="true"&gt;&lt;/i&gt; ')a('c2u2Flw6W2U9xibuP0SGltA')p('connector;@@id')\a('onclick="_stwStudioOpenSettingsDialog(event)" aria-haspopup="dialog"')f
+t('&lt;i class="fa-light fa-fw fa-database" aria-hidden="true"&gt;&lt;/i&gt; ')a('c2u2Flw6W2U9xibuP0SGltA')p('connector;@@id')\a('onclick="_stwStudioOpenSettingsDialog(event)" aria-haspopup="dialog" data-stw-connector="@@id" data-stw-language="@@language"')f\t('class="stwStudioRight"')t('&lt;i class="fa-light fa-fw fa-ellipsis stwStudioMenuIcon" role="button" tabindex="0" title="Connector actions" aria-label="Connector actions" aria-haspopup="dialog" onclick="_stwStudioConnectorMenuClick(event)" onkeydown="_stwStudioIconKey(event)"&gt;&lt;/i&gt;')
 </text></layout>
 				<metadata><text xml:lang="en">{
 	"purpose": "Lists configured connectors in Studio Settings and opens the keyed connector dialog.",
@@ -7950,8 +8437,7 @@ l('Password')w('password')\a('placeholder="{Leave blank to keep current@@has_pas
 l('ETag field')e(';etagField;@@etagfield')\n
 
 b('c2u2Flw6W2U9xibuP0SGltA;stwinsert;wbol;/connectors')p('connector;@@stwkeyvalue')t('Create')
-b('.;stwupdate;wbol;/connectors/@@id')t('Save')
-b('c3Gqrbh4m2zi4TLz40zUWSI;stwdelete;wbol;/connectors/@@id')t('Delete')</text></layout>
+b('.;stwupdate;wbol;/connectors/@@id')t('Save')</text></layout>
 					<metadata><text xml:lang="en">{
 	"purpose": "Single keyed WBLL form for creating, updating, and deleting connector general settings.",
 	"domain": "configuration",
@@ -8047,22 +8533,7 @@ b('.;stwsubmit;wbol;/server/restart')t('Restart Webspinner')</text></layout>
 				</content></children>
 		<metadata><text xml:lang="en">{
 	"modified": "2026-12-24T11:45:32.086Z"
-}</text></metadata></area><area uuid="a4HSLwszGqMLlNBa8XhyHuu" origin="a1SbDf6uzrOfBICdIgscZx4">
-			<name>
-				<text xml:lang="en" slug="ai-assistant"><![CDATA[AI Assistant]]></text>
-			</name>
-			<children>
-			<content uuid="c2qbIP9n0eN3sladhfm26yB" origin="a1SbDf6uzrOfBICdIgscZx4" type="form" class="stwStudioAssistant">
-					<name>
-						<text xml:lang="en" slug="assistant"><![CDATA[AI Assistant]]></text>
-					</name>
-					<layout><text xml:lang="en">\s('visible="@@stwallow_ai"')t('&lt;div class="stwAiShell stwStudioAssistantRoot" data-stw-assistant-root&gt;&lt;header class="stwAiHeader"&gt;&lt;span class="stwAiTitle"&gt;&lt;span&gt;AI ASSISTANT&lt;/span&gt;&lt;/span&gt;&lt;div class="stwAiHeaderActions"&gt;&lt;button type="button" class="stwAiIconBtn" data-ai-action="toggle-scope" title="Inspect webbase.wbol &amp;amp; connector schemas" aria-expanded="false"&gt;&lt;i class="fa-light fa-database" aria-hidden="true"&gt;&lt;/i&gt;&lt;span class="stwAiScopeCount" data-ai-scope-count&gt;&lt;/span&gt;&lt;/button&gt;&lt;button type="button" class="stwAiIconBtn" data-ai-action="reset" title="New conversation" aria-label="New conversation"&gt;&lt;i class="fa-light fa-pen-to-square" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;&lt;button type="button" class="stwAiIconBtn" data-ai-action="close" title="Close AI Assistant" aria-label="Close AI Assistant"&gt;&lt;i class="fa-light fa-xmark" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;/header&gt;&lt;div class="stwAiScopePanel" data-ai-scope-panel hidden&gt;&lt;div class="stwAiScopeHead"&gt;&lt;span&gt;&lt;i class="fa-light fa-shield-check" aria-hidden="true"&gt;&lt;/i&gt; &lt;strong&gt;webbase.wbol&lt;/strong&gt; &amp;amp; schemas only (no data)&lt;/span&gt;&lt;button type="button" class="stwAiMiniBtn" data-ai-action="refresh-schemas" title="Reload connector schemas"&gt;&lt;i class="fa-light fa-arrows-rotate" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;div class="stwAiScopeBody" data-ai-scope-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="stwAiThread" data-ai-thread role="log" aria-live="polite"&gt;&lt;/div&gt;&lt;div class="stwAiComposer"&gt;&lt;label class="stwAiConsent" data-ai-consent-row&gt;&lt;input type="checkbox" data-ai-consent&gt;&lt;span&gt;Share &lt;code&gt;webbase.wbol&lt;/code&gt; &amp;amp; connector schemas with local model&lt;/span&gt;&lt;/label&gt;&lt;div class="stwAiContextBar"&gt;&lt;span class="stwAiSelectedSlot" data-ai-selected&gt;&lt;span class="stwAiNoSelection" data-ai-no-selection&gt;No webbase element selected&lt;/span&gt;&lt;span class="stwAiChip" data-ai-chip hidden&gt;&lt;i class="fa-light fa-fw" data-ai-chip-icon aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-chip-name&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="stwAiScopePill" title="Restricted strictly to webbase.wbol and connector schemas"&gt;webbase.wbol&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiInputBox"&gt;&lt;textarea class="stwAiInput" data-ai-input rows="2" placeholder="Ask about webbase.wbol, schemas, WBLL, or request an edit…"&gt;&lt;/textarea&gt;&lt;button type="button" class="stwAiSendBtn" data-ai-action="send" title="Send (Enter)" aria-label="Send message"&gt;&lt;i class="fa-light fa-arrow-up" data-ai-icon-send aria-hidden="true"&gt;&lt;/i&gt;&lt;i class="fa-light fa-stop" data-ai-icon-stop aria-hidden="true" hidden&gt;&lt;/i&gt;&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;template data-stw-tpl="ai-scope-summary"&gt;&lt;div class="stwAiScopeSummary"&gt;&lt;span data-ai-scope-before&gt;&lt;/span&gt;&lt;code&gt;webbase.wbol&lt;/code&gt;&lt;span data-ai-scope-after&gt;&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-no-connectors"&gt;&lt;div class="stwAiScopeSummary"&gt;No connectors configured.&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-scope-item"&gt;&lt;div class="stwAiScopeItem"&gt;&lt;i class="fa-light fa-fw fa-plug" aria-hidden="true"&gt;&lt;/i&gt;&lt;strong data-ai-conn-id&gt;&lt;/strong&gt;&lt;span class="stwAiScopeMeta" data-ai-conn-meta&gt;&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-scope-err"&gt;&lt;span class="stwAiErrText"&gt;&lt;/span&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-disabled"&gt;&lt;div class="stwAiEmpty"&gt;&lt;i class="fa-light fa-2x fa-sparkles" aria-hidden="true"&gt;&lt;/i&gt;&lt;h3&gt;AI Assistant disabled&lt;/h3&gt;&lt;p data-ai-disabled-body&gt;Set ALLOW_AI=true in Webspinner configuration to enable the local Studio assistant.&lt;/p&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-hero"&gt;&lt;div class="stwAiEmpty"&gt;&lt;div class="stwAiHeroIcon"&gt;&lt;i class="fa-light fa-sparkles" aria-hidden="true"&gt;&lt;/i&gt;&lt;/div&gt;&lt;h3&gt;Webbase Assistant&lt;/h3&gt;&lt;p&gt;Works strictly on &lt;code&gt;webbase.wbol&lt;/code&gt; using your contents and connector schemas — never row data.&lt;/p&gt;&lt;div class="stwAiStarters"&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="Summarize the structure and contents of webbase.wbol"&gt;Summarize webbase.wbol structure&lt;/button&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="List the configured connectors and their available tables/schemas"&gt;Inspect connector schemas&lt;/button&gt;&lt;button type="button" class="stwAiStarter" data-ai-starter="Review the selected element and suggest improvements"&gt;Review selected element&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-msg-user"&gt;&lt;div class="stwAiMsg stwAiMsgUser"&gt;&lt;div class="stwAiMsgContext" data-ai-msg-context hidden&gt;&lt;i class="fa-light fa-at" aria-hidden="true"&gt;&lt;/i&gt; &lt;span data-ai-msg-context-name&gt;&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiMsgBody" data-ai-msg-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-msg-assistant"&gt;&lt;div class="stwAiMsg stwAiMsgAssistant"&gt;&lt;div class="stwAiAppliedBadge" data-ai-applied-badge hidden&gt;&lt;i class="fa-light fa-circle-check" aria-hidden="true"&gt;&lt;/i&gt; Saved to webbase.wbol&lt;/div&gt;&lt;div class="stwAiMsgBody" data-ai-msg-body&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-proposal"&gt;&lt;div class="stwAiProposal"&gt;&lt;div class="stwAiProposalHead"&gt;&lt;i class="fa-light fa-file-pen" aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-proposal-heading&gt;&lt;/span&gt;&lt;span data-ai-proposal-ref&gt;&lt;/span&gt;&lt;/div&gt;&lt;div class="stwAiProposalDiffs" data-ai-proposal-diffs&gt;&lt;/div&gt;&lt;div class="stwAiProposalActions"&gt;&lt;button type="button" class="stwAiBtnPrimary" data-ai-action="apply"&gt;&lt;i class="fa-light fa-check" aria-hidden="true"&gt;&lt;/i&gt; Apply&lt;/button&gt;&lt;button type="button" class="stwAiBtnGhost" data-ai-action="reject"&gt;Dismiss&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-diff"&gt;&lt;div class="stwAiDiff"&gt;&lt;div class="stwAiDiffField" data-ai-diff-field&gt;&lt;/div&gt;&lt;pre class="stwAiDiffDel" data-ai-diff-del hidden&gt;&lt;/pre&gt;&lt;pre class="stwAiDiffAdd" data-ai-diff-add hidden&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-thinking"&gt;&lt;div class="stwAiThinking"&gt;&lt;i class="fa-light fa-loader fa-spin" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;Thinking… (Esc to stop)&lt;/span&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-error"&gt;&lt;div class="stwAiError"&gt;&lt;i class="fa-light fa-triangle-exclamation" aria-hidden="true"&gt;&lt;/i&gt;&lt;span data-ai-error-text&gt;&lt;/span&gt;&lt;button type="button" data-ai-action="clear-error" aria-label="Dismiss error"&gt;&amp;times;&lt;/button&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-elem-ref"&gt;&lt;a href="#" class="stwAiElemRef"&gt;&lt;i class="fa-light fa-fw" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;&lt;/span&gt;&lt;/a&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-code-block"&gt;&lt;div class="stwAiCodeBlock"&gt;&lt;div class="stwAiCodeHead"&gt;&lt;span class="stwAiCodeLang"&gt;&lt;/span&gt;&lt;button type="button" class="stwAiCopyBtn" title="Copy code"&gt;&lt;i class="fa-light fa-copy" data-ai-copy-icon aria-hidden="true"&gt;&lt;/i&gt;&lt;i class="fa-light fa-check" data-ai-copied-icon aria-hidden="true" hidden&gt;&lt;/i&gt; &lt;span data-ai-copy-label&gt;Copy&lt;/span&gt;&lt;/button&gt;&lt;/div&gt;&lt;pre&gt;&lt;code&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-p"&gt;&lt;p&gt;&lt;/p&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-br"&gt;&lt;br&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-h3"&gt;&lt;h3&gt;&lt;/h3&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-h4"&gt;&lt;h4&gt;&lt;/h4&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-ul"&gt;&lt;ul&gt;&lt;/ul&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-ol"&gt;&lt;ol&gt;&lt;/ol&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-li"&gt;&lt;li&gt;&lt;/li&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-code"&gt;&lt;code&gt;&lt;/code&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-strong"&gt;&lt;strong&gt;&lt;/strong&gt;&lt;/template&gt;&lt;template data-stw-tpl="ai-md-em"&gt;&lt;em&gt;&lt;/em&gt;&lt;/template&gt;&lt;/div&gt;')j('_stwStudioAssistantInit()')</text></layout>
-				<metadata><text xml:lang="en">{
-	"purpose": "Proposal-based AI Assistant panel working strictly on webbase.wbol and connector schemas.",
-	"domain": "studio",
-	"modified": "2026-12-20T06:31:16.308Z"
-}</text></metadata></content></children>
-		</area></children>
+}</text></metadata></area></children>
 <metadata><text xml:lang="en">{
 	"modified": "2026-12-13T09:53:07.901Z"
 }</text></metadata></webbaselet>

@@ -16,7 +16,7 @@
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { localizedEntry } from "./stwLocalization.js";
 
-const DIALOG_LABELS_UUID = "cDlgLabels0stwCommon00";
+const DIALOG_LABELS_UUID = "cDlgLabels0stwCommon000";
 const KEYS = ["expand", "restore", "close"];
 
 /**

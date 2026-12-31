@@ -88,9 +88,9 @@
         <role id="user" visibility="true"/>
         <role id="root" visibility="true"/>
       </visibility>
-      <layout><text xml:lang="en">&lt;p&gt;AdventureWorks Cycles &amp;middot; Powered by Spin the Web Webspinner &amp;middot; AdventureWorksLT on PostgreSQL &amp;middot; &lt;a href="/ai-setup"&gt;AI Assistant Setup&lt;/a&gt;&lt;/p&gt;</text></layout>
+      <layout><text xml:lang="en">&lt;small&gt;AdventureWorks Cycles &amp;middot; Powered by Spin the Web Webspinner &amp;middot; AdventureWorksLT on PostgreSQL &amp;middot; &lt;a href="/ai-setup"&gt;AI Assistant Setup&lt;/a&gt;&lt;/small&gt;</text></layout>
     <metadata><text xml:lang="en">{
-	"modified": "2026-12-29T12:31:53.767Z"
+	"modified": "2026-12-29T18:18:33.576Z"
 }</text></metadata></content><page uuid="p4rI565JiGqyrdL4dSaRrqN" origin="w2qMgX9n6HJeotMwGoQDSTP" sequence="1">
       <name><text xml:lang="en" slug="home">Home</text></name>
       <visibility>
@@ -321,12 +321,12 @@ b('.;stwsubmit;wbol;/assistant/admin?action=start')\a('@@disable_start')t('Start
 b('.;stwsubmit;wbol;/assistant/admin?action=restart')\a('@@disable_restart')t('Restart')
 b('.;stwsubmit;wbol;/assistant/admin?action=stop')\a('@@disable_stop')t('Stop')
 b('.;stwsubmit;wbol;/assistant/admin?action=test')t('Test')
-\nL('ALLOW_AI')D('ALLOW_AI;@@allow_ai;1;false;true')
-L('Provider')D('STW_ASSISTANT_PROVIDER;@@provider;1;gemini;ollama')
-L('Model')e('text;STW_ASSISTANT_MODEL;@@model;1;gemini-4-hydrogen;gemini-4-argon;gemini-4-neon;gemini-4-carbon')\a('placeholder="e.g. gemini-4-hydrogen"')
-\nL('Gemini API Key')w('GEMINI_API_KEY')\a('autocomplete="new-password" placeholder="{Configured@@has_api_key(leave blank to keep)}{Paste Gemini API key@@no_api_key}"')
-L('Cloud AI Allowed')D('STW_ASSISTANT_CLOUD_OK;@@cloud_ok;1;true;false')
-L('Auto-start on Prompt')D('STW_ASSISTANT_AUTOSTART;@@autostart;1;true;false')
+\nl('ALLOW_AI')D('ALLOW_AI;@@allow_ai;1;false;true')
+l('Provider')D('STW_ASSISTANT_PROVIDER;@@provider;1;gemini;ollama')
+l('Model')e('text;STW_ASSISTANT_MODEL;@@model;1;gemini-4-hydrogen;gemini-4-argon;gemini-4-neon;gemini-4-carbon')\a('placeholder="e.g. gemini-4-hydrogen"')
+\nl('Gemini API Key')w('GEMINI_API_KEY')\a('autocomplete="new-password" placeholder="{Configured@@has_api_key(leave blank to keep)}{Paste Gemini API key@@no_api_key}"')
+l('Cloud AI Allowed')D('STW_ASSISTANT_CLOUD_OK;@@cloud_ok;1;true;false')
+l('Auto-start on Prompt')D('STW_ASSISTANT_AUTOSTART;@@autostart;1;true;false')
 \nc('clearApiKey;;2;true;Clear stored Gemini API key')
 v(';;"{Token: configured@@has_token}{Token: auto-generated on save/start@@no_token}"')\a('')
 b('.;stwupdate;wbol;/assistant/admin')t('Save Gemini Settings')]]></text>
