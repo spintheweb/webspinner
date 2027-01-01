@@ -612,5 +612,34 @@ l('Postal Code')f]]></text>
               </layout>
             </content></children>
         </page></children>
-    </area></children>
+    </area><page uuid="p7nVrbZvyuwUH0Fmj1zdzuQ" origin="w2qMgX9n6HJeotMwGoQDSTP" template="index.html" verified="true"><name><text xml:lang="en" slug="selections">Selections</text></name><metadata><text xml:lang="en">{
+	"created": "2027-01-01T04:09:30.262Z",
+	"author": "root",
+	"modified": "2027-01-01T04:10:24.361Z"
+}</text></metadata><visibility><role id="developer" visibility="true"/><role id="guest" visibility="true"/></visibility><children><content uuid="c4viu0LKzvqbtBZ5uunP38N" origin="w2qMgX9n6HJeotMwGoQDSTP" section="main" sequence="1" verified="true" type="form"><name><text xml:lang="en" slug="from">From</text></name><metadata><text xml:lang="en">{
+	"created": "2027-01-01T04:10:31.869Z",
+	"author": "root",
+	"modified": "2027-01-01T05:29:18.423Z"
+}</text></metadata><visibility><role id="guest" visibility="true"/></visibility><query connector="mysqlsample">select 
+    * 
+from 
+    orderdetails 
+where 
+    orderNumber = cast('@orderNumber' as unsigned)
+    and orderLineNumber = cast('@orderLineNumber' as unsigned)
+order by
+    orderLineNumber</query><layout><text xml:lang="en">\s('key="id"')
+le('select;;;/selections/products')
+le
+le
+le
+b(';stwupdate;mysqlsample;select * from orderdetails')
+</text></layout></content><content uuid="c6lQzNQp2mDqeKL0UX07Jo7" origin="w2qMgX9n6HJeotMwGoQDSTP" section="main" sequence="2" verified="true" type="table"><name><text xml:lang="en" slug="products">Products</text></name><metadata><text xml:lang="en">{
+	"created": "2027-01-01T04:29:25.131Z",
+	"author": "root",
+	"modified": "2027-01-01T05:09:47.318Z"
+}</text></metadata><query connector="mysqlsample">select productCode, productName, buyPrice from products</query><layout><text xml:lang="en">\A('data-productCode="@@productCode" data-productName="@@productName" data-buyPrice="buyPrice" ')
+l('Code')f
+l('Name')f
+l('Price')f('$ #,##0.00')</text></layout></content></children></page></children>
 </webbase>
