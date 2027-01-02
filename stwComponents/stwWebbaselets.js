@@ -7,7 +7,7 @@
  */
 import { join } from "node:path";
 import { envGet } from "./stwConfig.js";
-import { serializeSTWElement, snapshotSTWElement } from "../stwElements/stwElement.js";
+import { serializeSTWElement, elementMatchesBaseline } from "../stwElements/stwElement.js";
 import { linkedRoot } from "./stwLinkedWebbaselets.js";
 
 const DEFAULT_WEBBASELETS_DIR = "./webbaselets";
@@ -71,8 +71,7 @@ function webbaseletEntry(element) {
 function isWebbaseletElementModified(element) {
 	const baseline = webbaseletEntry(element)?.elements.get(element.uuid);
 	if (!baseline) return true;
-	const { children, ...fields } = baseline;
-	return JSON.stringify(snapshotSTWElement(element)) !== JSON.stringify(fields);
+	return !elementMatchesBaseline(element, baseline);
 }
 
 function changedWebbaselets(portal) {

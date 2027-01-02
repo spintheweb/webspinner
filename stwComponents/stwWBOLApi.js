@@ -86,7 +86,7 @@ import { broadcastElementBlock, broadcastElementDeletion, broadcastStudioTreeCha
 import { humanizeLayoutUuids, normalizeLayoutSlugPaths } from "./stwWBLL.js";
 import { canonicalLocale, localizedValue as resolveLocalizedValue } from "./stwLocalization.js";
 import { saveWebbase, WebbaseSaveConflict } from "./stwWBOLSave.js";
-import { isWBOLModified, exportWBOL, getWBOLFragmentSizes, registerWBOLExportSource, getWBOLOrigin } from "./stwWBOLExport.js";
+import { isWBOLModified, exportWBOL, getWBOLFragmentSizes, getWBOLElementFragmentSize, registerWBOLExportSource, getWBOLOrigin } from "./stwWBOLExport.js";
 import { WBOL, WBOL_SOURCE } from "./stwWBOL.js";
 import { isValidId, newId } from "./stwIds.js";
 import { handleStudioFileTree } from "./stwStudioFiles.js";
@@ -518,8 +518,12 @@ async function handleWbolApi(request, session) {
 			const seoVisible = hasSeoRole && Boolean(element.isVisible(session, "seo") & 1);
 			const agentVisible = isAiAgentVisible(session, element);
 			if (id && !developerVisible && !seoVisible && !agentVisible) return jsonResponse({ error: "Forbidden" }, 403);
-			const fragmentSizes = getWBOLFragmentSizes(portal);
+			const view = (url.searchParams.get("view") || "").trim().toLowerCase();
 			if (id) {
+				if (view === "size") {
+					const size = getWBOLElementFragmentSize(portal, element);
+					return jsonResponse({ uuid: element.uuid, ...(Number.isSafeInteger(size) ? { size } : {}) });
+				}
 				const locale = resolveEditingLocale(url, session);
 				const localizedSession = withLocale(session, locale);
 				const result = developerVisible
@@ -527,7 +531,10 @@ async function handleWbolApi(request, session) {
 					: seoVisible
 						? serializeSeoElement(element, localizedSession)
 						: serializeAiAgentElement(element, localizedSession);
-				if (fragmentSizes?.has(element.uuid)) result.size = requireFragmentSize(fragmentSizes, element);
+				if (url.searchParams.get("size") !== "false") {
+					const size = getWBOLElementFragmentSize(portal, element);
+					if (Number.isSafeInteger(size)) result.size = size;
+				}
 				if (url.searchParams.get("fallback") === "false") {
 					for (const field of ["name", "slug", "metadata"])
 						if (field in result && element[field]) result[field] = element[field].get(locale) || "";
@@ -544,6 +551,13 @@ async function handleWbolApi(request, session) {
 			}
 			const roles = url.searchParams.getAll("roles").flatMap((value) => value.trim().split(/\s+/).filter(Boolean));
 			const visibilitySession = { portal, roles: roles.length ? roles : session.roles };
+			if (view === "visibility") {
+				return jsonResponse(filterVisibilityTree(element, session, visibilitySession, true));
+			}
+			if (view === "tree") {
+				return jsonResponse(filterAccessibleTree(element, session, visibilitySession, true, portal, null, "tree"));
+			}
+			const fragmentSizes = getWBOLFragmentSizes(portal);
 			return jsonResponse(filterAccessibleTree(element, session, visibilitySession, true, portal, fragmentSizes));
 		}
 		if ((method === "POST" || method === "PUT") && !id) {
@@ -580,8 +594,8 @@ async function handleWbolApi(request, session) {
 			element.markCreated(session.user);
 			broadcastStudioTreeChange();
 			const created = serializeSTWElement(element);
-			const fragmentSizes = getWBOLFragmentSizes(session.portal);
-			if (fragmentSizes?.has(element.uuid)) created.size = requireFragmentSize(fragmentSizes, element);
+			const size = getWBOLElementFragmentSize(session.portal, element);
+			if (Number.isSafeInteger(size)) created.size = size;
 			return jsonResponse(created, 201);
 		}
 		if ((method === "PATCH" || method === "PUT") && id) {
@@ -732,8 +746,8 @@ async function handleWbolApi(request, session) {
 			}
 			broadcastStudioTreeChange();
 			const updated = seoOnly ? serializeSeoElement(element, localizedSession) : serializeLocalizedElement(element, localizedSession);
-			const fragmentSizes = getWBOLFragmentSizes(session.portal);
-			if (fragmentSizes?.has(element.uuid)) updated.size = requireFragmentSize(fragmentSizes, element);
+			const size = getWBOLElementFragmentSize(session.portal, element);
+			if (Number.isSafeInteger(size)) updated.size = size;
 			if (layoutWarnings.length) {
 				updated.layoutWarnings = layoutWarnings;
 				sendStudioMessage(session, layoutWarnings.join("\n"), "warning");
@@ -1009,7 +1023,41 @@ function treeBlockedByOther(element, session) {
 	return blockedByOther(element, session) || element.children.some((child) => treeBlockedByOther(child, session));
 }
 
-function filterAccessibleTree(element, session, visibilitySession, root = false, portal = session.portal, fragmentSizes) {
+function serializeTreeNode(element) {
+	const isContent = element.isContent ?? "contentType" in element;
+	const result = {
+		uuid: element.uuid,
+		type: isContent ? "Content" : element.type,
+		...(isContent ? { subtype: element.subtype || element.type } : {}),
+		name: element.name instanceof Map ? Object.fromEntries(element.name) : element.name,
+		...(element.type !== "Portal" && element.slug instanceof Map ? { slug: Object.fromEntries(element.slug) } : {}),
+		...(Array.isArray(element.langs) ? { langs: element.langs } : {}),
+		...(element.ref ? { ref: element.ref } : {}),
+		...(isContent ? { section: element.section, sequence: element.sequence } : {}),
+		...(element.options ? { options: true } : {}),
+		verified: element.verified,
+		modified: element.modified
+	};
+	return result;
+}
+
+function filterVisibilityTree(element, session, visibilitySession, root = false) {
+	if (isDeployed() && webbaseletKind(element) === "studio") return null;
+	const developerVisible = canDevelopElement(session, element);
+	const seoVisible = session.roles.includes("seo") && Boolean(element.isVisible(session, "seo") & 1);
+	const agentVisible = isAiAgentVisible(session, element);
+	if (!root && !developerVisible && !seoVisible && !agentVisible) return null;
+	const result = {
+		uuid: element.uuid,
+		visibility: element.isVisible(visibilitySession),
+		children: element.children
+			.map((child) => filterVisibilityTree(child, session, visibilitySession, false))
+			.filter(Boolean)
+	};
+	return result;
+}
+
+function filterAccessibleTree(element, session, visibilitySession, root = false, portal = session.portal, fragmentSizes, view = "") {
 	if (isDeployed() && webbaseletKind(element) === "studio") return null;
 	const developerVisible = canDevelopElement(session, element);
 	const seoVisible = session.roles.includes("seo") && Boolean(element.isVisible(session, "seo") & 1);
@@ -1017,7 +1065,7 @@ function filterAccessibleTree(element, session, visibilitySession, root = false,
 	if (!root && !developerVisible && !seoVisible && !agentVisible) return null;
 	let result;
 	if (developerVisible || root && session.roles.includes("developer")) {
-		result = serializeSTWElement(element);
+		result = view === "tree" ? serializeTreeNode(element) : serializeSTWElement(element, undefined, false);
 	} else if (seoVisible) {
 		result = serializeSeoElement(element, session);
 	} else if (agentVisible) {
@@ -1043,7 +1091,7 @@ function filterAccessibleTree(element, session, visibilitySession, root = false,
 		result.visibility = element.isVisible(visibilitySession);
 	}
 	result.children = element.children
-		.map((child) => filterAccessibleTree(child, session, visibilitySession, false, portal, fragmentSizes))
+		.map((child) => filterAccessibleTree(child, session, visibilitySession, false, portal, fragmentSizes, view))
 		.filter(Boolean);
 	return result;
 }

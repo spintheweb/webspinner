@@ -12661,7 +12661,7 @@ test("metadata validates CIA governance indices and policies, rolls them up in s
 		assert.match(renderedEditable, /data-stw-manifest-field="privacy"/);
 		assert.match(renderedEditable, /data-stw-manifest-field="domain"/);
 		assert.match(renderedEditable, /data-stw-metadata-manifest/);
-		assert.match(renderedEditable, /_stwStudioMetadataInit\(\)/);
+		assert.doesNotMatch(renderedEditable, /<script\b/i);
 		// Locked/readonly mode disables metadata inputs, omits submit button, and flags data-stw-readonly="true".
 		const lockedPlaceholders = new Map(formPlaceholders);
 		lockedPlaceholders.set("@@metadatalocked", "true");
@@ -15507,7 +15507,7 @@ test("STW Studio Query Builder renders placeholders container, spans, and uses s
 	assert.equal(phRes.status, 200);
 	const phData = await phRes.json();
 	assert.match(phData.body, /<span class="stwStudioQBPhList" data-qb-placeholders="tok-qb-test"> <\/span>/);
-	assert.match(phData.body, /_stwStudioQBPlaceholdersReady\("tok-qb-test"\)/);
+	assert.doesNotMatch(phData.body, /<script\b/i);
 
 	const qbDef = findNode(studioDef, "c1HtWsQlMPhwi4Z9GjxVJLl");
 	const qbForm = new STWForm(qbDef);
@@ -15714,7 +15714,7 @@ test("humanizeLayoutUuids and normalizeLayoutSlugPaths round-trip WBLL destinati
 
 test("WBOL API GET/PATCH ?layoutRefs=slugs converts layout refs, warns and saves, and Studio editor wires layoutRefs=slugs", async () => {
 	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
-	assert.match(studioXml, /uuid="c2jRaNVKsjvqdp0ojbtcsUv"[\s\S]*?<query connector="wbol" parameters="\/@uuid\?layoutRefs=slugs">/);
+	assert.match(studioXml, /uuid="c2jRaNVKsjvqdp0ojbtcsUv"[\s\S]*?<query connector="wbol" parameters="\/@uuid\?layoutRefs=slugs(?:&amp;size=false)?">/);
 	assert.match(studioXml, /b\(';stwupdate;wbol;\/@@uuid\?layoutRefs=slugs'\)/);
 
 	const portal = STWPortal.instance;
@@ -17716,11 +17716,10 @@ test("Studio script has no JS localization and loads English-only messages from 
 	}
 	assert.deepEqual([...usedKeys].sort(), enKeys, "Every key in studio-messages.json must be used and every referenced key must exist");
 
-	// Verify Activity bar no longer passes @@stwlanguage to _stwStudioPrepareActivities.
+	// Verify Activity bar relies on stw:content instead of inline j(...) scripts.
 	const activitiesDef = findNode(studioDef, "c0noSBwtDMLHBsBzHQTRC5W");
 	assert.ok(activitiesDef, "Activity bar must exist");
-	assert.match(activitiesDef.layout.en, /_stwStudioPrepareActivities\("@@stwallow_ai"\)/);
-	assert.doesNotMatch(activitiesDef.layout.en, /_stwStudioPrepareActivities\("@@stwallow_ai","@@stwlanguage"\)/);
+	assert.doesNotMatch(activitiesDef.layout.en, /\bj\s*\(/);
 
 	// 2. Runtime STWText.serveResource() test for en, it, and guest (403).
 	const msgContent = new STWResource(msgDef);
@@ -18891,4 +18890,427 @@ test("stwConfirm opens stwCommon Confirm dialog, resolves OK/Cancel via returnVa
 	assert.match(html, /Delete "DB" &amp; &lt;script&gt;alert\(1\)&lt;\/script&gt;\?/);
 	assert.match(html, /onclick="this\.closest\(`dialog`\)\.close\(\)"[^>]*>Cancel<\/button>/);
 	assert.match(html, /onclick="this\.closest\(`dialog`\)\.close\(`ok`\)"[^>]*>OK<\/button>/);
+});
+
+test("Studio centralizes content initialization via stw:content and unnamed inline scripts are removed from head", async () => {
+	// 1. Verify zero j(...) calls remain in stwStudio.wbol and multi-row role layouts emit zero <script> tags.
+	const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+	const studioDef = WBOL(studioXml);
+	const allContents = [];
+	const collect = (node) => {
+		if (node.subtype) allContents.push(node);
+		for (const child of node.children || []) collect(child);
+	};
+	collect(studioDef);
+	for (const content of allContents) {
+		if (["Text", "Resource", "Shortcut"].includes(content.subtype)) continue;
+		for (const [lang, layout] of Object.entries(content.layout || {})) {
+			assert.doesNotMatch(layout, /(?:^|[^A-Za-z0-9_])j\s*\(/, `${content.uuid} (${lang}) should not emit inline j() scripts`);
+		}
+	}
+
+	const session = { sessionId: "studio-scripts-test", placeholders: new Map([["@@stwlanguage", "en"], ["@stwoptioneditor", "opt-1"], ["@uuid", "p0pW96J9Jr3ZXfO7Adwq3zZ"]]), baseurl: "", tz: "UTC" };
+	const roles = Array.from({ length: 10 }, (_, idx) => ({ displayRole: `role${idx}`, role: `role${idx}` }));
+	const findContent = (id) => allContents.find(item => item.uuid === id);
+
+	const visList = new STWList(findContent("c3yHmo0bcieKXdrs7oi5WU1"));
+	const visListHtml = await visList.render(null, session, { fields: ["displayRole", "role"], rows: roles });
+	assert.equal((visListHtml.match(/<li\b/g) || []).length, 10);
+	assert.doesNotMatch(visListHtml, /<script\b/i);
+
+	const visTable = new STWTable(findContent("c7kASxh0FT5MOR18eP6R0V2"));
+	const visTableHtml = await visTable.render(null, session, { fields: ["displayRole", "role"], rows: roles });
+	assert.doesNotMatch(visTableHtml, /_stwStudioVisibilityInit/);
+
+	const optVisTable = new STWTable(findContent("c4mcxQRh8MZKR4i5Sl6mUOP"));
+	const optVisTableHtml = await optVisTable.render(null, session, { fields: ["displayRole", "role"], rows: roles });
+	assert.doesNotMatch(optVisTableHtml, /_stwStudioOptionVisibilityInit/);
+
+	// 2. Verify _stwLoadContentResources removes unnamed inline scripts from document.head after execution while keeping named scripts once.
+	const clientSource = await readFile("./stwScripts/stwClient.js", "utf8");
+	const headChildren = [];
+	const order = [];
+	let currentScripts = [];
+	const makeInlineScript = (text, name = null, onload = null) => ({
+		src: "",
+		textContent: text,
+		attributes: name ? [{ name: "name", value: name }] : [],
+		isConnected: true,
+		onload,
+		getAttribute: attr => attr === "name" ? name : null,
+		remove() { this.isConnected = false; }
+	});
+	const dispatched = [];
+	const clientCtx = {
+		window: { addEventListener() {} },
+		document: {
+			addEventListener() {},
+			dispatchEvent(event) { dispatched.push(event.type); order.push(`event:${event.type}`); },
+			body: {
+				querySelectorAll: selector => selector === "script" ? currentScripts : []
+			},
+			head: {
+				appendChild(node) {
+					headChildren.push(node);
+					runInNewContext(node.textContent, clientCtx);
+				}
+			},
+			createElement() {
+				const el = {
+					attrs: new Map(),
+					setAttribute(k, v) { this.attrs.set(k, v); },
+					remove() {
+						const idx = headChildren.indexOf(el);
+						if (idx >= 0) headChildren.splice(idx, 1);
+					}
+				};
+				return el;
+			}
+		},
+		URL, Event, CustomEvent,
+		sessionStorage: { getItem: () => "x1" },
+		order
+	};
+	runInNewContext(clientSource, clientCtx);
+	clientCtx.setup = () => order.push("setup");
+	currentScripts = [
+		makeInlineScript("order.push('named-def');", "TestWidget", () => order.push("named-onload")),
+		makeInlineScript("order.push('unnamed-1');"),
+		makeInlineScript("order.push('unnamed-2');")
+	];
+	await clientCtx._stwSetupContent();
+	assert.deepEqual(order, ["setup", "named-def", "named-onload", "unnamed-1", "unnamed-2", "event:stw:content"]);
+	assert.equal(headChildren.length, 1, "Only named inline scripts should persist in document.head");
+	assert.equal(headChildren[0].attrs.get("name"), "TestWidget");
+	assert.deepEqual(dispatched, ["stw:content"]);
+
+	// 3. Verify _stwStudioLoadMessages reuses preloaded window.stwMessages without a duplicate fetch.
+	const scriptSource = findContent("c5CcLFtRJ1UU9Ck4IMO7HDa").layout.en;
+	const helperStart = scriptSource.indexOf("let stwStudioMessages = Object.create(null);");
+	const helperEnd = scriptSource.indexOf("class STWStudioAccessDenied");
+	let fetchCount = 0;
+	const msgCtx = {
+		Object, String, Array,
+		window: { stwMessages: { "splitter.leftWidth": "Resize left panel", "test.key": "Loaded" } },
+		_stwStudioFetch: async () => { fetchCount++; return {}; }
+	};
+	runInNewContext(scriptSource.slice(helperStart, helperEnd), msgCtx);
+	await msgCtx._stwStudioLoadMessages();
+	assert.equal(fetchCount, 0);
+	assert.equal(msgCtx._stwStudioMsg("test.key"), "Loaded");
+
+	// 4. Verify _stwStudioContentReady wires Studio views once and skips already-ready nodes.
+	const readyStart = scriptSource.indexOf("function _stwStudioContentReady()");
+	const readyEnd = scriptSource.indexOf('document.addEventListener("stw:content"');
+	assert.ok(readyStart > 0 && readyEnd > readyStart);
+	const visStart = scriptSource.indexOf("function _stwStudioVisibilityRolesInit()");
+	const visEnd = scriptSource.indexOf("function _stwStudioPreviewRolesChanged");
+	const calls = [];
+	const roleBoxes = [
+		{ dataset: { stwPreviewRole: "developer" }, checked: false },
+		{ dataset: { stwPreviewRole: "seo" }, checked: false }
+	];
+	const previewFrame = { dataset: {} };
+	const optVisBoxes = [
+		{ dataset: { optionEditor: "tok-opt" } },
+		{ dataset: { optionEditor: "tok-opt" } }
+	];
+	const qbHost = { dataset: { qbPlaceholders: "tok-qb" } };
+	const byId = new Map([
+		["c0noSBwtDMLHBsBzHQTRC5W", {}],
+		["c75TeuM2mX8shrmHxLIQpXW", {}],
+		["stwStudioPreview", previewFrame]
+	]);
+	const readyCtx = {
+		Set,
+		stwStudioVisibilityRoles: new Set(["developer"]),
+		_isStudioPage: () => true,
+		document: {
+			getElementById: id => byId.get(id) || null,
+			querySelector: () => null,
+			querySelectorAll: selector => {
+				if (selector === "input[data-stw-preview-role]") return roleBoxes;
+				if (selector === "input[data-stw-option-role][data-option-editor]:not([data-stw-option-role-ready])") {
+					return optVisBoxes.filter(b => !b.dataset.stwOptionRoleReady);
+				}
+				if (selector === "[data-qb-placeholders]") return [qbHost];
+				return [];
+			}
+		},
+		_stwStudioPrepareActivities: arg => calls.push(`activities:${arg}`),
+		_stwStudioInitializePreview: () => calls.push("preview"),
+		_stwStudioFileEditor: () => {},
+		_stwStudioAssistantInit: () => {},
+		_stwStudioPrepareTreeMenu: () => calls.push("treeMenu"),
+		_stwStudioPrepareOptionMenu: () => calls.push("optionMenu"),
+		_stwStudioPrepareConnectorMenu: () => calls.push("connectorMenu"),
+		_stwStudioPrepareEditors: () => {},
+		_stwStudioOptionsInit: () => {},
+		_stwStudioVisibilityInit: () => {},
+		_stwStudioElementPickerInit: () => {},
+		_stwStudioOptionEditorInit: () => {},
+		_stwStudioOptionVisibilityInit: token => {
+			calls.push(`optVis:${token}`);
+			optVisBoxes.forEach(b => { b.dataset.stwOptionRoleReady = "true"; });
+		},
+		_stwStudioQueryBuilderInit: () => {},
+		_stwStudioQBPlaceholdersReady: token => calls.push(`qbPh:${token}`)
+	};
+	runInNewContext(scriptSource.slice(visStart, visEnd) + "\n" + scriptSource.slice(readyStart, readyEnd), readyCtx);
+	readyCtx._stwStudioContentReady();
+	assert.deepEqual(calls, ["activities:true", "preview", "optVis:tok-opt", "qbPh:tok-qb"]);
+	assert.equal(roleBoxes[0].checked, true);
+	assert.equal(roleBoxes[1].checked, false);
+	// Second run does not re-init preview, option visibility, or placeholders.
+	calls.length = 0;
+	readyCtx._stwStudioContentReady();
+	assert.deepEqual(calls, ["activities:true"]);
+});
+
+test("WBOL tree/visibility/size projections, elementMatchesBaseline, and Studio tree refresh deduplication", async () => {
+	const { elementMatchesBaseline, serializeSTWElement, snapshotSTWElement } = await import("../stwElements/stwElement.js");
+	const { getWBOLElementFragmentSize } = await import("../stwComponents/stwWBOLExport.js");
+	const xml = `<?xml version="1.0" encoding="utf-8"?>
+<webbase xmlns="https://spintheweb.org/schemas/wbol.xsd" uuid="w-perf-test" langs="en" mainpage="p-perf-test">
+	<name><text xml:lang="en">Perf Portal</text></name>
+	<children>
+		<area uuid="a-perf-test" origin="w-perf-test">
+			<name><text xml:lang="en" slug="area">Area</text></name>
+			<visibility><role id="developer" visibility="true"/></visibility>
+			<children>
+				<page uuid="p-perf-test" origin="w-perf-test">
+					<name><text xml:lang="en" slug="page">Page</text></name>
+					<children>
+						<content uuid="c-perf-test" origin="w-perf-test" type="text" section="main" sequence="1">
+							<name><text xml:lang="en" slug="item">Item</text></name>
+							<layout><text xml:lang="en">Hello large layout body</text></layout>
+							<metadata><text xml:lang="en">{"purpose":"test"}</text></metadata>
+						</content>
+					</children>
+				</page>
+			</children>
+		</area>
+	</children>
+</webbase>`;
+	const portal = new STWPortal(WBOL(xml));
+	const area = STWIndex.get("a-perf-test");
+	const page = STWIndex.get("p-perf-test");
+	const content = STWIndex.get("c-perf-test");
+	try {
+		// 1. Shallow serializeSTWElement omits children; elementMatchesBaseline matches exact snapshot semantics.
+		const shallowPortal = serializeSTWElement(portal, false, false);
+		assert.equal("children" in shallowPortal, false);
+		const snap = snapshotSTWElement(content);
+		assert.equal(elementMatchesBaseline(content, snap), true);
+		content.layout.set("en", "Changed layout");
+		assert.equal(elementMatchesBaseline(content, snap), false);
+		content.layout.set("en", "Hello large layout body");
+		assert.equal(elementMatchesBaseline(content, snap), true);
+
+		// 2. Single-element fragment size matches full getWBOLFragmentSizes byte-for-byte.
+		const allSizes = getWBOLFragmentSizes(portal);
+		for (const el of [portal, area, page, content]) {
+			assert.equal(getWBOLElementFragmentSize(portal, el), allSizes.get(el.uuid));
+		}
+
+		// 3. Slim API views (?view=tree, ?view=visibility, ?view=size, ?size=false).
+		const session = {
+			roles: ["developer"],
+			portal,
+			placeholders: new Map([["@@stwlanguage", "en"], ["@@stwdefaultlanguage", "en"]])
+		};
+		const treeView = await (await handleWbolApi(new Request("http://localhost/wbol?view=tree"), session)).json();
+		const treeContentNode = treeView.children[0].children[0].children[0];
+		assert.equal(treeContentNode.uuid, "c-perf-test");
+		assert.equal(treeContentNode.type, "Content");
+		assert.equal(treeContentNode.subtype, "Text");
+		assert.equal(treeContentNode.section, "main");
+		assert.equal("layout" in treeContentNode, false);
+		assert.equal("metadata" in treeContentNode, false);
+		assert.equal("size" in treeContentNode, false);
+
+		const visView = await (await handleWbolApi(new Request("http://localhost/wbol?view=visibility"), session)).json();
+		assert.deepEqual(Object.keys(visView).sort(), ["children", "uuid", "visibility"]);
+		assert.equal(visView.children[0].children[0].children[0].uuid, "c-perf-test");
+
+		const sizeView = await (await handleWbolApi(new Request("http://localhost/wbol/c-perf-test?view=size"), session)).json();
+		assert.deepEqual(sizeView, { uuid: "c-perf-test", size: allSizes.get("c-perf-test") });
+
+		const noSizeItem = await (await handleWbolApi(new Request("http://localhost/wbol/c-perf-test?size=false"), session)).json();
+		assert.equal("size" in noSizeItem, false);
+
+		// 4. Studio visibility skip on default roles & refresh deduplication across broadcast/local ordering.
+		const studioXml = await readFile("./webbaselets/stwStudio.wbol", "utf8");
+		const sliceFn = (startMarker, endMarker) => {
+			const start = studioXml.indexOf(startMarker);
+			const end = studioXml.indexOf(endMarker, start);
+			assert.ok(start > 0 && end > start, `Missing markers: ${startMarker} .. ${endMarker}`);
+			return studioXml.slice(start, end);
+		};
+		const fetchedUrls = [];
+		const mockTree = { isConnected: true, dataset: {}, querySelectorAll: () => [] };
+		const visCtx = {
+			document: { getElementById: id => id === "c4dbQEFRScZngYaMWKoW8em" ? mockTree : null },
+			stwStudioVisibilityRoles: new Set(),
+			stwStudioVisibilityTree: undefined,
+			stwStudioVisibilityGeneration: 0,
+			_stwStudioMsg: k => k,
+			_stwStudioFetch: async url => { fetchedUrls.push(url); return { uuid: "w1", visibility: 1, children: [] }; },
+			_stwStudioReportError: err => { throw err; },
+			URLSearchParams
+		};
+		runInNewContext(sliceFn("function _stwStudioSectionBadgeInfo(section)", "function _stwRefreshStudioTree("), visCtx);
+		await visCtx._stwStudioUpdateTreeVisibility();
+		assert.deepEqual(fetchedUrls, [], "Default visibility roles should not trigger redundant GET /wbol");
+		visCtx.stwStudioVisibilityRoles.add("user");
+		visCtx.stwStudioVisibilityTree = undefined;
+		await visCtx._stwStudioUpdateTreeVisibility();
+		assert.deepEqual(fetchedUrls, ["/wbol?view=visibility&roles=user"]);
+		assert.equal(mockTree.dataset.stwVisibilityOverridden, "true");
+		visCtx.stwStudioVisibilityRoles.clear();
+		visCtx.stwStudioVisibilityTree = undefined;
+		await visCtx._stwStudioUpdateTreeVisibility();
+		assert.deepEqual(fetchedUrls, ["/wbol?view=visibility&roles=user", "/wbol?view=visibility"]);
+		assert.equal(mockTree.dataset.stwVisibilityOverridden, undefined);
+
+		const sent = [];
+		const refreshCtx = {
+			window: { location: { search: "" } },
+			document: { getElementById: id => id === "c4dbQEFRScZngYaMWKoW8em" ? { id } : null },
+			stwStudioBlockStates: new Map(),
+			stwStudioOptionPanels: new Set(),
+			stwStudioTreeRefreshPending: false,
+			_stwStudioConnected: () => true,
+			_stwStudioSend: resource => sent.push(resource),
+			_stwStudioMessage: () => {},
+			_stwStudioMsg: k => k,
+			_stwStudioAssistantRefresh: () => {}
+		};
+		runInNewContext(
+			sliceFn("function _stwStudioTreeChanged()", "function _stwStudioMoveStatus(") + "\n" +
+			sliceFn("function _stwRefreshStudioTree(", "function _stwStudioSelectTreeAnchor("),
+			refreshCtx
+		);
+		// Broadcast first, then local call -> sends once.
+		refreshCtx._stwStudioTreeChanged();
+		refreshCtx._stwRefreshStudioTree();
+		assert.deepEqual(sent, ["c4dbQEFRScZngYaMWKoW8em"]);
+		// Local call first, then broadcast -> sends once more (total 2).
+		refreshCtx._stwRefreshStudioTree();
+		refreshCtx._stwStudioTreeChanged();
+		assert.deepEqual(sent, ["c4dbQEFRScZngYaMWKoW8em", "c4dbQEFRScZngYaMWKoW8em"]);
+	} finally {
+		for (const id of ["c-perf-test", "p-perf-test", "a-perf-test", "w-perf-test"]) STWIndex.delete(id);
+	}
+});
+
+test("stwClient parallelizes page resources, boots on DOMContentLoaded, scopes setup, and uses backoff reconnect", async () => {
+	const clientSource = await readFile("./stwScripts/stwClient.js", "utf8");
+
+	// 1. Parallel styles/templates/messages with deterministic outer-to-inner message merge + sequential scripts.
+	const pending = new Map();
+	const defer = (key) => new Promise(resolve => pending.set(key, resolve));
+	const events = [];
+	const win1 = { addEventListener() {}, location: { protocol: "http:", host: "localhost", pathname: "/home", href: "http://localhost/home" } };
+	win1.self = win1.top = win1;
+	const ctx1 = {
+		window: win1,
+		document: { addEventListener() {}, body: null },
+		sessionStorage: { getItem: () => "x1" },
+		fetch: async url => {
+			events.push(`fetch:${url}`);
+			const payload = await defer(url);
+			return { ok: true, json: async () => payload, text: async () => payload };
+		}
+	};
+	runInNewContext(clientSource, ctx1);
+	ctx1._stwLoadStyle = async url => { events.push(`style:${url}`); await defer(url); };
+	ctx1._stwLoadScript = async url => { events.push(`script:${url}`); };
+	const loading = ctx1._stwLoadPageResources({
+		styles: ["/s1.css"],
+		templates: ["/t1.html"],
+		messages: ["/m-portal.json", "/m-area.json"],
+		scripts: ["/a.js", "/b.js"]
+	});
+	// All non-script assets are in flight concurrently before any resolves; scripts have not started yet.
+	assert.deepEqual(events, ["style:/s1.css", "fetch:/t1.html", "fetch:/m-portal.json", "fetch:/m-area.json"]);
+	// Resolve area messages BEFORE portal messages to confirm deterministic outer-to-inner merge order.
+	pending.get("/m-area.json")({ shared: "area", areaOnly: "yes" });
+	pending.get("/m-portal.json")({ shared: "portal", portalOnly: "yes" });
+	pending.get("/t1.html")("<template id='x'></template>");
+	pending.get("/s1.css")();
+	await loading;
+	assert.deepEqual(events.slice(-2), ["script:/a.js", "script:/b.js"]);
+	assert.equal(ctx1.stwMsg("shared"), "area");
+	assert.equal(ctx1.stwMsg("portalOnly"), "yes");
+	assert.equal(ctx1.stwMsg("areaOnly"), "yes");
+
+	// 2. DOMContentLoaded boots WebSocket early; subsequent load does not open a second socket; onclose backs off and settles confirms.
+	const docListeners = new Map(), winListeners = new Map();
+	const timers = [], alerts = [], confirms = [];
+	let socketsCreated = 0, lastSocket = null;
+	const win2 = {
+		addEventListener: (k, fn) => winListeners.set(k, fn),
+		alert: msg => alerts.push(msg),
+		confirm: msg => { confirms.push(msg); return true; },
+		location: { protocol: "http:", host: "localhost", pathname: "/home", href: "http://localhost/home", search: "" }
+	};
+	win2.self = win2.top = win2;
+	class FakeWS {
+		static OPEN = 1;
+		static CONNECTING = 0;
+		constructor() { this.readyState = 1; this.closed = false; socketsCreated++; lastSocket = this; }
+		send() {}
+		close() { this.closed = true; }
+	}
+	const ctx2 = {
+		window: win2,
+		document: { addEventListener: (k, fn) => docListeners.set(k, fn), location: win2.location, readyState: "loading" },
+		WebSocket: FakeWS,
+		sessionStorage: { getItem: () => "x1", removeItem() {} },
+		URLSearchParams,
+		setTimeout: (_fn, ms) => { timers.push(ms); return timers.length; },
+		clearTimeout() {}
+	};
+	runInNewContext(clientSource, ctx2);
+	docListeners.get("DOMContentLoaded")();
+	winListeners.get("load")();
+	assert.equal(socketsCreated, 1, "load after DOMContentLoaded must not open a duplicate socket");
+	const confirmPromise = ctx2.stwConfirm("Proceed?");
+	ctx2.stwMessage("Notice");
+	lastSocket.onerror(new Error("boom"));
+	assert.equal(lastSocket.closed, true);
+	lastSocket.onclose();
+	assert.equal(await confirmPromise, true);
+	assert.deepEqual(confirms, ["Proceed?"]);
+	assert.deepEqual(alerts, ["Notice"]);
+	assert.deepEqual(timers, [500]);
+	ctx2.stwStartWebsocket();
+	lastSocket.onclose();
+	assert.deepEqual(timers, [500, 1000]);
+
+	// 3. _stwSetupContent(scope) queries only the passed scope rather than document.body.
+	let bodyQueried = 0, scopeQueried = 0;
+	const scope = {
+		matches: () => false,
+		querySelectorAll: () => { scopeQueried++; return []; }
+	};
+	const ctx3 = {
+		window: { addEventListener() {}, matchMedia: () => ({ addEventListener() {} }), location: { protocol: "http:", host: "localhost", pathname: "/home" } },
+		document: {
+			addEventListener() {},
+			documentElement: null,
+			querySelectorAll: () => [],
+			body: { querySelectorAll: () => { bodyQueried++; return []; } }
+		},
+		MutationObserver: class { observe() {} },
+		requestAnimationFrame() {},
+		sessionStorage: { getItem: () => "x1" },
+		URL
+	};
+	ctx3.window.self = ctx3.window.top = ctx3.window;
+	runInNewContext(clientSource, ctx3);
+	await ctx3._stwSetupContent(scope);
+	assert.equal(bodyQueried, 0, "_stwSetupContent(scope) must not scan document.body");
+	assert.ok(scopeQueried > 0);
 });

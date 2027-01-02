@@ -450,13 +450,13 @@ function normalizeMetadata(text) {
 	return formatMetadata(parseMetadata(text));
 }
 
-function serializeSTWElement(element, isContent = element.isContent ?? "contentType" in element) {
+function serializeSTWElement(element, isContent = element.isContent ?? "contentType" in element, includeChildren = true) {
 	const result = {};
 	for (const [key, value] of Object.entries(element)) {
 		if (key === "parent") continue;
 		if (key === "slug" && (element.type === "Portal" || value === undefined)) continue;
 		if (key === "children") {
-			result.children = element.children.map((child) => serializeSTWElement(child));
+			if (includeChildren) result.children = element.children.map((child) => serializeSTWElement(child));
 		} else if (key === "type" && isContent) {
 			result.type = "Content";
 			result.subtype = value;
@@ -468,12 +468,79 @@ function serializeSTWElement(element, isContent = element.isContent ?? "contentT
 }
 
 function snapshotSTWElement(element) {
-	const result = serializeSTWElement({ ...element, children: [] }, element.isContent);
-	delete result.children;
+	const result = serializeSTWElement(element, element.isContent, false);
 	delete result.blocked;
 	delete result.modified;
 	delete result.icon;
 	return result;
+}
+
+function valuesMatchSnapshot(liveValue, baselineValue) {
+	if (liveValue === baselineValue) return true;
+	if (liveValue instanceof Map) {
+		if (!baselineValue || typeof baselineValue !== "object" || Array.isArray(baselineValue)) return false;
+		let liveCount = 0;
+		for (const [key, entry] of liveValue) {
+			if (entry === undefined) continue;
+			if (!Object.hasOwn(baselineValue, key) || !valuesMatchSnapshot(entry, baselineValue[key])) return false;
+			liveCount++;
+		}
+		let baseCount = 0;
+		for (const key of Object.keys(baselineValue)) {
+			if (baselineValue[key] !== undefined) baseCount++;
+		}
+		return liveCount === baseCount;
+	}
+	if (Array.isArray(liveValue)) {
+		if (!Array.isArray(baselineValue) || liveValue.length !== baselineValue.length) return false;
+		for (let i = 0; i < liveValue.length; i++) {
+			if (!valuesMatchSnapshot(liveValue[i], baselineValue[i])) return false;
+		}
+		return true;
+	}
+	if (typeof liveValue === "object" && liveValue !== null) {
+		if ("wbll" in liveValue && typeof liveValue.wbll === "string") return liveValue.wbll === baselineValue;
+		if (!baselineValue || typeof baselineValue !== "object" || Array.isArray(baselineValue)) return false;
+		let liveCount = 0;
+		for (const [key, entry] of Object.entries(liveValue)) {
+			if (entry === undefined) continue;
+			if (!Object.hasOwn(baselineValue, key) || !valuesMatchSnapshot(entry, baselineValue[key])) return false;
+			liveCount++;
+		}
+		let baseCount = 0;
+		for (const key of Object.keys(baselineValue)) {
+			if (baselineValue[key] !== undefined) baseCount++;
+		}
+		return liveCount === baseCount;
+	}
+	return false;
+}
+
+function elementMatchesBaseline(element, baseline) {
+	if (!baseline || typeof baseline !== "object") return false;
+	const isContent = element.isContent ?? "contentType" in element;
+	let liveCount = 0;
+	for (const [key, value] of Object.entries(element)) {
+		if (key === "parent" || key === "children" || key === "blocked" || key === "modified" || key === "icon") continue;
+		if (key === "slug" && (element.type === "Portal" || value === undefined)) continue;
+		if (key === "type" && isContent) {
+			if (!Object.hasOwn(baseline, "type") || baseline.type !== "Content") return false;
+			liveCount++;
+			if (value !== undefined) {
+				if (!Object.hasOwn(baseline, "subtype") || !valuesMatchSnapshot(value, baseline.subtype)) return false;
+				liveCount++;
+			}
+		} else if (value !== undefined) {
+			if (!Object.hasOwn(baseline, key) || !valuesMatchSnapshot(value, baseline[key])) return false;
+			liveCount++;
+		}
+	}
+	let baseCount = 0;
+	for (const key of Object.keys(baseline)) {
+		if (key === "children" || key === "blocked" || key === "modified" || key === "icon") continue;
+		if (baseline[key] !== undefined) baseCount++;
+	}
+	return liveCount === baseCount;
 }
 
 function serializeElementValue(value) {
@@ -498,5 +565,6 @@ export {
 	validateMainpage,
 	serializeSTWElement,
 	snapshotSTWElement,
+	elementMatchesBaseline,
 	validateGovernanceMetadata
 };

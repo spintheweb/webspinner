@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
-import { snapshotSTWElement } from "../stwElements/stwElement.js";
+import { elementMatchesBaseline, snapshotSTWElement } from "../stwElements/stwElement.js";
 import { webbaseletKind, isWebbaseletElementModified } from "./stwWebbaselets.js";
 import { WBOL_SOURCE } from "./stwWBOL.js";
 import { newId } from "./stwIds.js";
@@ -111,10 +111,26 @@ function isWBOLModified(portal, element) {
 	const state = states.get(portal);
 	if (!state) throw new Error("WBOL export was not initialized");
 	const baseline = state.baseline.get(element.uuid);
-	return !baseline || JSON.stringify(snapshotSTWElement(element)) !== JSON.stringify(baseline);
+	return !baseline || !elementMatchesBaseline(element, baseline);
 }
 
-function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
+function cloneElementWithoutChildren(original) {
+	const clone = original.cloneNode(false);
+	for (let child = original.firstChild; child; child = child.nextSibling) {
+		if (child.nodeType === 1 && (child.localName || child.tagName) === "children") {
+			const childContainer = child.cloneNode(false);
+			for (let grand = child.firstChild; grand; grand = grand.nextSibling) {
+				if (grand.nodeType !== 1) childContainer.appendChild(grand.cloneNode(true));
+			}
+			clone.appendChild(childContainer);
+		} else {
+			clone.appendChild(child.cloneNode(true));
+		}
+	}
+	return clone;
+}
+
+function buildExportContext(portal, selected = portal, includeWebbaselets = false, collectTarget = selected) {
 	const state = states.get(portal);
 	if (!state) throw new Error("WBOL export was not initialized");
 	if (!state.source) throw new Error("WBOL export requires the original webbase source");
@@ -132,7 +148,7 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 			(selected !== portal || includeWebbaselets || !webbaseletKind(child)))
 			.forEach(collectSelectedIds);
 	};
-	collectSelectedIds(selected);
+	collectSelectedIds(collectTarget);
 	const changed = (current, baseline, key) =>
 		!baseline || JSON.stringify(current[key]) !== JSON.stringify(baseline[key]);
 	const elements = (node, name) => Array.from(node.childNodes).filter(child =>
@@ -199,13 +215,14 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 		}
 	};
 	function render(element, origin, root = false) {
-		const current = snapshotSTWElement(element);
 		const original = root ? state.source : state.nodes.get(element.uuid);
 		const previous = original ? state.sourceBaseline.get(element.uuid) : undefined;
-		const kind = root ? "webbase" : current.type === "Area" ? "area" :
-			current.type === "Page" ? "page" : current.type === "Content" ? "content" : null;
-		if (!kind) throw new TypeError(`Unsupported WBOL element type: ${current.type}`);
-		const node = original ? original.cloneNode(true) : document.createElementNS(namespace, kind);
+		const unchanged = Boolean(original && previous && elementMatchesBaseline(element, previous));
+		const elementType = element.isContent ? "Content" : element.type;
+		const kind = root ? "webbase" : elementType === "Area" ? "area" :
+			elementType === "Page" ? "page" : elementType === "Content" ? "content" : null;
+		if (!kind) throw new TypeError(`Unsupported WBOL element type: ${elementType}`);
+		const node = original ? cloneElementWithoutChildren(original) : document.createElementNS(namespace, kind);
 		if (original && !root && !["webbaselet", kind].includes(node.localName || node.tagName))
 			throw new Error(`WBOL source type mismatch for ${element.uuid}`);
 		if (!original) {
@@ -217,94 +234,103 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 			selected !== portal && !selectedIds.has(node.getAttribute("origin"))))
 			node.setAttribute("origin", origin);
 		if (!root && (node.localName || node.tagName) === "webbaselet") node.removeAttribute("langs");
-		const nameChanged = changed(current, previous, "name");
-		const slugChanged = !root && changed(current, previous, "slug");
-		if (nameChanged || slugChanged) {
-			const container = child(node, "name");
-			const defaultLanguage = element.getLocalizationDefaultLanguage() || portal.langs?.[0] || "en";
-			const old = new Map(elements(container, "text").map(text => [text.getAttribute("xml:lang") || defaultLanguage, text]));
-			const languages = root
-				? new Set(Object.keys(current.name || {}))
-				: new Set([...Object.keys(current.name || {}), ...Object.keys(current.slug || {})]);
-			clear(container);
-			for (const language of languages) {
-				const text = old.get(language)?.cloneNode(true) || document.createElementNS(namespace, "text");
-				text.setAttribute("xml:lang", language);
-				if (root) text.removeAttribute("slug");
-				else attribute(text, "slug", current.slug?.[language]);
-				clear(text);
-				text.appendChild(document.createTextNode(String(current.name?.[language] ?? "")));
-				container.appendChild(text);
-			}
-		} else if (root) {
-			for (const container of elements(node, "name")) {
-				for (const text of elements(container, "text")) text.removeAttribute("slug");
-			}
-		}
-		if (changed(current, previous, "metadata")) localized(node, "metadata", current.metadata);
-		if (changed(current, previous, "visibility")) {
-			const container = child(node, "visibility");
-			clear(container);
-			for (const [role, visible] of Object.entries(current.visibility || {})) {
-				const item = document.createElementNS(namespace, "role");
-				item.setAttribute("id", role);
-				if (!root) item.setAttribute("visibility", String(visible));
-				container.appendChild(item);
-			}
-			if (!container.hasChildNodes()) node.removeChild(container);
-		}
-		for (const [key, attr] of [
-			["mainpage", "mainpage"], ["template", "template"], ["inheritContents", "inheritContents"],
-			["section", "section"], ["sequence", "sequence"], ["cssClass", "class"],
-			["ref", "ref"], ["verified", "verified"]
-		]) {
-			if (changed(current, previous, key)) attribute(node, attr, current[key]);
-		}
-		if (previous && changed(current, previous, "version")) attribute(node, "version", current.version);
-		if (changed(current, previous, "extra") && current.extra !== undefined)
-			throw new Error(`Cannot export runtime-only extra data for ${element.uuid}`);
-		if (changed(current, previous, "stateful") && (previous || current.stateful))
-			attribute(node, "stateful", current.stateful);
-		if (changed(current, previous, "contentType") && (previous || current.contentType !== "text/html; charset=utf-8"))
-			attribute(node, "contentType", current.contentType);
-		if (root && changed(current, previous, "langs")) attribute(node, "langs", current.langs?.join(" "));
-		if (current.type === "Content") {
-			if (changed(current, previous, "subtype")) attribute(node, "type", current.subtype?.toLowerCase());
-			if (["connector", "params", "query"].some(key => changed(current, previous, key))) {
-				const query = child(node, "query");
-				attribute(query, "connector", current.connector);
-				attribute(query, "parameters", current.params);
-				clear(query);
-				query.appendChild(document.createTextNode(String(current.query || "")));
-			}
-			if (changed(current, previous, "layout")) localized(node, "layout", current.layout);
-			if (changed(current, previous, "options")) {
-				const existing = elements(node, "options");
-				if (existing.some(container => elements(container, "option").some(option =>
-					elements(option, "options").length)) &&
-					previous?.options?.some(option => !("options" in option))) {
-					throw new Error(`Cannot safely update nested options for ${element.uuid}`);
+		if (unchanged) {
+			if (root) {
+				for (const container of elements(node, "name")) {
+					for (const text of elements(container, "text")) text.removeAttribute("slug");
 				}
-				if (Array.isArray(current.options)) {
-					const container = child(node, "options");
-					clear(container);
-					options(container, current.options);
-				} else existing.forEach(item => node.removeChild(item));
 			}
-		}
-		if (root && changed(current, previous, "connectors")) {
-			const container = child(node, "connectors");
-			const old = new Map(elements(container, "connector").map(item => [item.getAttribute("id"), item]));
-			clear(container);
-			for (const [id, value] of Object.entries(current.connectors || {})) {
-				const source = old.get(id);
-				const item = source ? source.cloneNode(true) : document.createElementNS(namespace, "connector");
-				item.setAttribute("id", id);
-				if (!item.getAttribute("queryLanguage")) item.setAttribute("queryLanguage", "sql");
-				item.setAttribute("connection-string", String(value));
-				container.appendChild(item);
+		} else {
+			const current = snapshotSTWElement(element);
+			const nameChanged = changed(current, previous, "name");
+			const slugChanged = !root && changed(current, previous, "slug");
+			if (nameChanged || slugChanged) {
+				const container = child(node, "name");
+				const defaultLanguage = element.getLocalizationDefaultLanguage() || portal.langs?.[0] || "en";
+				const old = new Map(elements(container, "text").map(text => [text.getAttribute("xml:lang") || defaultLanguage, text]));
+				const languages = root
+					? new Set(Object.keys(current.name || {}))
+					: new Set([...Object.keys(current.name || {}), ...Object.keys(current.slug || {})]);
+				clear(container);
+				for (const language of languages) {
+					const text = old.get(language)?.cloneNode(true) || document.createElementNS(namespace, "text");
+					text.setAttribute("xml:lang", language);
+					if (root) text.removeAttribute("slug");
+					else attribute(text, "slug", current.slug?.[language]);
+					clear(text);
+					text.appendChild(document.createTextNode(String(current.name?.[language] ?? "")));
+					container.appendChild(text);
+				}
+			} else if (root) {
+				for (const container of elements(node, "name")) {
+					for (const text of elements(container, "text")) text.removeAttribute("slug");
+				}
 			}
-			if (!container.hasChildNodes()) node.removeChild(container);
+			if (changed(current, previous, "metadata")) localized(node, "metadata", current.metadata);
+			if (changed(current, previous, "visibility")) {
+				const container = child(node, "visibility");
+				clear(container);
+				for (const [role, visible] of Object.entries(current.visibility || {})) {
+					const item = document.createElementNS(namespace, "role");
+					item.setAttribute("id", role);
+					if (!root) item.setAttribute("visibility", String(visible));
+					container.appendChild(item);
+				}
+				if (!container.hasChildNodes()) node.removeChild(container);
+			}
+			for (const [key, attr] of [
+				["mainpage", "mainpage"], ["template", "template"], ["inheritContents", "inheritContents"],
+				["section", "section"], ["sequence", "sequence"], ["cssClass", "class"],
+				["ref", "ref"], ["verified", "verified"]
+			]) {
+				if (changed(current, previous, key)) attribute(node, attr, current[key]);
+			}
+			if (previous && changed(current, previous, "version")) attribute(node, "version", current.version);
+			if (changed(current, previous, "extra") && current.extra !== undefined)
+				throw new Error(`Cannot export runtime-only extra data for ${element.uuid}`);
+			if (changed(current, previous, "stateful") && (previous || current.stateful))
+				attribute(node, "stateful", current.stateful);
+			if (changed(current, previous, "contentType") && (previous || current.contentType !== "text/html; charset=utf-8"))
+				attribute(node, "contentType", current.contentType);
+			if (root && changed(current, previous, "langs")) attribute(node, "langs", current.langs?.join(" "));
+			if (current.type === "Content") {
+				if (changed(current, previous, "subtype")) attribute(node, "type", current.subtype?.toLowerCase());
+				if (["connector", "params", "query"].some(key => changed(current, previous, key))) {
+					const query = child(node, "query");
+					attribute(query, "connector", current.connector);
+					attribute(query, "parameters", current.params);
+					clear(query);
+					query.appendChild(document.createTextNode(String(current.query || "")));
+				}
+				if (changed(current, previous, "layout")) localized(node, "layout", current.layout);
+				if (changed(current, previous, "options")) {
+					const existing = elements(node, "options");
+					if (existing.some(container => elements(container, "option").some(option =>
+						elements(option, "options").length)) &&
+						previous?.options?.some(option => !("options" in option))) {
+						throw new Error(`Cannot safely update nested options for ${element.uuid}`);
+					}
+					if (Array.isArray(current.options)) {
+						const container = child(node, "options");
+						clear(container);
+						options(container, current.options);
+					} else existing.forEach(item => node.removeChild(item));
+				}
+			}
+			if (root && changed(current, previous, "connectors")) {
+				const container = child(node, "connectors");
+				const old = new Map(elements(container, "connector").map(item => [item.getAttribute("id"), item]));
+				clear(container);
+				for (const [id, value] of Object.entries(current.connectors || {})) {
+					const source = old.get(id);
+					const item = source ? source.cloneNode(true) : document.createElementNS(namespace, "connector");
+					item.setAttribute("id", id);
+					if (!item.getAttribute("queryLanguage")) item.setAttribute("queryLanguage", "sql");
+					item.setAttribute("connection-string", String(value));
+					container.appendChild(item);
+				}
+				if (!container.hasChildNodes()) node.removeChild(container);
+			}
 		}
 		const ownChildren = element.children.filter(item => selected !== portal || includeWebbaselets || !webbaseletKind(item));
 		const childContainers = elements(node, "children");
@@ -329,7 +355,15 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 		}
 		return node;
 	}
-	const result = document.cloneNode(true);
+	return { document, render, child, languagesFor };
+}
+
+function buildExportDocument(portal, selected = portal, includeWebbaselets = false) {
+	const { document, render, child, languagesFor } = buildExportContext(portal, selected, includeWebbaselets);
+	const result = document.cloneNode(false);
+	for (let node = document.firstChild; node; node = node.nextSibling) {
+		if (node !== document.documentElement) result.appendChild(node.cloneNode(true));
+	}
 	let root;
 	if (selected === portal) {
 		root = render(portal, portal.uuid, true);
@@ -359,11 +393,15 @@ function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
 		}
 		child(root, "children").appendChild(render(selected, id));
 	}
-	result.replaceChild(root, result.documentElement);
+	result.appendChild(root);
 	const declaration = Array.from(result.childNodes).find(node => node.nodeType === 7 && node.target === "xml");
 	if (declaration)
 		declaration.data = declaration.data.replace(/encoding\s*=\s*(['"]).*?\1/i, 'encoding="UTF-8"');
-	return new XMLSerializer().serializeToString(result);
+	return result;
+}
+
+function exportWBOL(portal, selected = portal, includeWebbaselets = false) {
+	return new XMLSerializer().serializeToString(buildExportDocument(portal, selected, includeWebbaselets));
 }
 
 function fragmentSizesFingerprint(portal, state) {
@@ -419,67 +457,72 @@ function fragmentSizesFingerprint(portal, state) {
 	return digest.digest("hex");
 }
 
-function getWBOLFragmentSizes(portal) {
+function measureXmlTree(rootNode, sizes = null, initialNamespaces = new Map()) {
+	const serializer = new XMLSerializer();
+	const measure = (node, namespaces) => {
+		const children = Array.from(node.childNodes || []);
+		if (node.nodeType !== 1) return Buffer.byteLength(serializer.serializeToString(node), "utf8");
+		const shell = serializer.serializeToString(node.cloneNode(false));
+		const prefix = node.prefix || "";
+		const namespaceAttribute = prefix ? `xmlns:${prefix}` : "xmlns";
+		const hasNamespaceAttribute = node.hasAttribute(namespaceAttribute);
+		const inheritedNamespace = namespaces.get(prefix);
+		const escapedNamespace = String(node.namespaceURI || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+		const normalizedShell = !hasNamespaceAttribute && inheritedNamespace === node.namespaceURI && node.namespaceURI
+			? shell.replace(` ${namespaceAttribute}="${escapedNamespace}"`, "")
+			: shell;
+		let size = Buffer.byteLength(normalizedShell, "utf8");
+		if (children.length) {
+			const openingTag = normalizedShell.slice(0, normalizedShell.indexOf(">") + 1);
+			const opening = openingTag.endsWith("/>") ? `${openingTag.slice(0, -2)}>` : openingTag;
+			const childNamespaces = new Map(namespaces);
+			for (const attribute of Array.from(node.attributes)) {
+				if (attribute.name === "xmlns") childNamespaces.set("", attribute.value);
+				else if (attribute.name.startsWith("xmlns:"))
+					childNamespaces.set(attribute.name.slice(6), attribute.value);
+			}
+			if (node.namespaceURI && !hasNamespaceAttribute) childNamespaces.set(prefix, node.namespaceURI);
+			size = Buffer.byteLength(opening, "utf8") +
+				Buffer.byteLength(`</${node.nodeName}>`, "utf8") +
+				children.reduce((total, child) => total + measure(child, childNamespaces), 0);
+		}
+		if (sizes) {
+			const uuid = node.getAttribute("uuid");
+			if (uuid) sizes.set(uuid, size);
+		}
+		return size;
+	};
+	return measure(rootNode, initialNamespaces);
+}
+
+function canMeasureWBOL(portal, root = portal) {
 	const state = states.get(portal);
-	if (!state?.source || state.sourceError || state.missing.length) return null;
+	if (!state?.source || state.sourceError || state.missing.length) return false;
 	const hasMissingSourceElements = element =>
 		Boolean(state.sourceMissing.get(element.uuid)?.length) ||
 		element.children.some(hasMissingSourceElements);
-	if (hasMissingSourceElements(portal)) return null;
+	if (hasMissingSourceElements(root)) return false;
 	const hasRuntimeOnlyData = element =>
 		element.extra !== undefined || element.children.some(hasRuntimeOnlyData);
-	if (hasRuntimeOnlyData(portal)) return null;
+	if (hasRuntimeOnlyData(root)) return false;
+	return true;
+}
+
+function getWBOLFragmentSizes(portal) {
+	if (!canMeasureWBOL(portal, portal)) return null;
+	const state = states.get(portal);
 	const fingerprint = fragmentSizesFingerprint(portal, state);
 	if (state.fragmentSizesCache?.fingerprint === fingerprint)
 		return state.fragmentSizesCache.sizes;
 	const sizes = new Map();
-	const serializer = new XMLSerializer();
-	const measureDocument = xml => {
-		const document = new DOMParser({
-			errorHandler: {
-				warning: () => {},
-				error: message => { throw new Error(message); },
-				fatalError: message => { throw new Error(message); }
-			}
-		}).parseFromString(xml, "application/xml");
-		if (!document.documentElement) throw new Error("WBOL export produced no document element");
-		const measure = (node, namespaces = new Map()) => {
-			const children = Array.from(node.childNodes || []);
-			if (node.nodeType !== 1) return Buffer.byteLength(serializer.serializeToString(node), "utf8");
-			const shell = serializer.serializeToString(node.cloneNode(false));
-			const prefix = node.prefix || "";
-			const namespaceAttribute = prefix ? `xmlns:${prefix}` : "xmlns";
-			const hasNamespaceAttribute = node.hasAttribute(namespaceAttribute);
-			const inheritedNamespace = namespaces.get(prefix);
-			const escapedNamespace = String(node.namespaceURI || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-			const normalizedShell = !hasNamespaceAttribute && inheritedNamespace === node.namespaceURI && node.namespaceURI
-				? shell.replace(` ${namespaceAttribute}="${escapedNamespace}"`, "")
-				: shell;
-			let size = Buffer.byteLength(normalizedShell, "utf8");
-			if (children.length) {
-				const openingTag = normalizedShell.slice(0, normalizedShell.indexOf(">") + 1);
-				const opening = openingTag.endsWith("/>") ? `${openingTag.slice(0, -2)}>` : openingTag;
-				const childNamespaces = new Map(namespaces);
-				for (const attribute of Array.from(node.attributes)) {
-					if (attribute.name === "xmlns") childNamespaces.set("", attribute.value);
-					else if (attribute.name.startsWith("xmlns:"))
-						childNamespaces.set(attribute.name.slice(6), attribute.value);
-				}
-				if (node.namespaceURI && !hasNamespaceAttribute) childNamespaces.set(prefix, node.namespaceURI);
-				size = Buffer.byteLength(opening, "utf8") +
-					Buffer.byteLength(`</${node.nodeName}>`, "utf8") +
-					children.reduce((total, child) => total + measure(child, childNamespaces), 0);
-			}
-			const uuid = node.getAttribute("uuid");
-			if (uuid) sizes.set(uuid, size);
-			return size;
-		};
-		measure(document.documentElement);
+	const measureDocument = doc => {
+		if (!doc?.documentElement) throw new Error("WBOL export produced no document element");
+		measureXmlTree(doc.documentElement, sizes, new Map());
 	};
-	measureDocument(exportWBOL(portal, portal, true));
+	measureDocument(buildExportDocument(portal, portal, true));
 	const visitLinkedRoots = element => {
 		if (linkedRoot(element)?.element === element)
-			measureDocument(exportWBOL(portal, element, true));
+			measureDocument(buildExportDocument(portal, element, true));
 		element.children.forEach(visitLinkedRoots);
 	};
 	visitLinkedRoots(portal);
@@ -487,4 +530,17 @@ function getWBOLFragmentSizes(portal) {
 	return sizes;
 }
 
-export { initializeWBOLExport, registerWBOLExportSource, replaceWBOLExportSource, getWBOLExportSources, getWBOLOrigin, exportWBOL, getWBOLFragmentSizes, isWBOLModified };
+function getWBOLElementFragmentSize(portal, element) {
+	if (!element || !canMeasureWBOL(portal, element)) return null;
+	if (element === portal) return getWBOLFragmentSizes(portal)?.get(portal.uuid) ?? null;
+	if (linkedRoot(element)?.element === element) {
+		const doc = buildExportDocument(portal, element, true);
+		return doc?.documentElement ? measureXmlTree(doc.documentElement, null, new Map()) : null;
+	}
+	const { render } = buildExportContext(portal, portal, true, element);
+	const origin = getWBOLOrigin(portal, element);
+	const node = render(element, origin, false);
+	return measureXmlTree(node, null, new Map([["", namespace]]));
+}
+
+export { initializeWBOLExport, registerWBOLExportSource, replaceWBOLExportSource, getWBOLExportSources, getWBOLOrigin, exportWBOL, getWBOLFragmentSizes, getWBOLElementFragmentSize, isWBOLModified };

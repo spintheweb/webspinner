@@ -18,7 +18,7 @@ import { envGet } from "./stwConfig.js";
 import { STWArea } from "../stwElements/stwArea.js";
 import { STWIndex } from "../stwElements/stwIndex.js";
 import { STWFactory } from "./stwFactory.js";
-import { snapshotSTWElement } from "../stwElements/stwElement.js";
+import { elementMatchesBaseline, snapshotSTWElement } from "../stwElements/stwElement.js";
 import { exportWBOL, registerWBOLExportSource } from "./stwWBOLExport.js";
 import { isPrivateOrLoopbackHost } from "./stwNetGuard.js";
 
@@ -116,7 +116,7 @@ function linkedReferenceSource(entry, parent, webbasePath) {
 function captureLinkedBaseline(entry) {
 	const baseline = new Map();
 	const collect = element => {
-		baseline.set(element.uuid, JSON.stringify(snapshotSTWElement(element)));
+		baseline.set(element.uuid, snapshotSTWElement(element));
 		for (const child of element.children) {
 			if (linkedRoot(child)?.element !== child) collect(child);
 		}
@@ -127,8 +127,8 @@ function captureLinkedBaseline(entry) {
 
 function isLinkedElementModified(element) {
 	const entry = linkedRoot(element);
-	return !entry?.baseline?.has(element.uuid) ||
-		entry.baseline.get(element.uuid) !== JSON.stringify(snapshotSTWElement(element));
+	const baseline = entry?.baseline?.get(element.uuid);
+	return !baseline || !elementMatchesBaseline(element, baseline);
 }
 
 function localOverride(directory, uuid) {
